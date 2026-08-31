@@ -70,6 +70,19 @@ Four bits of voice covers the OPL's nine melodic channels with room spare.
 
 ## POLY: where the voices come from
 
+Built and verified on hardware by `drums2`: three-note chords on a POLY
+sawtooth channel holding SID chip 0, a monophonic triangle bass on chip 2, and
+the drums1 kit unchanged underneath. Chip 0 is a right side pair and chip 2 a
+left, so the two SID parts land on opposite speakers and it is audible which
+voice took which note.
+
+That test never steals - three simultaneous notes against three voices - so
+what it proves is the spread itself (channel 0 given only voice 0 by the map
+and ending up with three), allocation across a chord, note off finding the
+right voice out of three rather than testing one, and release handing the
+voice back in time for the next chord. Crowding the allocator wants its own
+test.
+
 There is **no voice count in the map**, and adding one was the wrong answer:
 four spare bits cannot express "up to twelve", and a count that disagreed with
 the rest of the map would need validating somewhere.

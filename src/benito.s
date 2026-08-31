@@ -3170,8 +3170,21 @@ _benitoInitSIDs:
 		STA	(ptrBenitoA32), Y
 
 		PLX
+
+;	The filter and the master volume are per CHIP, so they are set
+;	once every third voice - and from that third voice's base, which
+;	is where the numbers come from: $D40E + 7 is $D415, cutoff low.
+;	The other two voices of the chip have no chip registers under
+;	them at all, and writing there would land on the next voice's
+;	frequency.
+;
+;	This branch used to be BMI, which could never be taken because
+;	the LDZ below reseats the count on every pass.  It happened to
+;	come out right - the third voice of each chip does get its
+;	registers - at the cost of eight stray writes into voice
+;	frequency and pulse width at init.
 		DEZ
-		BMI	@next0
+		BPL	@next0
 
 		LDZ	#$02
 

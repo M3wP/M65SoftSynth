@@ -36,7 +36,7 @@
 > channel 9, hats on channel 10, both PERKEY on their own DAC voice. See
 > doc/DEVICEMAP.md.
 >
-> POLY is BUILT, not yet heard on hardware. A POLY channel spreads over the
+> POLY is BUILT AND VERIFIED. A POLY channel spreads over the
 > voices next to the one it is mapped to, up to the end of its own SID chip -
 > WIDE lifts that limit - and `_benitoAllocVoice` picks one round robin at note
 > on, stealing the oldest sounding voice when they are all busy. Note off,
@@ -44,7 +44,15 @@
 > channel's voices through `_benitoNextVoice` now, so a MONO channel takes the
 > same path with one voice in it. `drums2` is the test: a POLY sawtooth
 > accompaniment, a MONO triangle bass on another chip, and the drums1 kit
-> unchanged. See doc/DEVICEMAP.md "POLY: where the voices come from".
+> unchanged - heard on hardware and correct. See doc/DEVICEMAP.md "POLY:
+> where the voices come from".
+>
+> `_benitoInitSIDs` had a dead branch: the DEZ/BMI that should have fired the
+> per-chip filter and volume writes every third voice could never be taken,
+> because the LDZ below it reseated the count on every pass. It came out right
+> anyway - the third voice of each chip is the one whose base + 7 lands on
+> $D415 - at the cost of eight stray writes into voice frequency and pulse
+> width at init. BMI is now BPL.
 >
 > `doc/mkbank.py` grew a `devmap` mode, `--chan`/`--base`/`--drum` for building
 > a channel map from the command line, and `--voice` for plain SID patches, so
