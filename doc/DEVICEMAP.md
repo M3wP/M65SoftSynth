@@ -80,8 +80,20 @@ That test never steals - three simultaneous notes against three voices - so
 what it proves is the spread itself (channel 0 given only voice 0 by the map
 and ending up with three), allocation across a chord, note off finding the
 right voice out of three rather than testing one, and release handing the
-voice back in time for the next chord. Crowding the allocator wants its own
-test.
+voice back in time for the next chord.
+
+`wide1` is the crowding test. Channel 0 is POLY WIDE from voice 0 with channel
+1 parked on voice 5 as a blocker, so it spreads across the chip 0/1 boundary
+and stops at five voices. A cluster builds to those five against a repeating
+pedal note, and the sixth arrival steals. Verified on hardware: the chord
+never reaches six notes, and nothing is left ringing - the note off for the
+stolen note finds no voice holding its key and is correctly dropped.
+
+It is an honest test but a hard one to HEAR, because the note round robin
+picks to steal is mid-cluster. A test meant to be judged by ear wants the
+oldest note to be the lowest and the most distinct - a held drone under the
+cluster, so its disappearance is unmistakable rather than something you have
+to listen for.
 
 There is **no voice count in the map**, and adding one was the wrong answer:
 four spare bits cannot express "up to twelve", and a count that disagreed with
