@@ -169,47 +169,10 @@ ptrBenitoPBDes16=	$94
 	.endstruct
 
 
-;	One SID voice.  What is actually sounding - NOT what a MIDI
-;	channel is asking for.  Anything the channel owns lives in the
-;	per channel arrays below, because with POLY one channel will
-;	drive several of these at once.
-	.struct	BEN_SVCE_DATA
-;	Which MIDI channel drives this voice, $FF if none does.  The
-;	channel map runs channel to voice; the pulse loop walks voices
-;	and needs the reverse.
-		chan	.byte
-		key		.byte
-		curp	.word
-		gate	.byte
-		wvti	.byte
-		wvtc	.byte
-		plti	.byte
-		pltc	.byte
-;	The sounding frequency with the bend applied but not the vibrato.
-;	The vibrato swings around this every pulse, so it has to survive
-;	the swing rather than be read back off the write only SID.
-		bfrq	.word
-;	The sustain velocity seated for this note, before expression has
-;	had a chance to pull it down.  Expression can only drop it, so it
-;	needs the seated value to drop FROM.
-		vsus	.byte
-;	The sustain/release register byte as last written.  SID registers
-;	are write only, and expression has to know what is standing there
-;	to refuse a rise and to keep the release nibble when it writes.
-		csr		.byte
-;	Set when the sustain pedal is holding a voice past its note off.
-;	The key is already cleared by then - the note is logically over -
-;	so this is the only record that the voice is still sounding.
-		hold	.byte
-	.endstruct				;13
-
-
-;	One audio DMA channel.  Same split as the SID voices - the patch,
-;	the level and the pan all belong to the MIDI channel.
-	.struct	BEN_DVCE_DATA
-		chan	.byte
-		key		.byte
-	.endstruct				;2
+;	Voice state lives in the per field arrays further down rather
+;	than in records.  LDA valBenVKey0, X with the voice already in .X
+;	beats setting up a pointer for indirect addressing, and it means
+;	there is no table of record addresses to carry either.
 
 	.struct	BEN_SIDC_GHOST
 		key		.byte
@@ -729,6 +692,12 @@ valBenChVce0:
 valBenCurCh:
 	.byte		$00
 
+;The voice the note on in hand is going to.  It needs somewhere of its
+;own rather than a valBenTmp - _benitoProcPWav runs part way through
+;and uses those as scratch.
+valBenCurVc:
+	.byte		$00
+
 ;The vibrato LFO.  One phase for the whole synth rather than one per
 ;voice - voices wobbling together is both cheaper and the more usual
 ;sound, and it means the quadrant folding below is paid once a pulse
@@ -838,14 +807,99 @@ idxBenVPc0:
 	.word		recBenVPc0 + ( .sizeof(BEN_VPCH_REF) * I )
 	.endrepeat
 
-recBenSVc0:
-	.repeat	12 * .sizeof(BEN_SVCE_DATA)
+;SID voice state, one entry per voice, .X indexed throughout.
+;
+;	chan	which MIDI channel drives this voice, $FF if none does.
+;		The channel map runs channel to voice; benitoPulse walks
+;		voices and needs the reverse.
+;	key	the sounding note, $FF for silent
+;	crp	pulses left until the next wave table step
+;	gate	the SID control register as last written.  The registers
+;		cannot be read back, so note off has no other way to clear
+;		GATE without losing the waveform.
+;	wti	wave table index, wtc its delay counter
+;	pli	pulse table index, plc its counter
+;	bfq	the sounding frequency with the bend applied but NOT the
+;		vibrato, which swings around it every pulse
+;	sus	the sustain velocity seated, before expression pulls it
+;		down - expression needs something to drop FROM
+;	csr	the sustain/release byte as last written, so expression
+;		can refuse a rise and keep the release nibble
+;	hld	set while the sustain pedal holds this voice past its note
+;		off.  The key is cleared by then, so this is the only record
+;		that the voice is still sounding.
+;
+;Sixteen bit fields are split low and high rather than indexed by two,
+;the way valBenNFL0 and valBenNFH0 already are, so one .X serves.
+
+valBenVChn0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$FF
+	.endrepeat
+
+valBenVKey0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$FF
+	.endrepeat
+
+valBenVCrpL0:
+	.repeat	VAL_BEN_NUMSVCE
 	.byte		$00
 	.endrepeat
 
-idxBenSVc0:
-	.repeat	12, I
-	.word		recBenSVc0 + ( .sizeof(BEN_SVCE_DATA) * I )
+valBenVCrpH0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
+valBenVGat0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
+valBenVWti0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
+valBenVWtc0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
+valBenVPli0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
+valBenVPlc0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
+valBenVBfqL0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
+valBenVBfqH0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
+valBenVSus0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
+valBenVCsr0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
+valBenVHld0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
 	.endrepeat
 
 
@@ -907,14 +961,19 @@ valBenSinT0:
 	.byte	125, 125, 125, 126, 126, 126, 126, 126
 	.byte	127, 127, 127, 127, 127, 127, 127, 127
 
-recBenDVc0:
-	.repeat	4 * .sizeof(BEN_DVCE_DATA)
-	.byte		$00
+;Audio DMA voice state.  Same split as the SID voices above.
+;
+;valBenDKey0 is not read yet - a DAC note off stops the channel without
+;matching the key, the way it always has - but it is what a proper
+;match would need.
+valBenDChn0:
+	.repeat	VAL_BEN_NUMDVCE
+	.byte		$FF
 	.endrepeat
 
-idxBenDVc0:
-	.repeat	4, I
-	.word		recBenDVc0 + ( .sizeof(BEN_DVCE_DATA) * I )
+valBenDKey0:
+	.repeat	VAL_BEN_NUMDVCE
+	.byte		$FF
 	.endrepeat
 
 
@@ -1021,49 +1080,36 @@ benitoPulse:
 ;	than once per voice
 		JSR	_benitoStepLFO
 
+;	.X is the voice for the whole loop now, so nothing has to be
+;	pushed except around the ghost clear, which wants .X itself.
 		LDX	#$00
 @loop0:
-		TXA
-		ASL
-		TAY
-
-		LDA	idxBenSVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenSVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
-		LDY #BEN_SVCE_DATA::key
-		LDA	(ptrBenitoA32), Y
-
+		LDA	valBenVKey0, X
 		CMP	#$FF
 		LBEQ	@next0
 
 ;	Vibrato runs every pulse, not on the wave table's 64th note
 		JSR	_benitoApplyVib
 
-		PHX
-
-		LDY #BEN_SVCE_DATA::curp
 		SEC
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVCrpL0, X
 		SBC	#$01
-		STA	(ptrBenitoA32), Y
+		STA	valBenVCrpL0, X
 		STA	valBenTmp0
-		INY
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVCrpH0, X
 		SBC	#$00
-		STA	(ptrBenitoA32), Y
+		STA	valBenVCrpH0, X
 
 		ORA	valBenTmp0
 
-		BNE	@skip0
+		BNE	@next0
 
-		LDY #BEN_SVCE_DATA::curp
 		LDA	valBenPP64
-		STA	(ptrBenitoA32), Y
-		INY
+		STA	valBenVCrpL0, X
 		LDA	valBenPP64 + 1
-		STA	(ptrBenitoA32), Y
+		STA	valBenVCrpH0, X
+
+		PHX
 
 		LDA	#$FF
 		LDX	#.sizeof(BEN_SIDC_GHOST) - 1
@@ -1076,7 +1122,6 @@ benitoPulse:
 		STA	recBenSIDG + BEN_SIDC_GHOST::wmsk
 
 		PLX
-		PHX
 
 		TXA
 		JSR	_benitoGetSIDBase
@@ -1084,8 +1129,7 @@ benitoPulse:
 ;	The patch belongs to the channel driving this voice.  Reading it
 ;	live is what lets a program change part way through a note still
 ;	change the sound, as it always has.
-		LDY	#BEN_SVCE_DATA::chan
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVChn0, X
 		ASL
 		TAY
 
@@ -1097,24 +1141,20 @@ benitoPulse:
 		LDY	#BEN_VPCH_REF::type
 		LDA	(ptrBenitoA32 + 2), Y
 		CMP	#$10
-		BNE	@skip0
+		BNE	@next0
 
 		LDY	#BEN_VPCH_REF::wsiz
 		LDA	(ptrBenitoA32 + 2), Y
-		BNE	@readwav
+		BEQ	@next0
 
-		JMP	@skip0
-
-@readwav:
 		JSR	_benitoProcPWav
 
 		LDA	recBenSIDG + BEN_SIDC_GHOST::wmsk
-		BEQ	@skip0
+		BEQ	@next0
 
 ;	Keep the shadow in step with the wavetable
-		LDY	#BEN_SVCE_DATA::gate
 		LDA	recBenSIDG + BEN_SIDC_GHOST::wav
-		STA	(ptrBenitoA32), Y
+		STA	valBenVGat0, X
 
 		LDA	recBenSIDG + BEN_SIDC_GHOST::base
 		STA	ptrBenitoA32
@@ -1126,9 +1166,6 @@ benitoPulse:
 		STA	(ptrBenitoA32), Y
 
 		STA	valBenDbg0
-
-@skip0:
-		PLX
 
 @next0:
 		INX
@@ -1812,32 +1849,20 @@ _benitoCCChange:
 		LDA	valBenBuf0 + 2
 		STA	valBenExpr0, Y
 
-		TXA
-		ASL
-		TAY
-
-		LDA	idxBenSVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenSVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
 ;	Nothing sounding - the value is latched for the next note on
-		LDY	#BEN_SVCE_DATA::key
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVKey0, X
 		CMP	#$FF
 		BEQ	@exit2
 
 		LDA	valBenBuf0 + 2
 		STA	valBenTmp3
 
-		LDY	#BEN_SVCE_DATA::vsus
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVSus0, X
 		JSR	_benitoScaleSus
 
 		STA	valBenTmp2
 
-		LDY	#BEN_SVCE_DATA::csr
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVCsr0, X
 		PHA
 
 		LSR
@@ -1860,8 +1885,7 @@ _benitoCCChange:
 		ASL
 		ORA	valBenTmp1
 
-		LDY	#BEN_SVCE_DATA::csr
-		STA	(ptrBenitoA32), Y
+		STA	valBenVCsr0, X
 
 		STA	valBenTmp3
 		JSR	_benitoWrSIDSR
@@ -1920,31 +1944,19 @@ _benitoCCChange:
 		LDA	valBenTmp0 + 1
 		STA	valBenMFac0 + 1, Y
 
-		TXA
-		ASL
-		TAY
-
-		LDA	idxBenSVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenSVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
 ;	The wheel coming back to zero stops the swing, but it would
 ;	otherwise leave the note wherever the last one put it
 		LDA	valBenTmp0
 		ORA	valBenTmp0 + 1
 		LBNE	@exit2
 
-		LDY	#BEN_SVCE_DATA::key
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVKey0, X
 		CMP	#$FF
 		LBEQ	@exit2
 
-		LDY	#BEN_SVCE_DATA::bfrq
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVBfqL0, X
 		STA	valBenTmp3
-		INY
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVBfqH0, X
 		STA	valBenTmp3 + 1
 
 		JSR	_benitoWrSIDFrq
@@ -2011,12 +2023,13 @@ _benitoGetSIDBase:
 		CMP	#VAL_BEN_NUMSVCE
 		BCS	@fail
 
+;	Through .Y, so the caller keeps the voice in .X
 		ASL
-		TAX
+		TAY
 
-		LDA	valBenSBA0, X
+		LDA	valBenSBA0, Y
 		STA	recBenSIDG + BEN_SIDC_GHOST::base
-		LDA	valBenSBA0 + 1, X
+		LDA	valBenSBA0 + 1, Y
 		STA	recBenSIDG + BEN_SIDC_GHOST::base + 1
 
 @exit:
@@ -2049,8 +2062,7 @@ _benitoProcPWav:
 		LDA	#$00
 		STA	ptrBenitoB32 + 3
 
-		LDY	#BEN_SVCE_DATA::wvti
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVWti0, X
 		PHA
 		LDY	#BEN_VPCH_REF::wsiz
 		LDA	(ptrBenitoA32 + 2), Y
@@ -2069,15 +2081,10 @@ _benitoProcPWav:
 		BNE	@tstdly
 
 @donewav:
-		LDY	#BEN_SVCE_DATA::wvti
-		LDA	(ptrBenitoA32), Y
-		TAX
-		INX
-		TXA
-		STA	(ptrBenitoA32), Y
-		INY
+		INC	valBenVWti0, X
+
 		LDA	#$00
-		STA	(ptrBenitoA32), Y
+		STA	valBenVWtc0, X
 
 @skipwav:
 		RTS
@@ -2091,16 +2098,13 @@ _benitoProcPWav:
 		SBC	#$10
 		STA	valBenTmp0
 
-		LDY	#BEN_SVCE_DATA::wvtc
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVWtc0, X
 
 		CMP	valBenTmp0
 		BCS	@donewav
 
-		TAX
-		INX
-		TXA
-		STA	(ptrBenitoA32), Y
+		INC	valBenVWtc0, X
+
 		JMP	@skipwav
 
 @tstinaud:
@@ -2127,11 +2131,10 @@ _benitoProcPWav:
 		NOP
 		LDA	(ptrBenitoB32), Z
 
-		LDY	#BEN_SVCE_DATA::wvti
-		STA	(ptrBenitoA32), Y
-		INY
+		STA	valBenVWti0, X
+
 		LDA	#$00
-		STA	(ptrBenitoA32), Y
+		STA	valBenVWtc0, X
 
 		JMP	@skipwav
 
@@ -2517,7 +2520,7 @@ _benitoNoteOn:
 @tstvpch:
 ;	SID voice, index in .X.  Park it before the ghost clear below
 ;	takes .X for a counter.
-		STX	valBenTmp0
+		STX	valBenCurVc
 
 		LDA	#$00
 		LDX	#.sizeof(BEN_SIDC_GHOST) - 1
@@ -2539,7 +2542,7 @@ _benitoNoteOn:
 		LDA	valBenSFq0 + 1, X
 		STA	recBenSIDG + BEN_SIDC_GHOST::freq + 1
 
-		LDA	valBenTmp0
+		LDA	valBenCurVc
 		JSR	_benitoGetSIDBase
 		BCC	@initNote
 
@@ -2547,25 +2550,15 @@ _benitoNoteOn:
 		RTS
 
 @initNote:
-		LDA	valBenTmp0
-		ASL
-		TAX
+		LDX	valBenCurVc
 
-		LDA	idxBenSVc0, X
-		STA	ptrBenitoA32
-		LDA	idxBenSVc0 + 1, X
-		STA	ptrBenitoA32 + 1
-
-		LDY #BEN_SVCE_DATA::key
 		LDA	recBenSIDG + BEN_SIDC_GHOST::key
-		STA	(ptrBenitoA32), Y
+		STA	valBenVKey0, X
 
-		LDY	#BEN_SVCE_DATA::curp
 		LDA	valBenPP64
-		STA	(ptrBenitoA32), Y
+		STA	valBenVCrpL0, X
 		LDA	valBenPP64 + 1
-		INY
-		STA	(ptrBenitoA32), Y
+		STA	valBenVCrpH0, X
 
 		LDA	valBenCurCh
 		ASL
@@ -2638,11 +2631,11 @@ _benitoNoteOn:
 		JMP	@tstpulse
 
 @readwav:
-		LDY	#BEN_SVCE_DATA::wvti
+		LDX	valBenCurVc
+
 		LDA	#$00
-		STA	(ptrBenitoA32), Y
-		INY
-		STA	(ptrBenitoA32), Y
+		STA	valBenVWti0, X
+		STA	valBenVWtc0, X
 
 		JSR	_benitoProcPWav
 
@@ -2654,23 +2647,21 @@ _benitoNoteOn:
 		STA	recBenSIDG + BEN_SIDC_GHOST::width + 1
 
 @updatesid:
-;	Shadow the waveform byte before ptrBenitoA32 is repointed at
-;	the SID.  SID registers are write only, so note off cannot
-;	read the control register back to clear GATE.
-		LDY	#BEN_SVCE_DATA::gate
+;	Shadow the waveform byte - SID registers are write only, so note
+;	off cannot read the control register back to clear GATE.
+		LDX	valBenCurVc
+
 		LDA	recBenSIDG + BEN_SIDC_GHOST::wav
-		STA	(ptrBenitoA32), Y
+		STA	valBenVGat0, X
 
 ;	Seat the base frequency through whatever bend the channel is
 ;	already holding, so a note started with the wheel off centre
 ;	arrives bent instead of jumping there on the next event.
 		JSR	_benitoCalcBFrq
 
-		LDY	#BEN_SVCE_DATA::bfrq
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVBfqL0, X
 		STA	recBenSIDG + BEN_SIDC_GHOST::freq
-		INY
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVBfqH0, X
 		STA	recBenSIDG + BEN_SIDC_GHOST::freq + 1
 
 ;	Velocity seats the sustain.  SID sustain is a ceiling the note can
@@ -2683,8 +2674,7 @@ _benitoNoteOn:
 		LDA	recBenSIDG + BEN_SIDC_GHOST::sus
 		JSR	_benitoScaleSus
 
-		LDY	#BEN_SVCE_DATA::vsus
-		STA	(ptrBenitoA32), Y
+		STA	valBenVSus0, X
 
 ;	Expression is channel state and persists across notes, so a note
 ;	arriving while the fader is down starts down.  It scales the value
@@ -2711,13 +2701,11 @@ _benitoNoteOn:
 		AND	#$0F
 		ORA	valBenTmp2
 
-		LDY	#BEN_SVCE_DATA::csr
-		STA	(ptrBenitoA32), Y
+		STA	valBenVCsr0, X
 
 ;	A new note owns the voice, whatever the pedal was holding
 		LDA	#$00
-		LDY	#BEN_SVCE_DATA::hold
-		STA	(ptrBenitoA32), Y
+		STA	valBenVHld0, X
 
 		LDA	recBenSIDG + BEN_SIDC_GHOST::base
 		STA	ptrBenitoA32
@@ -2800,61 +2788,40 @@ _benitoNoteOff:
 		RTS
 
 @voice:
-		STX	valBenTmp0
 		TXA
 		JSR	_benitoGetSIDBase
 		BCS	@exit
 
-		LDA	valBenTmp0
-		ASL
-		TAX
-
-		LDA	idxBenSVc0, X
-		STA	ptrBenitoA32
-		LDA	idxBenSVc0 + 1, X
-		STA	ptrBenitoA32 + 1
-
 ;	Ignore a note off that is not for the sounding key
-		LDY #BEN_SVCE_DATA::key
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVKey0, X
 		CMP	valBenBuf0 + 1
 		BNE	@exit
 
 		LDA	#$FF
-		STA	(ptrBenitoA32), Y
+		STA	valBenVKey0, X
 
 ;	The sustain pedal holds the note past its note off.  The key is
 ;	cleared either way, because the note is logically over and a new
 ;	one may take the voice - the hold flag is what remembers that
 ;	something is still sounding.
-		LDX	valBenCurCh
-		LDA	valBenPedal0, X
+		LDY	valBenCurCh
+		LDA	valBenPedal0, Y
 		BEQ	@release
 
 		LDA	#$FF
-		LDY	#BEN_SVCE_DATA::hold
-		STA	(ptrBenitoA32), Y
+		STA	valBenVHld0, X
 
 		RTS
 
 @release:
 ;	Clear GATE only, so the voice runs its release phase.  The
 ;	waveform comes from the shadow - SID regs are write only.
-		LDY	#BEN_SVCE_DATA::gate
-		LDA	(ptrBenitoA32), Y
-		AND	#$FE
-		STA	(ptrBenitoA32), Y
-		STA	recBenSIDG + BEN_SIDC_GHOST::wav
+		LDA	valBenVGat0, X
+		AND	#(255 - VAL_BEN_SIDCTL_GATE)
+		STA	valBenVGat0, X
+		STA	valBenTmp3
 
-		LDA	recBenSIDG + BEN_SIDC_GHOST::base
-		STA	ptrBenitoA32
-		LDA	recBenSIDG + BEN_SIDC_GHOST::base + 1
-		STA	ptrBenitoA32 + 1
-
-		LDY	#$04
-		LDA	recBenSIDG + BEN_SIDC_GHOST::wav
-
-		STA	(ptrBenitoA32), Y
+		JSR	_benitoWrSIDCtl
 
 @exit:
 		RTS
@@ -2903,28 +2870,17 @@ _benitoPedalUp:
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
-		TXA
-		ASL
-		TAY
-
-		LDA	idxBenSVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenSVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
-		LDY	#BEN_SVCE_DATA::hold
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVHld0, X
 		BEQ	@exit
 
 		LDA	#$00
-		STA	(ptrBenitoA32), Y
+		STA	valBenVHld0, X
 
 ;	The note off was consumed when the pedal caught it, so this is
 ;	where its release finally runs
-		LDY	#BEN_SVCE_DATA::gate
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVGat0, X
 		AND	#(255 - VAL_BEN_SIDCTL_GATE)
-		STA	(ptrBenitoA32), Y
+		STA	valBenVGat0, X
 		STA	valBenTmp3
 
 		JSR	_benitoWrSIDCtl
@@ -2973,28 +2929,17 @@ _benitoChanSilence:
 		RTS
 
 @voice:
-		TXA
-		ASL
-		TAY
-
-		LDA	idxBenSVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenSVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
-		LDY	#BEN_SVCE_DATA::key
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVKey0, X
 		CMP	#$FF
 		BEQ	@exit
 
 		LDA	#$FF
-		STA	(ptrBenitoA32), Y
+		STA	valBenVKey0, X
 
 ;	The vibrato has nothing left to swing around, and the pedal has
 ;	nothing left to hold
 		LDA	#$00
-		LDY	#BEN_SVCE_DATA::hold
-		STA	(ptrBenitoA32), Y
+		STA	valBenVHld0, X
 
 		LDA	valBenCurCh
 		ASL
@@ -3009,8 +2954,7 @@ _benitoChanSilence:
 
 ;	Clear GATE only.  The waveform comes from the shadow, since
 ;	SID registers cannot be read back.
-		LDY	#BEN_SVCE_DATA::gate
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVGat0, X
 		AND	#(255 - VAL_BEN_SIDCTL_GATE)
 
 		JMP	@write
@@ -3021,22 +2965,10 @@ _benitoChanSilence:
 		LDA	#VAL_BEN_SIDCTL_TEST
 
 @write:
-		LDY	#BEN_SVCE_DATA::gate
-		STA	(ptrBenitoA32), Y
-		STA	valBenTmp0
+		STA	valBenVGat0, X
+		STA	valBenTmp3
 
-		TXA
-		ASL
-		TAY
-
-		LDA	valBenSBA0, Y
-		STA	ptrBenitoB32
-		LDA	valBenSBA0 + 1, Y
-		STA	ptrBenitoB32 + 1
-
-		LDY	#$04
-		LDA	valBenTmp0
-		STA	(ptrBenitoB32), Y
+		JSR	_benitoWrSIDCtl
 
 @exit:
 		RTS
@@ -3094,35 +3026,22 @@ _benitoInitSIDs:
 		ASL
 		TAY
 
-		LDA	idxBenSVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenSVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
-		LDY #BEN_SVCE_DATA::key
 		LDA	#$FF
-		STA	(ptrBenitoA32), Y
+		STA	valBenVKey0, X
 
 ;	Match the control register value @loop1 writes below
-		LDY	#BEN_SVCE_DATA::gate
 		LDA	#$20
-		STA	(ptrBenitoA32), Y
+		STA	valBenVGat0, X
 
 ;	Nothing is sounding, so nothing is bent, sustaining or held.
-;	bfrq, vsus, csr and hold are adjacent, so one run of stores does
-;	the lot.  The owning channel is NOT cleared - that comes from the
-;	channel map, not from whether a note happens to be playing.
+;	The owning channel is NOT cleared - that comes from the channel
+;	map, not from whether a note happens to be playing.
 		LDA	#$00
-		LDY	#BEN_SVCE_DATA::bfrq
-		STA	(ptrBenitoA32), Y
-		INY
-		STA	(ptrBenitoA32), Y
-		INY
-		STA	(ptrBenitoA32), Y
-		INY
-		STA	(ptrBenitoA32), Y
-		INY
-		STA	(ptrBenitoA32), Y
+		STA	valBenVBfqL0, X
+		STA	valBenVBfqH0, X
+		STA	valBenVSus0, X
+		STA	valBenVCsr0, X
+		STA	valBenVHld0, X
 
 		INX
 		CPX	#VAL_BEN_NUMSVCE
@@ -3202,17 +3121,7 @@ _benitoInitDACs:
 @loop0:
 ;	The power on level and pan belong to whichever channel drives
 ;	the voice, so an unclaimed voice gets nothing seeded at all.
-		TXA
-		ASL
-		TAY
-
-		LDA	idxBenDVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenDVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
-		LDY	#BEN_DVCE_DATA::chan
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenDChn0, X
 		CMP	#$FF
 		BEQ	@next0
 
@@ -3283,16 +3192,7 @@ _benitoSetDACLvl:
 
 ;	The level and the pan belong to the MIDI channel driving this
 ;	voice, not to the voice itself
-		ASL
-		TAY
-		LDA	idxBenDVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenDVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
-		LDY	#BEN_DVCE_DATA::chan
-		LDA	(ptrBenitoA32), Y
-		TAY
+		LDY	valBenDChn0, X
 
 		LDA	valBenVol0, Y
 		AND	#$7F
@@ -3496,6 +3396,26 @@ _benitoChanDev:
 		TAX
 		PLA
 
+;	The voice index reaches array indexing everywhere downstream, so a
+;	map pointing off the end has to fail HERE.  The synth does not
+;	validate maps, but "let the user make bad decisions" stops short of
+;	writing outside the arrays.
+		CMP	#VAL_BEN_DEV_SID
+		BNE	@tstdac
+
+		CPX	#VAL_BEN_NUMSVCE
+		BCS	@none
+
+		CLC
+		RTS
+
+@tstdac:
+		CMP	#VAL_BEN_DEV_DAC
+		BNE	@none
+
+		CPX	#VAL_BEN_NUMDVCE
+		BCS	@none
+
 		CLC
 		RTS
 
@@ -3514,39 +3434,17 @@ _benitoBindVoices:
 ;	reverse has to exist as well.  A voice no channel claims is left
 ;	unowned and simply never sounds.
 
+		LDA	#$FF
+
 		LDX	#(VAL_BEN_NUMSVCE - 1)
 @loop0:
-		TXA
-		ASL
-		TAY
-
-		LDA	idxBenSVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenSVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
-		LDA	#$FF
-		LDY	#BEN_SVCE_DATA::chan
-		STA	(ptrBenitoA32), Y
-
+		STA	valBenVChn0, X
 		DEX
 		BPL	@loop0
 
 		LDX	#(VAL_BEN_NUMDVCE - 1)
 @loop1:
-		TXA
-		ASL
-		TAY
-
-		LDA	idxBenDVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenDVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
-		LDA	#$FF
-		LDY	#BEN_DVCE_DATA::chan
-		STA	(ptrBenitoA32), Y
-
+		STA	valBenDChn0, X
 		DEX
 		BPL	@loop1
 
@@ -3570,17 +3468,9 @@ _benitoBindVoices:
 		CMP	#VAL_BEN_NUMSVCE
 		BCS	@next
 
-		ASL
 		TAY
-
-		LDA	idxBenSVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenSVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
 		TXA
-		LDY	#BEN_SVCE_DATA::chan
-		STA	(ptrBenitoA32), Y
+		STA	valBenVChn0, Y
 
 		JMP	@next
 
@@ -3589,17 +3479,9 @@ _benitoBindVoices:
 		CMP	#VAL_BEN_NUMDVCE
 		BCS	@next
 
-		ASL
 		TAY
-
-		LDA	idxBenDVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenDVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
 		TXA
-		LDY	#BEN_DVCE_DATA::chan
-		STA	(ptrBenitoA32), Y
+		STA	valBenDChn0, Y
 
 @next:
 		INX
@@ -3676,9 +3558,9 @@ _benitoWrSIDSR:
 _benitoCalcBFrq:
 ;-----------------------------------------------------------
 ;	Seat a SID voice's base frequency from its key and the bend
-;	standing on its channel.  X is the channel, ptrBenitoA32
-;	points at its record, and the answer lands in
-;	BEN_SVCE_DATA::bfrq.  Clobbers valBenTmp0 to valBenTmp3.
+;	standing on the channel that drives it.  .X is the voice; the
+;	answer lands in valBenVBfqL0/H0.  .X survives, valBenTmp0 to
+;	valBenTmp3 do not.
 ;
 ;	The offset is in 256ths of a semitone.  Whole semitones of it
 ;	just index the note table init already built, so only the
@@ -3689,16 +3571,14 @@ _benitoCalcBFrq:
 ;	Shifting the offset arithmetically floors it, which is what
 ;	leaves the fraction positive on a downward bend.
 
-		LDY	#BEN_SVCE_DATA::key
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVKey0, X
 		CMP	#$FF
 		LBEQ	@exit
 
 		STA	valBenTmp0
 
 ;	The bend belongs to whichever channel drives this voice
-		LDY	#BEN_SVCE_DATA::chan
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVChn0, X
 		ASL
 		TAY
 
@@ -3804,12 +3684,10 @@ _benitoCalcBFrq:
 		INC	valBenTmp3 + 1
 
 @store0:
-		LDY	#BEN_SVCE_DATA::bfrq
 		LDA	valBenTmp3
-		STA	(ptrBenitoA32), Y
-		INY
+		STA	valBenVBfqL0, X
 		LDA	valBenTmp3 + 1
-		STA	(ptrBenitoA32), Y
+		STA	valBenVBfqH0, X
 
 @exit:
 		RTS
@@ -3819,8 +3697,8 @@ _benitoCalcBFrq:
 _benitoApplyVib:
 ;-----------------------------------------------------------
 ;	Swing a sounding voice around its base frequency by the shared
-;	LFO.  X is the voice and ptrBenitoA32 points at its record;
-;	both survive, so benitoPulse can call this mid loop.
+;	LFO.  .X is the voice and survives, so benitoPulse can call this
+;	in the middle of its loop.
 ;
 ;		delta = bfrq * |lfo| * mfac / 2^24
 ;
@@ -3828,8 +3706,7 @@ _benitoApplyVib:
 ;	branch, which is why the depth is pre-scaled at the controller
 ;	rather than here.
 
-		LDY	#BEN_SVCE_DATA::chan
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVChn0, X
 		ASL
 		TAY
 
@@ -3862,12 +3739,10 @@ _benitoApplyVib:
 		LDA	#$00
 		STA	valBenTmp1 + 3
 
-		LDY	#BEN_SVCE_DATA::bfrq
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVBfqL0, X
 		STA	valBenTmp0
 		STA	valBenTmp3
-		INY
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVBfqH0, X
 		STA	valBenTmp0 + 1
 		STA	valBenTmp3 + 1
 		LDA	#$00
@@ -4025,17 +3900,7 @@ _benitoPBUpdate:
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
-		TXA
-		ASL
-		TAY
-
-		LDA	idxBenSVc0, Y
-		STA	ptrBenitoA32
-		LDA	idxBenSVc0 + 1, Y
-		STA	ptrBenitoA32 + 1
-
-		LDY	#BEN_SVCE_DATA::key
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVKey0, X
 		CMP	#$FF
 		BEQ	@exit
 
@@ -4044,11 +3909,9 @@ _benitoPBUpdate:
 ;	Vibrato will move it again on the next pulse, but a wheel that
 ;	is standing still must not leave the note where the last swing
 ;	happened to put it
-		LDY	#BEN_SVCE_DATA::bfrq
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVBfqL0, X
 		STA	valBenTmp3
-		INY
-		LDA	(ptrBenitoA32), Y
+		LDA	valBenVBfqH0, X
 		STA	valBenTmp3 + 1
 
 		JSR	_benitoWrSIDFrq
