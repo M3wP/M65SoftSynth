@@ -187,6 +187,12 @@ def main():
     ap.add_argument('--hat')
     ap.add_argument('--rawdir', default='test',
                     help='where to drop the generated .raw files')
+    ap.add_argument('--rate', type=int, default=RATE,
+                    help='the sample rate the supplied .raw files really '
+                         'are, default %d.  Getting this wrong plays them '
+                         'at the wrong speed - a 44100 file declared as '
+                         '22050 comes out an octave low and half speed.'
+                         % RATE)
     ap.add_argument('--peak', type=int, default=120,
                     help='normalise supplied samples to this peak, 0 to '
                          'leave them alone')
@@ -204,6 +210,7 @@ def main():
         same mix arrives with less quantisation noise in it.
         """
         s = [x - 256 if x > 127 else x for x in raw]
+        ms = len(raw) / float(a.rate) * 1000.0
         pk = max(abs(v) for v in s) or 1
         note = []
 
@@ -222,9 +229,9 @@ def main():
             s = [int(round(v / float(pk) * a.peak)) for v in s]
 
         out = bytes(max(-128, min(127, v)) & 0xFF for v in s)
-        print('  %-6s %-18s %6d bytes%s'
+        print('  %-6s %-18s %6d bytes  %6.1f ms%s'
               % (name, os.path.basename(path or '(synthesised)'), len(out),
-                 '  ' + ', '.join(note) if note else ''))
+                 ms, '  ' + ', '.join(note) if note else ''))
         return out
 
     def load(path, fallback, name):
@@ -244,9 +251,9 @@ def main():
     snare = load(a.snare, make_snare, 'snare')
     hat = load(a.hat, make_hat, 'hat')
 
-    body = (sample_patch(0, 'Kick', kick) +
-            sample_patch(1, 'Snare', snare) +
-            sample_patch(2, 'Hat', hat))
+    body = (sample_patch(0, 'Kick', kick, rate=a.rate) +
+            sample_patch(1, 'Snare', snare, rate=a.rate) +
+            sample_patch(2, 'Hat', hat, rate=a.rate))
     bank = chunk(b'M65B', body)
 
     # Channel 9 kick and snare, channel 10 hats, both PERKEY on their own
@@ -272,7 +279,7 @@ def main():
     print('  drum map: note 36 -> patch 0, 38 -> 1, 42 -> 2')
     print('\nM65B chunk: %d bytes, 3 sample patches' % len(bank))
     print('  patch 0 Kick, 1 Snare, 2 Hat - 8 bit signed, %d Hz, no loop'
-          % RATE)
+          % a.rate)
     print('  root keys are left at 60 and are IGNORED on a PERKEY channel,')
     print('  which plays every sample at its own rate.')
 
