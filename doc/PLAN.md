@@ -17,9 +17,11 @@
 > (vel1, vel2). Expression is in and verified (expr1 to expr3:
 > the downward sweep follows, the upward sweep is correctly ignored, and a
 > fresh note picks up the standing fader position). Note velocity changed how
-> every earlier test sounds, because they all play at velocity 100. Still to
-> do, all SID side and none of it blocked: sustain pedal, all-notes-off, and
-> the per-chip filter lookup. Pitch
+> every earlier test sounds, because they all play at velocity 100. Channel mode
+> messages (CC 120, 121, 123-127) are in and build but are NOT yet heard on
+> hardware. Still to do: the sustain pedal, and the per-chip filter lookup -
+> which is now deliberately parked until the device config chunk, see
+> STRUCTURE.md "SID output assignment". Pitch
 > bend on the four sample channels is deliberately left out for now - it needs
 > the whole rate calculation redone rather than a register rewritten.
 >
@@ -28,10 +30,10 @@
 > InsDesigner moved to `tools/insdesigner/` and gained patch editing and wave
 > table editing. Tested and working.
 >
-> Known unresolved, recorded in STRUCTURE.md: the SIDs are supposed to be
-> L,R,L,R but MIDI channel 0 comes out on the right; the wave table Delay
-> command is broken and needs its intended encoding settled; InsDesigner still
-> cannot save or reload a bank.
+> Known unresolved, recorded in STRUCTURE.md: the wave table Delay command is
+> broken and needs its intended encoding settled; InsDesigner still cannot save
+> or reload a bank. The SID stereo question is answered - they are wired
+> R,R,L,L and panning them needs the mixer, which is a later job.
 >
 > Build: `make` -> `obj/rene.prg`, `make tool` -> InsDesigner. Read
 > `STRUCTURE.md` first - it carries the hardware facts that were expensive to

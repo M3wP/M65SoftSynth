@@ -523,6 +523,38 @@ the comparison, so the ratchet dies with the note but the fader position
 survives it - a note started after an ignored upward sweep comes in at the new
 high value, not at the ratcheted-down one.
 
+## Channel mode messages
+
+Per channel, as the MIDI spec has them - a sequencer emits them on every
+channel it used.
+
+| CC | | what Rene does |
+|---|---|---|
+| 120 | All Sound Off | stops the oscillator dead through the SID TEST bit |
+| 121 | Reset All Controllers | resets the controllers, leaves notes sounding |
+| 122 | Local Control | ignored |
+| 123-127 | All Notes Off | clears GATE, so the release phase runs |
+
+124 to 127 are the omni/mono/poly switches; the spec says they imply All Notes
+Off too, so they land in the same place.
+
+The difference between 120 and 123 is the audible one. **123 releases** - the
+note fades out over its release time, which is what a sequencer stopping
+mid-phrase should sound like. **120 stops dead** - TEST holds the oscillator
+and the envelope where they stand, and a later note on writes a fresh control
+byte which lifts it again. On the four sample channels there is no release
+phase, so both come to the same thing.
+
+Neither matches against the sounding key the way a note off does. Not having to
+know what is sounding is the whole point of them.
+
+CC 121 leaves channel volume and pan alone - the spec excludes them, and on the
+DAC channels they are the only thing holding the mix together. It does re-centre
+the bend and zero the mod wheel, in that order, so the note lands on its unbent
+pitch rather than wherever the last vibrato swing left it. Expression going back
+to 127 does **not** lift a sounding note; that is the ratchet working, not an
+oversight.
+
 ## Tempo timing
 
 `reneCalcTimer` turns the tempo meta-event into microseconds per pulse
@@ -632,9 +664,22 @@ channels used to sit hard on their wired side at volume 64.
 arithmetic tops out at 126 with volume at 127, and at 63 with the default volume
 of 64.
 
-### Unresolved
+### SID output assignment - resolved
 
-The SIDs are supposed to be L, R, L, R but MIDI channel 0 appears on the right,
-so something in the SID routing or the mixer is wrong. That is why
-`_benitoCCChange` still only touches the first chip's filter - extending it is not
-worth doing until the routing is understood.
+The four SIDs are wired **R, R, L, L**, which is why MIDI channel 0 comes out
+on the right. Nothing is broken; the assignment is simply not the L, R, L, R
+that was assumed, and not the Amiga-like arrangement anyone would expect.
+
+Unlike the DAC channels, there is no per-channel "other side" volume to correct
+it with - `$D71C` has no SID equivalent. **Panning the SIDs means going through
+the mixer coefficients**, which is a bigger job and is deliberately left for
+later.
+
+The MEGA65 mixer sums nine sources at 16 bit, and its clipping had to be
+reworked into saturation during development. Treat it as territory to enter
+deliberately rather than in passing.
+
+This is also why `_benitoCCChange` still only touches the first chip's filter.
+The per-chip lookup is worth writing when the device config chunk arrives, since
+that chunk is what makes the channel-to-chip mapping configurable - building it
+twice would be waste.

@@ -49,6 +49,10 @@ VAL_BEN_DACPANCTR	=	64
 
 VAL_BEN_DEFWAVFM	=	$20
 
+;SID voice control register bits.  Only the two the synth names.
+VAL_BEN_SIDCTL_GATE	=	$01
+VAL_BEN_SIDCTL_TEST	=	$08
+
 
 ;Pitch bend range in semitones when the sequencer has not asked for
 ;another.  Two is the General MIDI default.  SID style writing often
@@ -1507,6 +1511,21 @@ _benitoCCChange:
 		CMP	#$0B
 		LBEQ	@expr
 
+;	Channel mode messages.  122 is Local Control and means nothing
+;	here; 124 to 127 are the omni/mono/poly switches, which the
+;	spec says also imply All Notes Off.
+		CMP	#$78
+		LBEQ	@allsnd
+
+		CMP	#$79
+		LBEQ	@rstctl
+
+		CMP	#$7A
+		LBEQ	@ignore
+
+		CMP	#$7B
+		LBCS	@allnote
+
 		CMP	#$64
 		LBEQ	@rpnlsb
 
@@ -1637,6 +1656,37 @@ _benitoCCChange:
 @exit2:
 		RTS
 
+@allsnd:
+;	CC 120, All Sound Off - stop dead, no release
+		LDA	#$FF
+		STA	valBenTmp3
+
+		JMP	@silence
+
+@allnote:
+;	CC 123 and up, All Notes Off - release properly
+		LDA	#$00
+		STA	valBenTmp3
+
+@silence:
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+
+		JSR	_benitoChanSilence
+
+@ignore:
+		RTS
+
+@rstctl:
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+
+		JSR	_benitoResetCtrl
+
+		RTS
+
 @expr:
 ;	CC 11.  SID sustain is a ceiling the envelope can only fall to, so
 ;	expression pulls a sounding note down but can never lift it back -
@@ -1719,7 +1769,7 @@ _benitoCCChange:
 		LDA	valBenBuf0
 		AND	#$0F
 		CMP	#$0C
-		BCS	@exit2
+		LBCS	@exit2
 
 		TAX
 
@@ -2690,6 +2740,153 @@ _benitoNoteOff:
 		LDA	recBenSIDG + BEN_SIDC_GHOST::wav
 
 		STA	(ptrBenitoA32), Y
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoChanSilence:
+;-----------------------------------------------------------
+;	Silence channel X.
+;
+;	valBenTmp3 zero releases the note, so the envelope runs its
+;	release phase - that is CC 123, All Notes Off.  Non-zero stops
+;	the oscillator and the envelope dead through the TEST bit,
+;	which is CC 120, All Sound Off.
+;
+;	Unlike a note off this does not match against the sounding
+;	key.  Not having to know what is sounding is the whole point.
+
+		CPX	#$0C
+		BCC	@voice
+
+;	Audio DMA channel.  There is no release phase to run, so both
+;	messages come to the same thing here.
+		TXA
+		SEC
+		SBC	#$0C
+
+		ASL
+		ASL
+		ASL
+		ASL
+		TAY
+
+		LDA	#$00
+		STA	$D720, Y
+
+		RTS
+
+@voice:
+		TXA
+		ASL
+		TAY
+
+		LDA	idxBenSCh0, Y
+		STA	ptrBenitoA32
+		LDA	idxBenSCh0 + 1, Y
+		STA	ptrBenitoA32 + 1
+
+		LDY	#BEN_SCHN_DATA::key
+		LDA	(ptrBenitoA32), Y
+		CMP	#$FF
+		BEQ	@exit
+
+		LDA	#$FF
+		STA	(ptrBenitoA32), Y
+
+;	The vibrato has nothing left to swing around
+		LDA	#$00
+		LDY	#BEN_SCHN_DATA::mfac
+		STA	(ptrBenitoA32), Y
+		INY
+		STA	(ptrBenitoA32), Y
+
+		LDA	valBenTmp3
+		BNE	@kill
+
+;	Clear GATE only.  The waveform comes from the shadow, since
+;	SID registers cannot be read back.
+		LDY	#BEN_SCHN_DATA::gate
+		LDA	(ptrBenitoA32), Y
+		AND	#(255 - VAL_BEN_SIDCTL_GATE)
+
+		JMP	@write
+
+@kill:
+;	TEST holds the oscillator and the envelope where they stand.
+;	A later note on writes a fresh control byte and lifts it.
+		LDA	#VAL_BEN_SIDCTL_TEST
+
+@write:
+		LDY	#BEN_SCHN_DATA::gate
+		STA	(ptrBenitoA32), Y
+		STA	valBenTmp0
+
+		TXA
+		ASL
+		TAY
+
+		LDA	valBenSBA0, Y
+		STA	ptrBenitoB32
+		LDA	valBenSBA0 + 1, Y
+		STA	ptrBenitoB32 + 1
+
+		LDY	#$04
+		LDA	valBenTmp0
+		STA	(ptrBenitoB32), Y
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoResetCtrl:
+;-----------------------------------------------------------
+;	CC 121, Reset All Controllers, on channel X.  Notes carry on
+;	sounding - this resets the controllers, not the voices.
+;
+;	Channel volume and pan are deliberately left alone; the MIDI
+;	spec excludes them, and on the DAC channels they are the only
+;	thing holding the mix together.
+;
+;	Expression going back to 127 does NOT lift a note that is
+;	already sounding.  That is the ratchet doing its job rather
+;	than an oversight - the SID envelope cannot climb to a higher
+;	sustain once it has settled.
+
+		LDA	#$7F
+		STA	valBenExpr0, X
+		STA	valBenRPNM0, X
+		STA	valBenRPNL0, X
+
+		TXA
+		ASL
+		TAY
+
+		LDA	#<8192
+		STA	valBenPBRw0, Y
+		LDA	#>8192
+		STA	valBenPBRw0 + 1, Y
+
+		CPX	#$0C
+		BCS	@exit
+
+;	Mod wheel to zero before the re-seat, so the note ends up on
+;	its unbent pitch rather than wherever the last swing left it
+		LDA	idxBenSCh0, Y
+		STA	ptrBenitoA32
+		LDA	idxBenSCh0 + 1, Y
+		STA	ptrBenitoA32 + 1
+
+		LDA	#$00
+		LDY	#BEN_SCHN_DATA::mfac
+		STA	(ptrBenitoA32), Y
+		INY
+		STA	(ptrBenitoA32), Y
+
+		JSR	_benitoPBUpdate
 
 @exit:
 		RTS
