@@ -120,6 +120,45 @@ def sample_patch(idx, name, data, key=60, rate=RATE, signed=True,
     return rec(VAL_STYP, idx, 0, head) + rec(VAL_STYP, idx, 1, data)
 
 
+DEV_NONE, DEV_SID, DEV_DAC, DEV_OPL = 0x00, 0x10, 0x20, 0x30
+FLG_POLY, FLG_PKEY = 0x80, 0x40
+
+
+def default_map():
+    """The mapping the synth has when no chunk says otherwise.
+
+    Channels 0-11 are the twelve SID voices in order, 12-15 the four
+    audio DMA channels.  The device byte is a class in the high nibble
+    and an instance in the low; the voicing byte is flags plus a voice
+    number within that device.
+    """
+    m = []
+    for ch in range(12):
+        m.append([DEV_SID | (ch // 3), ch % 3])
+    for ch in range(4):
+        m.append([DEV_DAC, ch])
+    return m
+
+
+def drum_map(entries):
+    """128 notes, $FF meaning the key is empty and the note is dropped."""
+    m = [0xFF] * 128
+    for note, patch in entries.items():
+        m[note] = patch
+    return bytes(m)
+
+
+def devmap_chunk(chan, drums=None):
+    body = bytearray()
+    for dev, voi in chan:
+        body += bytes([dev, voi])
+    assert len(body) == 32, len(body)
+    out = rec(0x40, 0, 0, bytes(body))
+    if drums is not None:
+        out += rec(0x40, 0, 1, drums)
+    return chunk(b'M65D', out)
+
+
 def chunk(tag, body):
     return tag + struct.pack('>I', len(body)) + body
 
@@ -209,6 +248,28 @@ def main():
             sample_patch(1, 'Snare', snare) +
             sample_patch(2, 'Hat', hat))
     bank = chunk(b'M65B', body)
+
+    # Channel 9 kick and snare, channel 10 hats, both PERKEY on their own
+    # DAC voice.  Channels 12 and 13 have to move off voices 0 and 1 or
+    # they would claim them straight back - the binding runs in channel
+    # order and the last claim wins.
+    chan = default_map()
+    chan[9] = [DEV_DAC, FLG_PKEY | 0]
+    chan[10] = [DEV_DAC, FLG_PKEY | 1]
+    chan[12] = [DEV_DAC, 2]
+    chan[13] = [DEV_DAC, 3]
+    chan[14] = [DEV_NONE, 0]
+    chan[15] = [DEV_NONE, 0]
+
+    drums = drum_map({36: 0, 38: 1, 42: 2})
+    dev = devmap_chunk(chan, drums)
+
+    print('')
+    print('M65D chunk: %d bytes' % len(dev))
+    print('  ch 9  DAC voice 0 PERKEY    ch 12 DAC voice 2')
+    print('  ch 10 DAC voice 1 PERKEY    ch 13 DAC voice 3')
+    print('  ch 14 and 15 unmapped, so nothing claims a voice back')
+    print('  drum map: note 36 -> patch 0, 38 -> 1, 42 -> 2')
     print('\nM65B chunk: %d bytes, 3 sample patches' % len(bank))
     print('  patch 0 Kick, 1 Snare, 2 Hat - 8 bit signed, %d Hz, no loop'
           % RATE)
@@ -218,7 +279,10 @@ def main():
     if a.mid:
         with open(a.mid, 'rb') as f:
             src = f.read()
-        out = strip_bank(src) + bank
+        # M65D FIRST.  The patch loader reads records until the
+        # FILE ends rather than until its chunk does, so nothing
+        # may follow M65B.
+        out = strip_bank(src) + dev + bank
         dest = a.out or (os.path.splitext(a.mid)[0] + '.mma')
         with open(dest, 'wb') as f:
             f.write(out)

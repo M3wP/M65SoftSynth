@@ -107,6 +107,15 @@ VAL_BEN_DEV_NONE	=	$00
 VAL_BEN_DEV_SID		=	$01
 VAL_BEN_DEV_DAC		=	$02
 VAL_BEN_DEV_OPL		=	$03
+
+;Channel map flags, the top two bits of the voicing byte.
+;
+;PERKEY and POLY are orthogonal.  PERKEY says which patch a key picks;
+;POLY says how many voices the channel may use.  A MONO PERKEY channel
+;is one drum channel, tracker style, and needs no voice allocator at
+;all - which is why drums work before polyphony does.
+VAL_BEN_CHFLG_POLY	=	$80
+VAL_BEN_CHFLG_PKEY	=	$40
 VAL_BEN_SIZSFQGN	=	$01000000
 ;The MEGA65 "1MHz" clock, which tunes both the SID oscillators
 ;and the CIAs.  These are MEGA65 values, NOT the C64 ones - the
@@ -685,6 +694,34 @@ valBenChVce0:
 	.byte		$00, $01, $02, $03, $04, $05
 	.byte		$06, $07, $08, $09, $0A, $0B
 	.byte		$00, $01, $02, $03
+
+;Per channel flags.  Everything is SINGLE and MONO until an M65D chunk
+;says otherwise, which is the behaviour every earlier test expects.
+valBenChFlg0:
+	.repeat	VAL_BEN_NUMMCHN
+	.byte		$00
+	.endrepeat
+
+;The drum map: one patch number per MIDI note, $FF for an empty key.
+;
+;One map, shared by every PERKEY channel.  Which patch table a number
+;indexes is decided by the channel's device - voice patches for a SID,
+;sample patches for a DAC - so the same map serves both, and in
+;practice they never collide because drum channels play different
+;notes.
+;
+;An empty key drops the note rather than playing something wrong.
+valBenDrum0:
+	.repeat	128
+	.byte		$FF
+	.endrepeat
+
+;Staging for the 32 byte channel map as the chunk carries it, before
+;benitoSetChanMap unpacks it.
+valBenDMBuf0:
+	.repeat	(VAL_BEN_NUMMCHN * 2)
+	.byte		$00
+	.endrepeat
 
 ;The MIDI channel of the event in hand.  _benitoChanDev leaves it here
 ;so a handler can reach the per channel state without picking it out of
@@ -1907,6 +1944,12 @@ _benitoCCChange:
 		CMP	#VAL_BEN_DEV_SID
 		LBNE	@exit2
 
+;	Drums do not wobble
+		LDY	valBenCurCh
+		LDA	valBenChFlg0, Y
+		AND	#VAL_BEN_CHFLG_PKEY
+		LBNE	@exit2
+
 		LDA	valBenBuf0 + 2
 		STA	valBenTmp0
 		LDA	#$00
@@ -1981,6 +2024,13 @@ _benitoPrgChange:
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
+;	A PERKEY channel has nothing for a program change to select -
+;	the drum map decides, key by key
+		LDY	valBenCurCh
+		LDA	valBenChFlg0, Y
+		AND	#VAL_BEN_CHFLG_PKEY
+		BNE	@exit
+
 		LDA	valBenBuf0 + 1
 		AND	#$3F
 		ASL
@@ -1998,6 +2048,11 @@ _benitoPrgChange:
 		RTS
 
 @tstdacs:
+		LDY	valBenCurCh
+		LDA	valBenChFlg0, Y
+		AND	#VAL_BEN_CHFLG_PKEY
+		BNE	@exit
+
 		LDA	valBenBuf0 + 1
 		AND	#$1F
 		ASL
@@ -2239,6 +2294,24 @@ _benitoCalcSmpRate:
 		LDA	$D77D
 		STA	valBenTmp1 + 3
 
+;	A PERKEY channel is a drum channel: the note picks the patch, it
+;	does not transpose it.  A ratio of exactly 1.0, so the sample
+;	plays at its own rate and the patch's root key goes unused.
+		LDY	valBenCurCh
+		LDA	valBenChFlg0, Y
+		AND	#VAL_BEN_CHFLG_PKEY
+		BEQ	@transp
+
+		LDA	#$00
+		STA	valBenTmp2
+		STA	valBenTmp2 + 1
+		STA	valBenTmp2 + 3
+		LDA	#$01
+		STA	valBenTmp2 + 2
+
+		JMP	@rate
+
+@transp:
 ;	NF[note]
 		LDA	valBenBuf0 + 1
 		CMP	#(VAL_BEN_MAXMIDIN + 1)
@@ -2276,6 +2349,7 @@ _benitoCalcSmpRate:
 		LDA	$D76D
 		STA	valBenTmp2 + 3
 
+@rate:
 ;	rate = R0 * ratio.  Both are 16.16, so the product is
 ;	rate * 2^32 - take bytes 4 to 6.
 		__BEN_MATH_MEM32_MEM32	valBenTmp1, valBenTmp2
@@ -2361,14 +2435,9 @@ _benitoNoteOn:
 ;	register offset.
 		PHX
 
-		LDA	valBenCurCh
-		ASL
-		TAY
-
-		LDA	valBenPPtr0, Y
-		STA	ptrBenitoA32 + 2
-		LDA	valBenPPtr0 + 1, Y
-		STA	ptrBenitoA32 + 3
+		LDA	#VAL_BEN_DEV_DAC
+		JSR	_benitoNotePatch
+		LBCS	@drop
 
 
 ;	Work out the playback rate for this note from the patch's
@@ -2560,14 +2629,9 @@ _benitoNoteOn:
 		LDA	valBenPP64 + 1
 		STA	valBenVCrpH0, X
 
-		LDA	valBenCurCh
-		ASL
-		TAY
-
-		LDA	valBenPPtr0, Y
-		STA	ptrBenitoA32 + 2
-		LDA	valBenPPtr0 + 1, Y
-		STA	ptrBenitoA32 + 3
+		LDA	#VAL_BEN_DEV_SID
+		JSR	_benitoNotePatch
+		BCS	@defpatch
 
 		LDA	ptrBenitoA32 + 2
 		ORA	ptrBenitoA32 + 3
@@ -3425,6 +3489,196 @@ _benitoChanDev:
 
 
 ;-----------------------------------------------------------
+benitoResetChanMap:
+;-----------------------------------------------------------
+;	Put the channel map back to the hardcoded arrangement and empty
+;	the drum map.
+;
+;	Loading a bank has to start from a known map, or a file with no
+;	M65D chunk would silently inherit the last one that had.
+
+		LDX	#$00
+@loop0:
+		CPX	#VAL_BEN_NUMSVCE
+		BCS	@dac0
+
+		LDA	#VAL_BEN_DEV_SID
+		STA	valBenChDev0, X
+
+		TXA
+		STA	valBenChVce0, X
+
+		JMP	@next0
+
+@dac0:
+		LDA	#VAL_BEN_DEV_DAC
+		STA	valBenChDev0, X
+
+		TXA
+		SEC
+		SBC	#VAL_BEN_NUMSVCE
+		STA	valBenChVce0, X
+
+@next0:
+		LDA	#$00
+		STA	valBenChFlg0, X
+
+		INX
+		CPX	#VAL_BEN_NUMMCHN
+		BNE	@loop0
+
+		LDA	#$FF
+		LDY	#$00
+@loop1:
+		STA	valBenDrum0, Y
+		INY
+		BPL	@loop1
+
+		JSR	_benitoBindVoices
+
+		RTS
+
+
+;-----------------------------------------------------------
+benitoSetChanMap:
+;-----------------------------------------------------------
+;	Unpack the 32 bytes in valBenDMBuf0 - device, then voicing and
+;	flags, for each of the sixteen channels - into the runtime
+;	arrays, and rebuild the reverse binding.
+;
+;	The chunk's device byte is a class in the high nibble and an
+;	instance in the low.  The runtime wants a class and a FLAT voice
+;	index, because valBenSBA0 already runs flat across all four
+;	chips, so a SID's chip and voice fold together here.
+
+		LDX	#$00
+		LDY	#$00
+@loop0:
+		LDA	valBenDMBuf0, Y
+		STA	valBenTmp0
+		INY
+		LDA	valBenDMBuf0, Y
+		STA	valBenTmp1
+		INY
+
+		LDA	valBenTmp0
+		LSR
+		LSR
+		LSR
+		LSR
+		STA	valBenChDev0, X
+
+		LDA	valBenTmp1
+		AND	#(VAL_BEN_CHFLG_POLY | VAL_BEN_CHFLG_PKEY)
+		STA	valBenChFlg0, X
+
+		LDA	valBenTmp1
+		AND	#$0F
+		STA	valBenTmp2
+
+		LDA	valBenChDev0, X
+		CMP	#VAL_BEN_DEV_SID
+		BNE	@flat0
+
+;	chip * 3 + voice
+		LDA	valBenTmp0
+		AND	#$0F
+		STA	valBenTmp3
+
+		ASL
+		CLC
+		ADC	valBenTmp3
+		CLC
+		ADC	valBenTmp2
+		STA	valBenChVce0, X
+
+		JMP	@next0
+
+@flat0:
+		LDA	valBenTmp2
+		STA	valBenChVce0, X
+
+@next0:
+		INX
+		CPX	#VAL_BEN_NUMMCHN
+		BNE	@loop0
+
+		JSR	_benitoBindVoices
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoNotePatch:
+;-----------------------------------------------------------
+;	Work out which patch the note on in hand should use, into
+;	ptrBenitoA32 + 2.  .A is the device class on the way in.  Carry
+;	set means the note has no patch at all and should be dropped.
+;
+;	On a SINGLE channel that is just the channel's program.  On a
+;	PERKEY channel the note picks it out of the drum map instead,
+;	and $FF there means the key is empty.
+
+		STA	valBenTmp2
+
+		LDY	valBenCurCh
+		LDA	valBenChFlg0, Y
+		AND	#VAL_BEN_CHFLG_PKEY
+		BNE	@perkey
+
+		TYA
+		ASL
+		TAY
+
+		LDA	valBenPPtr0, Y
+		STA	ptrBenitoA32 + 2
+		LDA	valBenPPtr0 + 1, Y
+		STA	ptrBenitoA32 + 3
+
+		CLC
+		RTS
+
+@perkey:
+		LDY	valBenBuf0 + 1
+		LDA	valBenDrum0, Y
+		CMP	#$FF
+		BEQ	@none
+
+		LDY	valBenTmp2
+		CPY	#VAL_BEN_DEV_SID
+		BNE	@samp
+
+		AND	#$3F
+		ASL
+		TAY
+
+		LDA	idxBenVPc0, Y
+		STA	ptrBenitoA32 + 2
+		LDA	idxBenVPc0 + 1, Y
+		STA	ptrBenitoA32 + 3
+
+		CLC
+		RTS
+
+@samp:
+		AND	#$1F
+		ASL
+		TAY
+
+		LDA	idxBenSPc0, Y
+		STA	ptrBenitoA32 + 2
+		LDA	idxBenSPc0 + 1, Y
+		STA	ptrBenitoA32 + 3
+
+		CLC
+		RTS
+
+@none:
+		SEC
+		RTS
+
+
+;-----------------------------------------------------------
 _benitoBindVoices:
 ;-----------------------------------------------------------
 ;	Fill in each voice's owning channel from the channel map.
@@ -3892,7 +4146,12 @@ _benitoPBUpdate:
 		STA	valBenPBOf0 + 1, Y
 
 ;	Only the SID voices follow the bend for now - a sample channel
-;	would have to redo its whole rate calculation
+;	would have to redo its whole rate calculation.  Drums do not
+;	follow it at all, on either device.
+		LDA	valBenChFlg0, X
+		AND	#VAL_BEN_CHFLG_PKEY
+		BNE	@exit
+
 		TXA
 		JSR	_benitoChanDev
 		BCS	@exit

@@ -185,6 +185,9 @@ tokRenMTrk:
 tokRenM65B:
 	.asciiz		"M65B"
 
+tokRenM65D:
+	.asciiz		"M65D"
+
 
 flgRenDirty:
 	.byte		$00
@@ -360,6 +363,8 @@ main:
 		JSR	resetPatches
 
 		JSR	getFileName
+
+		JSR	loadDeviceMap
 
 		JSR	loadPatches
 		JSR	loadSong
@@ -596,6 +601,10 @@ resetPatches:
 		STA	ptrPatchData + 3
 
 		JSR	benitoClearPB
+
+;	The map has to go back to the defaults too, or a file with no
+;	M65D chunk would quietly inherit the last one that had
+		JSR	benitoResetChanMap
 
 		RTS
 
@@ -872,11 +881,19 @@ loadPatches:
 ;-----------------------------------------------------------
 findPatchBank:
 ;-----------------------------------------------------------
-;	Read MIDI Header ID
 		LDA	#<tokRenM65B
 		STA	ptrTemp0
 		LDA	#>tokRenM65B
 		STA	ptrTemp0 + 1
+
+;	falls into findChunk
+
+
+;-----------------------------------------------------------
+findChunk:
+;-----------------------------------------------------------
+;	Scan forward for the chunk whose four character ID ptrTemp0
+;	points at, leaving its length read on success.
 
 @loop0:
 		JSR	readChunkID
@@ -1237,6 +1254,137 @@ readChunkWord:
 		CLC
 
 @exit:
+		RTS
+
+
+;-----------------------------------------------------------
+readByte:
+;-----------------------------------------------------------
+;	Whichever DOS is built in.  The older code inlines this with an
+;	.if at every site; new code can just call it.
+
+	.if	.not	DEF_RENE_USEMINI
+		JMP	bigglesReadByte
+	.else
+		JMP	miniReadByte
+	.endif
+
+
+;-----------------------------------------------------------
+loadDeviceMap:
+;-----------------------------------------------------------
+;	Read the M65D chunk into the channel map and the drum map.
+;
+;	A file without one keeps the defaults, which are the mapping the
+;	synth had before any of this existed - so every earlier test
+;	still plays exactly as it always did.
+;
+;	This is its own pass over the file rather than part of
+;	loadPatches, because that loop reads records until the FILE runs
+;	out rather than until its chunk does.  M65D therefore has to come
+;	before M65B, and doc/mkbank.py writes it that way.
+
+		SEI
+
+	.if	.not	DEF_RENE_USEMINI
+		LDY	strRenFNam
+		INY
+		LDA	#$00
+		STA	strRenFNam, Y
+
+		LDX	#<(strRenFNam + 1)
+		LDY	#>(strRenFNam + 1)
+
+		JSR	bigglesSetFileName
+
+		LDY	strRenFNam
+		INY
+		LDA	#$20
+		STA	strRenFNam, Y
+
+		JSR	bigglesOpenFile
+	.else
+		LDA	strRenFNam
+		LDX	#<(strRenFNam + 1)
+		LDY	#>(strRenFNam + 1)
+
+		JSR	miniSetFileName
+
+		LDA	#VAL_DOSFTYPE_SEQ
+		JSR	miniSetFileType
+
+		JSR	miniOpenFile
+	.endif
+		BCS	@shut
+
+		LDA	#<tokRenM65D
+		STA	ptrTemp0
+		LDA	#>tokRenM65D
+		STA	ptrTemp0 + 1
+
+		JSR	findChunk
+		BCS	@done
+
+@loop0:
+;	Record header - type, index, subtype, length
+		LDX	#$00
+@loop1:
+		JSR	readByte
+		BCS	@done
+
+		STA	valRenPBB0, X
+		INX
+		CPX	#$05
+		BNE	@loop1
+
+		LDA	valRenPBB0
+		CMP	#$40
+		BNE	@done
+
+		LDA	valRenPBB0 + 2
+		BEQ	@chanmap
+
+		CMP	#$01
+		BEQ	@drummap
+
+		JMP	@done
+
+@chanmap:
+		LDY	#$00
+@loop2:
+		JSR	readByte
+		BCS	@done
+
+		STA	valBenDMBuf0, Y
+		INY
+		CPY	#(16 * 2)
+		BNE	@loop2
+
+		JSR	benitoSetChanMap
+
+		JMP	@loop0
+
+@drummap:
+		LDY	#$00
+@loop3:
+		JSR	readByte
+		BCS	@done
+
+		STA	valBenDrum0, Y
+		INY
+		BPL	@loop3
+
+		JMP	@loop0
+
+@done:
+	.if	.not	DEF_RENE_USEMINI
+		JSR	bigglesCloseFile
+	.else
+		JSR	miniCloseFile
+	.endif
+
+@shut:
+		CLI
 		RTS
 
 
