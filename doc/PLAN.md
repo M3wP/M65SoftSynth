@@ -15,7 +15,7 @@
 > mod wheel, sustain pedal, all-notes-off, and the per-chip filter lookup.
 >
 > InsDesigner moved to `tools/insdesigner/` and gained patch editing and wave
-> table editing. Those changes COMPILE but the GUI has not been clicked through.
+> table editing. Tested and working.
 >
 > Known unresolved, recorded in STRUCTURE.md: the SIDs are supposed to be
 > L,R,L,R but MIDI channel 0 comes out on the right; the wave table Delay

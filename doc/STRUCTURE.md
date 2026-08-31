@@ -297,6 +297,11 @@ since leaving GATE clear is the classic way to end up with a silent voice.
 - Banks still cannot be saved or reloaded - a bank exists only until the app closes,
   and `Attach to MID` is the only output.
 - `TPatch.Dirty` is never set, so the ` *` marker in the tree never appears.
+- Wave table entries are edited by double-clicking a row. An explicit edit
+  button beside the add and delete ones would be clearer, but it needs a glyph
+  adding to `ImgLstItems` first - the existing two use index 0 for add and 1 for
+  remove. There is room for a third button around Left=194 on the wave table
+  side of `FrameInsDesignerVoice`.
 
 ## Tempo timing
 
