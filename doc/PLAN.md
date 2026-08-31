@@ -9,10 +9,14 @@
 > volume and constant-power pan. Test files are in `test/` as `.mma` (the `.mid`
 > with the `M65B` patch chunk appended - the `.mid` alone will not play).
 >
-> Step 4 PART DONE - CC 7 volume and CC 10 pan on the DAC channels are in and
-> verified. Still to do, all SID side and none of it blocked:
-> velocity to sustain, expression as a downward-only sustain scale, pitch bend,
-> mod wheel, sustain pedal, all-notes-off, and the per-chip filter lookup.
+> Step 4 PART DONE. In and verified: CC 7 volume and CC 10 pan on the DAC
+> channels. In and building, NOT yet heard on hardware: pitch bend with RPN 0
+> bend range, and CC 1 mod wheel vibrato, both on the SID voices - see
+> STRUCTURE.md "Pitch bend and vibrato". Still to do, all SID side and none of
+> it blocked: velocity to sustain, expression as a downward-only sustain scale,
+> sustain pedal, all-notes-off, and the per-chip filter lookup. Pitch bend on
+> the four sample channels is deliberately left out for now - it needs the whole
+> rate calculation redone rather than a register rewritten.
 >
 > InsDesigner moved to `tools/insdesigner/` and gained patch editing and wave
 > table editing. Tested and working.

@@ -1448,6 +1448,10 @@ reneSetTimer:
 		LDA	#%00010001
 		STA	$DC0E
 
+;	The vibrato speed is fixed in Hz, so it has to be rebuilt from
+;	the pulse rate that was just chosen
+		JSR	benitoSetLFORate
+
 		RTS
 
 ;-----------------------------------------------------------

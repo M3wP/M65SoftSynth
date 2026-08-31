@@ -303,6 +303,137 @@ since leaving GATE clear is the classic way to end up with a silent voice.
   remove. There is room for a third button around Left=194 on the wave table
   side of `FrameInsDesignerVoice`.
 
+## Pitch bend and vibrato
+
+Both run off one idea: a pitch offset in **256ths of a semitone**, signed, which
+everything contributes to and one routine turns into hardware. Bend, vibrato
+and - if it is ever wanted - portamento are then the same machinery with
+different sources.
+
+### No divide anywhere
+
+Worth being explicit, because it looks like it should need one. A pitch offset
+is *multiplicative* - `d` semitones scales the frequency by `2^(d/12)` - so the
+whole path is multiplies, and the math unit's multiply is always ready.
+
+Better still, the expensive part is already done. `_benitoCalcSIDFreq` runs once
+at init and fills `valBenSFq0` with the SID register for every note, so **whole
+semitones of bend cost nothing but an index**. Only the fraction between two
+semitones needs arithmetic:
+
+    bfrq = valBenSFq0[key + s] * (1 + valBenFrT0[f])
+
+where `s` is the offset's high byte and `f` its low byte. Shifting the offset
+arithmetically floors it, which is exactly what leaves `f` positive on a
+downward bend.
+
+`valBenFrL0`/`valBenFrH0` hold `round((2^(f/3072) - 1) * 65536)` - the amount
+*above* 1.0, so it fits in 16 bits and the multiply yields the delta rather than
+the whole ratio, saving an add of the base back in.
+
+A consequence worth knowing: a bend of exactly N semitones lands on precisely
+the register a plain note-on N semitones up would use. Verified over the whole
+table.
+
+### Where the work happens
+
+The pulse loop is the thing to keep cheap, so nothing that can be hoisted out of
+it stays in it.
+
+| When | What | Cost |
+|---|---|---|
+| Bend event, or RPN 0 changing the range | `_benitoPBUpdate` derives the offset and re-seats `bfrq` | 2 multiplies, event rate |
+| Note on | `_benitoCalcBFrq` seats `bfrq` through the standing bend | 1 multiply |
+| CC 1 | `mfac = depth * 30`, by shifts | no multiply |
+| Every pulse | `_benitoStepLFO`, once for the whole synth | table lookup |
+| Every pulse, per voice | `_benitoApplyVib` | 2 multiplies, **only if `mfac` is non-zero** |
+
+So a voice the mod wheel has not touched costs one load and a branch per pulse.
+A bend that is standing still costs nothing at all per pulse - it was folded
+into `bfrq` when the event arrived. That is why `bfrq` exists as its own field
+rather than being read back: the SID is write only, and the vibrato has to swing
+around something that survives the swing.
+
+### Bend range comes from RPN 0
+
+CC 101 / CC 100 select the RPN, CC 6 carries the value. Default is +/- 2
+semitones, clamped to VAL_BEN_PBRNGMAX. The cents in CC 38 are ignored - whole
+semitones is what sequencers actually send. Both RPN bytes start at 127 (RPN
+Null) so a stray data entry does nothing.
+
+Supporting this rather than hardcoding a wider range is what makes the DAW's
+bend display match what is heard; a SID-style +/- 7 is then just something the
+file asks for.
+
+    offset = (raw - 8192) * range / 32
+
+which at full deflection with range 2 gives 512 - exactly two semitones, and the
+32 is a shift. The upward half reaches 511 rather than 512 because 14 bit bend
+is asymmetric about 8192; that is standard and correct.
+
+### Vibrato
+
+Full mod wheel is 50 cents either way. Over a span that small
+`2^(c/1200)` sits within a cent of `1 + c * ln2 / 1200`, so the vibrato is
+linear and needs no table:
+
+    delta = bfrq * |lfo| * mfac / 2^24
+    mfac  = depth * 30
+
+30 being `round(2^32 * 0.028876 / 127^2 / 256)`. The math unit is unsigned, so
+the LFO's sign is carried separately in `valBenLFOS0` and decides add or
+subtract.
+
+One LFO for the whole synth, not one per voice. It is cheaper - the quadrant
+folding is paid once a pulse instead of once a voice - and voices wobbling
+together is the more usual sound anyway. It reuses `valBenSinT0`, the quarter
+sine the pan already needed: bit 8 of the phase index picks the half and so the
+sign, bit 7 picks the quarter within it, and the second quarter of each half is
+the first one read backwards.
+
+### The LFO must not be tempo locked
+
+This is the trap. The wave table steps on `valBenPP64` and **should** stay tied
+to the beat - tracker-style patch stepping is musically part of the rhythm.
+Vibrato is the opposite: it has a speed in Hz, and a fixed step per pulse would
+make it twenty times faster at 960 PPQN than at 48, and faster again with tempo.
+
+So `benitoSetLFORate` rebuilds the phase increment from the microseconds per
+pulse, and `reneSetTimer` calls it wherever it sets the CIA:
+
+    inc = us_per_pulse * 5.5 * 65536 / 1000000
+
+Measured out of the model: 5.499 Hz at 48 PPQN, 5.499 at 96, 5.477 at 960, and
+5.478 at 200bpm/960 - flat across both, which is the point.
+
+### Accuracy
+
+`doc/bendcheck.py` models the integer arithmetic register window for register
+window against the ideal, reading the tables straight out of `benito.s` the way
+`patchcheck.py` does.
+
+- Fraction table: worst 0.013 cents from `2^(f/3072)`; the step itself is 0.39
+  cents.
+- The bend arithmetic in isolation: within **0.94 LSB** of exactly scaling the
+  base entry, across every key and every offset.
+- End to end it reaches 2 LSB, the second one being the note table's own
+  truncation in `_benitoCalcSIDFreq` - pre-existing, not added here.
+- In cents that is dominated by wherever the bend *lands*, not where it starts,
+  because the SID register is coarse low down: one LSB is 0.40 cents at C-4 but
+  3.2 cents at C-1 and 6.5 cents an octave below that. A wide downward bend into
+  the bottom octave is therefore steppy by nature.
+- CC 1 at 127 gives 49.2 cents of the intended 50. CC 1 at 1 moves nothing at
+  C-4, because 0.39 cents is below one register LSB there.
+
+### Not done
+
+Pitch bend on the sample channels. `_benitoPBUpdate` stores the offset for all
+sixteen channels but only re-seats channels 0-11. A DAC channel would have to
+redo `_benitoCalcSmpRate` - the fractional note folds in the same way, as
+`NF[note + s] * frac[f]`, so the same table serves - and would need its base
+rate kept somewhere for the vibrato to swing around, the way `bfrq` is for the
+SIDs.
+
 ## Tempo timing
 
 `reneCalcTimer` turns the tempo meta-event into microseconds per pulse

@@ -50,6 +50,43 @@ VAL_BEN_DACPANCTR	=	64
 VAL_BEN_DEFWAVFM	=	$20
 
 
+;Pitch bend range in semitones when the sequencer has not asked for
+;another.  Two is the General MIDI default.  SID style writing often
+;wants seven or twelve and asks for it through RPN 0 like any other
+;synth would, so nothing here is baked into the patch.
+VAL_BEN_PBRNGDEF	=	2
+
+;Largest bend range accepted from RPN 0.  The note table only runs to
+;VAL_BEN_MAXMIDIN, so a wider range than this would spend most of its
+;travel clamped against the end of it.
+VAL_BEN_PBRNGMAX	=	24
+
+;Full mod wheel is worth 50 cents of vibrato either way.  Across a span
+;that small 2^(c/1200) sits within a cent of 1 + c * ln2 / 1200, so the
+;vibrato needs no table of its own:
+;
+;	delta = bfrq * |lfo| * mfac / 2^24
+;	mfac  = depth * 30
+;
+;where 30 is round(2^32 * 0.028876 / 127^2 / 256), 0.028876 being the
+;ratio deviation 50 cents comes to.  Two multiplies per sounding voice,
+;and only for voices the wheel has actually touched.
+VAL_BEN_MODFAC		=	30
+
+;Vibrato speed, and the factor that turns microseconds per pulse into a
+;16 bit phase increment:
+;
+;	inc = us * 5.5 * 65536 / 1000000 = us * 0.360448
+;
+;taken as 16.16, so round(0.360448 * 65536) = 23623.
+;
+;The LFO must NOT be tempo locked the way the wave table deliberately
+;is.  A file at 960 PPQN pulses twenty times as often as one at 48, and
+;a fixed step per pulse would make the same vibrato twenty times faster.
+;Rene rebuilds this wherever it sets the timer.
+VAL_BEN_MODSCL		=	23623
+
+
 VAL_BEN_MAXMIDIN	=	106
 VAL_BEN_SIZSFQGN	=	$01000000
 ;The MEGA65 "1MHz" clock, which tunes both the SID oscillators
@@ -122,7 +159,14 @@ ptrBenitoPBDes16=	$94
 		wvtc	.byte
 		plti	.byte
 		pltc	.byte
-	.endstruct				;8
+;	The sounding frequency with the bend applied but not the vibrato.
+;	The vibrato swings around this every pulse, so it has to survive
+;	the swing rather than be read back off the write only SID.
+		bfrq	.word
+;	Mod wheel depth, pre-scaled by VAL_BEN_MODFAC.  Zero is the whole
+;	test that keeps an unmodulated voice out of the per pulse maths.
+		mfac	.word
+	.endstruct				;12
 
 
 	.struct	BEN_DCHN_DATA
@@ -551,6 +595,139 @@ valBenSFq0:
 	.word		$0000
 	.endrepeat
 
+;Pitch bend and modulation state.
+;
+;Bend is kept per MIDI channel in two forms - the raw 14 bit wheel, so
+;a later change of range can be re-applied to it, and the offset that
+;comes out of it in 256ths of a semitone.
+valBenPBRw0:
+	.repeat	16
+	.word		8192
+	.endrepeat
+
+valBenPBOf0:
+	.repeat	16
+	.word		$0000
+	.endrepeat
+
+;Bend range in semitones, from RPN 0.
+valBenPBRg0:
+	.repeat	16
+	.byte		VAL_BEN_PBRNGDEF
+	.endrepeat
+
+;The RPN the channel currently has selected.  127/127 is RPN Null,
+;which is what a well behaved sequencer leaves behind after setting
+;one, and what these start at so a stray data entry does nothing.
+valBenRPNM0:
+	.repeat	16
+	.byte		$7F
+	.endrepeat
+
+valBenRPNL0:
+	.repeat	16
+	.byte		$7F
+	.endrepeat
+
+;The vibrato LFO.  One phase for the whole synth rather than one per
+;voice - voices wobbling together is both cheaper and the more usual
+;sound, and it means the quadrant folding below is paid once a pulse
+;instead of once a voice.
+valBenLFOP0:
+	.word		$0000
+
+;Phase increment, rebuilt from the tempo by benitoSetLFORate.  The
+;value here is only what stands before the first tempo arrives.
+valBenLFOI0:
+	.word		$00BC
+
+;Current LFO magnitude, 0 to 127, and its sign - 0 up, $FF down.
+valBenLFOV0:
+	.byte		$00
+
+valBenLFOS0:
+	.byte		$00
+
+;Fraction of a semitone as a frequency ratio:
+;
+;	valBenFrT0[f] = round((2^(f/3072) - 1) * 65536)
+;
+;Whole semitones of bend need no table at all - they just index the
+;note table that init already built - so only the fraction between two
+;semitones is a multiply.  256 steps to the semitone is 0.39 cents,
+;which is finer than the SID itself resolves anywhere above about C 3.
+;
+;Held as the amount ABOVE 1.0 so it fits in 16 bits: the ratio is
+;1 + valBenFrT0[f] / 65536.
+valBenFrL0:
+	.byte	$00, $0F, $1E, $2C, $3B, $4A, $59, $68
+	.byte	$76, $85, $94, $A3, $B2, $C1, $CF, $DE
+	.byte	$ED, $FC, $0B, $1A, $28, $37, $46, $55
+	.byte	$64, $73, $82, $90, $9F, $AE, $BD, $CC
+	.byte	$DB, $EA, $F9, $08, $17, $25, $34, $43
+	.byte	$52, $61, $70, $7F, $8E, $9D, $AC, $BB
+	.byte	$CA, $D9, $E8, $F6, $05, $14, $23, $32
+	.byte	$41, $50, $5F, $6E, $7D, $8C, $9B, $AA
+	.byte	$B9, $C8, $D7, $E6, $F5, $04, $13, $22
+	.byte	$31, $40, $4F, $5E, $6E, $7D, $8C, $9B
+	.byte	$AA, $B9, $C8, $D7, $E6, $F5, $04, $13
+	.byte	$22, $31, $40, $50, $5F, $6E, $7D, $8C
+	.byte	$9B, $AA, $B9, $C8, $D8, $E7, $F6, $05
+	.byte	$14, $23, $32, $41, $51, $60, $6F, $7E
+	.byte	$8D, $9C, $AC, $BB, $CA, $D9, $E8, $F8
+	.byte	$07, $16, $25, $34, $43, $53, $62, $71
+	.byte	$80, $90, $9F, $AE, $BD, $CC, $DC, $EB
+	.byte	$FA, $09, $19, $28, $37, $47, $56, $65
+	.byte	$74, $84, $93, $A2, $B1, $C1, $D0, $DF
+	.byte	$EF, $FE, $0D, $1D, $2C, $3B, $4B, $5A
+	.byte	$69, $79, $88, $97, $A7, $B6, $C5, $D5
+	.byte	$E4, $F3, $03, $12, $21, $31, $40, $50
+	.byte	$5F, $6E, $7E, $8D, $9C, $AC, $BB, $CB
+	.byte	$DA, $EA, $F9, $08, $18, $27, $37, $46
+	.byte	$56, $65, $74, $84, $93, $A3, $B2, $C2
+	.byte	$D1, $E1, $F0, $00, $0F, $1F, $2E, $3E
+	.byte	$4D, $5D, $6C, $7C, $8B, $9B, $AA, $BA
+	.byte	$C9, $D9, $E8, $F8, $07, $17, $26, $36
+	.byte	$45, $55, $65, $74, $84, $93, $A3, $B2
+	.byte	$C2, $D2, $E1, $F1, $00, $10, $20, $2F
+	.byte	$3F, $4E, $5E, $6E, $7D, $8D, $9C, $AC
+	.byte	$BC, $CB, $DB, $EB, $FA, $0A, $1A, $29
+
+valBenFrH0:
+	.byte	$00, $00, $00, $00, $00, $00, $00, $00
+	.byte	$00, $00, $00, $00, $00, $00, $00, $00
+	.byte	$00, $00, $01, $01, $01, $01, $01, $01
+	.byte	$01, $01, $01, $01, $01, $01, $01, $01
+	.byte	$01, $01, $01, $02, $02, $02, $02, $02
+	.byte	$02, $02, $02, $02, $02, $02, $02, $02
+	.byte	$02, $02, $02, $02, $03, $03, $03, $03
+	.byte	$03, $03, $03, $03, $03, $03, $03, $03
+	.byte	$03, $03, $03, $03, $03, $04, $04, $04
+	.byte	$04, $04, $04, $04, $04, $04, $04, $04
+	.byte	$04, $04, $04, $04, $04, $04, $05, $05
+	.byte	$05, $05, $05, $05, $05, $05, $05, $05
+	.byte	$05, $05, $05, $05, $05, $05, $05, $06
+	.byte	$06, $06, $06, $06, $06, $06, $06, $06
+	.byte	$06, $06, $06, $06, $06, $06, $06, $06
+	.byte	$07, $07, $07, $07, $07, $07, $07, $07
+	.byte	$07, $07, $07, $07, $07, $07, $07, $07
+	.byte	$07, $08, $08, $08, $08, $08, $08, $08
+	.byte	$08, $08, $08, $08, $08, $08, $08, $08
+	.byte	$08, $08, $09, $09, $09, $09, $09, $09
+	.byte	$09, $09, $09, $09, $09, $09, $09, $09
+	.byte	$09, $09, $0A, $0A, $0A, $0A, $0A, $0A
+	.byte	$0A, $0A, $0A, $0A, $0A, $0A, $0A, $0A
+	.byte	$0A, $0A, $0A, $0B, $0B, $0B, $0B, $0B
+	.byte	$0B, $0B, $0B, $0B, $0B, $0B, $0B, $0B
+	.byte	$0B, $0B, $0B, $0C, $0C, $0C, $0C, $0C
+	.byte	$0C, $0C, $0C, $0C, $0C, $0C, $0C, $0C
+	.byte	$0C, $0C, $0C, $0C, $0D, $0D, $0D, $0D
+	.byte	$0D, $0D, $0D, $0D, $0D, $0D, $0D, $0D
+	.byte	$0D, $0D, $0D, $0D, $0E, $0E, $0E, $0E
+	.byte	$0E, $0E, $0E, $0E, $0E, $0E, $0E, $0E
+	.byte	$0E, $0E, $0E, $0E, $0E, $0F, $0F, $0F
+
+
 recBenVPc0:
 	.repeat	64 * .sizeof(BEN_VPCH_REF)
 	.byte		$00
@@ -658,6 +835,8 @@ benitoInit:
 
 		JSR	_benitoInitDACs
 
+		JSR	_benitoInitCtrl
+
 		JSR	_benitoInitPB
 
 		RTS
@@ -667,6 +846,8 @@ benitoInit:
 benitoStop:
 ;-----------------------------------------------------------
 		JSR	_benitoInitSIDs
+
+		JSR	_benitoInitCtrl
 
 ;	Silence the four audio DMA channels as well
 		LDA	#$00
@@ -714,9 +895,16 @@ benitoEvent:
 
 @tstprogram:
 		CMP	#$C0
-		BNE	@exit
+		BNE	@tstbend
 
 		JSR	_benitoPrgChange
+		RTS
+
+@tstbend:
+		CMP	#$E0
+		BNE	@exit
+
+		JSR	_benitoPitchBend
 
 @exit:
 		RTS
@@ -725,6 +913,10 @@ benitoEvent:
 ;-----------------------------------------------------------
 benitoPulse:
 ;-----------------------------------------------------------
+;	One LFO for the whole synth, so it steps once here rather
+;	than once per voice
+		JSR	_benitoStepLFO
+
 		LDX	#$00
 @loop0:
 		TXA
@@ -741,6 +933,9 @@ benitoPulse:
 
 		CMP	#$FF
 		LBEQ	@next0
+
+;	Vibrato runs every pulse, not on the wave table's 64th note
+		JSR	_benitoApplyVib
 
 		PHX
 
@@ -1282,6 +1477,24 @@ _benitoInitPB:
 ;-----------------------------------------------------------
 _benitoCCChange:
 ;-----------------------------------------------------------
+;	Controllers that mean the same thing whatever the channel is
+;	come first - the mod wheel, and the RPN pair with the data
+;	entry that follows it.
+
+		LDA	valBenBuf0 + 1
+
+		CMP	#$01
+		LBEQ	@modwhl
+
+		CMP	#$06
+		LBEQ	@dataent
+
+		CMP	#$64
+		LBEQ	@rpnlsb
+
+		CMP	#$65
+		LBEQ	@rpnmsb
+
 		LDA	valBenBuf0
 		AND	#$0F
 		CMP	#$0C
@@ -1352,6 +1565,133 @@ _benitoCCChange:
 ;		STA	$D403
 
 ;		STA	$D020
+
+		RTS
+
+
+@rpnmsb:
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+
+		LDA	valBenBuf0 + 2
+		STA	valBenRPNM0, X
+
+		RTS
+
+@rpnlsb:
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+
+		LDA	valBenBuf0 + 2
+		STA	valBenRPNL0, X
+
+		RTS
+
+@dataent:
+;	CC 6.  Only RPN 0 - pitch bend sensitivity - means anything
+;	here, and only the whole semitones of it; the cents that would
+;	arrive in CC 38 are ignored.
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+
+		LDA	valBenRPNM0, X
+		ORA	valBenRPNL0, X
+		BNE	@exit2
+
+		LDA	valBenBuf0 + 2
+		BEQ	@exit2
+
+		CMP	#(VAL_BEN_PBRNGMAX + 1)
+		BCC	@setrng
+
+		LDA	#VAL_BEN_PBRNGMAX
+
+@setrng:
+		STA	valBenPBRg0, X
+
+;	The wheel may already be off centre, so the standing bend has
+;	to be re-derived against the range that just arrived
+		JSR	_benitoPBUpdate
+
+@exit2:
+		RTS
+
+@modwhl:
+;	CC 1, vibrato depth.  Scaling it here rather than in the pulse
+;	loop is what keeps the per pulse cost at two multiplies.
+		LDA	valBenBuf0
+		AND	#$0F
+		CMP	#$0C
+		BCS	@exit2
+
+		TAX
+
+		LDA	valBenBuf0 + 2
+		STA	valBenTmp0
+		LDA	#$00
+		STA	valBenTmp0 + 1
+
+;	mfac = depth * VAL_BEN_MODFAC, which is 30 - so (d << 5) minus
+;	(d << 1), and no multiply at all
+		ASL	valBenTmp0
+		ROL	valBenTmp0 + 1
+
+		LDA	valBenTmp0
+		STA	valBenTmp1
+		LDA	valBenTmp0 + 1
+		STA	valBenTmp1 + 1
+
+	.repeat	4
+		ASL	valBenTmp0
+		ROL	valBenTmp0 + 1
+	.endrepeat
+
+		SEC
+		LDA	valBenTmp0
+		SBC	valBenTmp1
+		STA	valBenTmp0
+		LDA	valBenTmp0 + 1
+		SBC	valBenTmp1 + 1
+		STA	valBenTmp0 + 1
+
+		TXA
+		ASL
+		TAY
+
+		LDA	idxBenSCh0, Y
+		STA	ptrBenitoA32
+		LDA	idxBenSCh0 + 1, Y
+		STA	ptrBenitoA32 + 1
+
+		LDY	#BEN_SCHN_DATA::mfac
+		LDA	valBenTmp0
+		STA	(ptrBenitoA32), Y
+		INY
+		LDA	valBenTmp0 + 1
+		STA	(ptrBenitoA32), Y
+
+;	The wheel coming back to zero stops the swing, but it would
+;	otherwise leave the note wherever the last one put it
+		LDA	valBenTmp0
+		ORA	valBenTmp0 + 1
+		BNE	@exit2
+
+		LDY	#BEN_SCHN_DATA::key
+		LDA	(ptrBenitoA32), Y
+		CMP	#$FF
+		BEQ	@exit2
+
+		LDY	#BEN_SCHN_DATA::bfrq
+		LDA	(ptrBenitoA32), Y
+		STA	valBenTmp3
+		INY
+		LDA	(ptrBenitoA32), Y
+		STA	valBenTmp3 + 1
+
+		JSR	_benitoWrSIDFrq
 
 		RTS
 
@@ -2083,6 +2423,21 @@ _benitoNoteOn:
 		LDA	recBenSIDG + BEN_SIDC_GHOST::wav
 		STA	(ptrBenitoA32), Y
 
+;	Seat the base frequency through whatever bend the channel is
+;	already holding, so a note started with the wheel off centre
+;	arrives bent instead of jumping there on the next event.
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+		JSR	_benitoCalcBFrq
+
+		LDY	#BEN_SCHN_DATA::bfrq
+		LDA	(ptrBenitoA32), Y
+		STA	recBenSIDG + BEN_SIDC_GHOST::freq
+		INY
+		LDA	(ptrBenitoA32), Y
+		STA	recBenSIDG + BEN_SIDC_GHOST::freq + 1
+
 		LDA	recBenSIDG + BEN_SIDC_GHOST::base
 		STA	ptrBenitoA32
 		LDA	recBenSIDG + BEN_SIDC_GHOST::base + 1
@@ -2228,6 +2583,18 @@ _benitoInitSIDs:
 ;	Match the control register value @loop1 writes below
 		LDY	#BEN_SCHN_DATA::gate
 		LDA	#$20
+		STA	(ptrBenitoA32), Y
+
+;	Nothing is sounding, so nothing is bent or wobbling either.
+;	bfrq and mfac are adjacent, so one run of stores does both.
+		LDA	#$00
+		LDY	#BEN_SCHN_DATA::bfrq
+		STA	(ptrBenitoA32), Y
+		INY
+		STA	(ptrBenitoA32), Y
+		INY
+		STA	(ptrBenitoA32), Y
+		INY
 		STA	(ptrBenitoA32), Y
 
 		INX
@@ -2444,6 +2811,565 @@ _benitoSetDACLvl:
 
 		PLY
 		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+benitoSetLFORate:
+;-----------------------------------------------------------
+;	Rebuild the vibrato phase increment from the current tempo.
+;
+;		inc = us_per_pulse * 5.5 * 65536 / 1000000
+;
+;	Rene calls this wherever it sets the CIA, because the pulse
+;	rate it just chose is the only thing that says how far the
+;	LFO has to travel each tick.
+
+		__BEN_MATH_MEM32_IMM32	valRenMSPP, VAL_BEN_MODSCL
+
+;	The factor is 16.16, so the increment is bytes 2 and 3
+		LDA	$D77A
+		STA	valBenLFOI0
+		LDA	$D77B
+		STA	valBenLFOI0 + 1
+
+;	A tempo fast enough to round the increment to nothing would
+;	stop the vibrato dead rather than slow it, so floor it at one
+		ORA	valBenLFOI0
+		BNE	@exit
+
+		LDA	#$01
+		STA	valBenLFOI0
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoStepLFO:
+;-----------------------------------------------------------
+;	Advance the shared vibrato LFO one pulse and fold the phase
+;	into a magnitude and a sign.
+;
+;	The quarter sine the pan already uses serves as the whole
+;	cycle: bit 8 of the phase index picks the half, and so the
+;	sign, while bit 7 picks the quarter within that half - and the
+;	second quarter of each half is the first one read backwards.
+
+		CLC
+		LDA	valBenLFOP0
+		ADC	valBenLFOI0
+		STA	valBenLFOP0
+		LDA	valBenLFOP0 + 1
+		ADC	valBenLFOI0 + 1
+		STA	valBenLFOP0 + 1
+
+;	Index the 512 step cycle with the top 9 bits of the phase,
+;	which leaves bit 8 of it in carry
+		LDA	valBenLFOP0
+		ASL
+		LDA	valBenLFOP0 + 1
+		ROL
+
+		TAX
+
+		LDY	#$00
+		BCC	@sign0
+
+		LDY	#$FF
+
+@sign0:
+		STY	valBenLFOS0
+
+		AND	#$80
+		BEQ	@up0
+
+;	Falling quarter - mirror within the low 7 bits
+		TXA
+		EOR	#$7F
+		AND	#$7F
+		TAX
+
+		BRA	@look0
+
+@up0:
+		TXA
+		AND	#$7F
+		TAX
+
+@look0:
+		LDA	valBenSinT0, X
+		STA	valBenLFOV0
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoWrSIDFrq:
+;-----------------------------------------------------------
+;	Write the 16 bit value in valBenTmp3 to voice X's frequency
+;	registers.  Goes through ptrBenitoB32 so the caller keeps
+;	whatever it had in ptrBenitoA32, and leaves X alone.
+
+		TXA
+		ASL
+		TAY
+
+		LDA	valBenSBA0, Y
+		STA	ptrBenitoB32
+		LDA	valBenSBA0 + 1, Y
+		STA	ptrBenitoB32 + 1
+
+		LDY	#$00
+		LDA	valBenTmp3
+		STA	(ptrBenitoB32), Y
+		INY
+		LDA	valBenTmp3 + 1
+		STA	(ptrBenitoB32), Y
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoCalcBFrq:
+;-----------------------------------------------------------
+;	Seat a SID voice's base frequency from its key and the bend
+;	standing on its channel.  X is the channel, ptrBenitoA32
+;	points at its record, and the answer lands in
+;	BEN_SCHN_DATA::bfrq.  Clobbers valBenTmp0 to valBenTmp3.
+;
+;	The offset is in 256ths of a semitone.  Whole semitones of it
+;	just index the note table init already built, so only the
+;	fraction costs a multiply:
+;
+;		bfrq = SFq[key + s] * (1 + frac[f])
+;
+;	Shifting the offset arithmetically floors it, which is what
+;	leaves the fraction positive on a downward bend.
+
+		LDY	#BEN_SCHN_DATA::key
+		LDA	(ptrBenitoA32), Y
+		CMP	#$FF
+		LBEQ	@exit
+
+		STA	valBenTmp0
+
+		TXA
+		ASL
+		TAY
+
+		LDA	valBenPBOf0, Y
+		STA	valBenTmp1
+		LDA	valBenPBOf0 + 1, Y
+		STA	valBenTmp2
+
+;	Sign extend the whole semitones before adding them to the key
+		LDA	#$00
+		BIT	valBenTmp2
+		BPL	@sext0
+
+		LDA	#$FF
+
+@sext0:
+		STA	valBenTmp2 + 1
+
+		CLC
+		LDA	valBenTmp0
+		ADC	valBenTmp2
+		STA	valBenTmp0
+		LDA	#$00
+		ADC	valBenTmp2 + 1
+		STA	valBenTmp0 + 1
+
+;	Clamp to the note table.  A bend wide enough to run off either
+;	end simply stops travelling there.
+		BEQ	@tsthi
+
+		BMI	@clamplo
+
+		LDA	#VAL_BEN_MAXMIDIN
+		STA	valBenTmp0
+
+		BRA	@got0
+
+@clamplo:
+		LDA	#$00
+		STA	valBenTmp0
+
+		BRA	@got0
+
+@tsthi:
+		LDA	valBenTmp0
+		CMP	#(VAL_BEN_MAXMIDIN + 1)
+		BCC	@got0
+
+		LDA	#VAL_BEN_MAXMIDIN
+		STA	valBenTmp0
+
+@got0:
+		LDA	valBenTmp0
+		ASL
+		TAY
+
+		LDA	valBenSFq0, Y
+		STA	valBenTmp2
+		STA	valBenTmp3
+		LDA	valBenSFq0 + 1, Y
+		STA	valBenTmp2 + 1
+		STA	valBenTmp3 + 1
+		LDA	#$00
+		STA	valBenTmp2 + 2
+		STA	valBenTmp2 + 3
+
+;	The table holds the amount ABOVE 1.0, so the product is the
+;	delta on its own - one add rather than a second multiply.
+		LDY	valBenTmp1
+		LDA	valBenFrL0, Y
+		STA	valBenTmp0
+		LDA	valBenFrH0, Y
+		STA	valBenTmp0 + 1
+		LDA	#$00
+		STA	valBenTmp0 + 2
+		STA	valBenTmp0 + 3
+
+		__BEN_MATH_MEM32_MEM32	valBenTmp2, valBenTmp0
+
+		CLC
+		LDA	valBenTmp3
+		ADC	$D77A
+		STA	valBenTmp3
+		LDA	valBenTmp3 + 1
+		ADC	$D77B
+		STA	valBenTmp3 + 1
+		BCC	@round0
+
+;	Ran off the top of the register - hold it there
+		LDA	#$FF
+		STA	valBenTmp3
+		STA	valBenTmp3 + 1
+
+		BRA	@store0
+
+@round0:
+;	Bit 15 of the product is the top of the discarded half
+		LDA	$D779
+		BPL	@store0
+
+		INC	valBenTmp3
+		BNE	@store0
+		INC	valBenTmp3 + 1
+
+@store0:
+		LDY	#BEN_SCHN_DATA::bfrq
+		LDA	valBenTmp3
+		STA	(ptrBenitoA32), Y
+		INY
+		LDA	valBenTmp3 + 1
+		STA	(ptrBenitoA32), Y
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoApplyVib:
+;-----------------------------------------------------------
+;	Swing a sounding voice around its base frequency by the shared
+;	LFO.  X is the voice and ptrBenitoA32 points at its record;
+;	both survive, so benitoPulse can call this mid loop.
+;
+;		delta = bfrq * |lfo| * mfac / 2^24
+;
+;	A voice the mod wheel has not touched costs a load and a
+;	branch, which is why the depth is pre-scaled at the controller
+;	rather than here.
+
+		LDY	#BEN_SCHN_DATA::mfac
+		LDA	(ptrBenitoA32), Y
+		STA	valBenTmp0
+		INY
+		ORA	(ptrBenitoA32), Y
+		LBEQ	@exit
+
+		LDA	(ptrBenitoA32), Y
+		STA	valBenTmp0 + 1
+		LDA	#$00
+		STA	valBenTmp0 + 2
+		STA	valBenTmp0 + 3
+
+		LDA	valBenLFOV0
+		STA	valBenTmp1
+		LDA	#$00
+		STA	valBenTmp1 + 1
+		STA	valBenTmp1 + 2
+		STA	valBenTmp1 + 3
+
+		__BEN_MATH_MEM32_MEM32	valBenTmp0, valBenTmp1
+
+		LDA	$D778
+		STA	valBenTmp1
+		LDA	$D779
+		STA	valBenTmp1 + 1
+		LDA	$D77A
+		STA	valBenTmp1 + 2
+		LDA	#$00
+		STA	valBenTmp1 + 3
+
+		LDY	#BEN_SCHN_DATA::bfrq
+		LDA	(ptrBenitoA32), Y
+		STA	valBenTmp0
+		STA	valBenTmp3
+		INY
+		LDA	(ptrBenitoA32), Y
+		STA	valBenTmp0 + 1
+		STA	valBenTmp3 + 1
+		LDA	#$00
+		STA	valBenTmp0 + 2
+		STA	valBenTmp0 + 3
+
+		__BEN_MATH_MEM32_MEM32	valBenTmp0, valBenTmp1
+
+;	mfac carries 24 fractional bits, so the deviation is bytes 3
+;	and 4 of the product
+		LDA	$D77B
+		STA	valBenTmp2
+		LDA	$D77C
+		STA	valBenTmp2 + 1
+
+		LDA	valBenLFOS0
+		BNE	@down0
+
+		CLC
+		LDA	valBenTmp3
+		ADC	valBenTmp2
+		STA	valBenTmp3
+		LDA	valBenTmp3 + 1
+		ADC	valBenTmp2 + 1
+		STA	valBenTmp3 + 1
+		BCC	@write0
+
+		LDA	#$FF
+		STA	valBenTmp3
+		STA	valBenTmp3 + 1
+
+		BRA	@write0
+
+@down0:
+		SEC
+		LDA	valBenTmp3
+		SBC	valBenTmp2
+		STA	valBenTmp3
+		LDA	valBenTmp3 + 1
+		SBC	valBenTmp2 + 1
+		STA	valBenTmp3 + 1
+		BCS	@write0
+
+		LDA	#$00
+		STA	valBenTmp3
+		STA	valBenTmp3 + 1
+
+@write0:
+		JSR	_benitoWrSIDFrq
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoPBUpdate:
+;-----------------------------------------------------------
+;	Turn the raw wheel on channel X into an offset in 256ths of a
+;	semitone and re-seat whatever the channel is sounding.
+;
+;		offset = (raw - 8192) * range / 32
+;
+;	which at full deflection with the default range of two gives
+;	512 - exactly two semitones.  The 32 is a shift, so no divide
+;	is needed here either.
+
+		TXA
+		ASL
+		TAY
+
+		SEC
+		LDA	valBenPBRw0, Y
+		SBC	#<8192
+		STA	valBenTmp0
+		LDA	valBenPBRw0 + 1, Y
+		SBC	#>8192
+		STA	valBenTmp0 + 1
+
+;	Work on the magnitude and put the sign back afterwards - the
+;	math unit is unsigned.  LDZ sets the flags itself, so the sign
+;	has to be read back off the byte rather than tested before it.
+		LDZ	#$00
+
+		LDA	valBenTmp0 + 1
+		BPL	@abs0
+
+		LDZ	#$FF
+
+		SEC
+		LDA	#$00
+		SBC	valBenTmp0
+		STA	valBenTmp0
+		LDA	#$00
+		SBC	valBenTmp0 + 1
+		STA	valBenTmp0 + 1
+
+@abs0:
+		LDA	#$00
+		STA	valBenTmp0 + 2
+		STA	valBenTmp0 + 3
+
+		LDA	valBenPBRg0, X
+		STA	valBenTmp2
+		LDA	#$00
+		STA	valBenTmp2 + 1
+		STA	valBenTmp2 + 2
+		STA	valBenTmp2 + 3
+
+		__BEN_MATH_MEM32_MEM32	valBenTmp0, valBenTmp2
+
+;	8192 * VAL_BEN_PBRNGMAX needs 18 bits, so three bytes of the
+;	product is always enough
+		LDA	$D778
+		STA	valBenTmp1
+		LDA	$D779
+		STA	valBenTmp1 + 1
+		LDA	$D77A
+		STA	valBenTmp1 + 2
+
+		LDY	#$05
+@shr0:
+		LSR	valBenTmp1 + 2
+		ROR	valBenTmp1 + 1
+		ROR	valBenTmp1
+		DEY
+		BNE	@shr0
+
+		CPZ	#$00
+		BEQ	@sign0
+
+		SEC
+		LDA	#$00
+		SBC	valBenTmp1
+		STA	valBenTmp1
+		LDA	#$00
+		SBC	valBenTmp1 + 1
+		STA	valBenTmp1 + 1
+
+@sign0:
+		TXA
+		ASL
+		TAY
+
+		LDA	valBenTmp1
+		STA	valBenPBOf0, Y
+		LDA	valBenTmp1 + 1
+		STA	valBenPBOf0 + 1, Y
+
+;	Only the SID voices follow the bend for now - a sample channel
+;	would have to redo its whole rate calculation
+		CPX	#$0C
+		BCS	@exit
+
+		TXA
+		ASL
+		TAY
+
+		LDA	idxBenSCh0, Y
+		STA	ptrBenitoA32
+		LDA	idxBenSCh0 + 1, Y
+		STA	ptrBenitoA32 + 1
+
+		LDY	#BEN_SCHN_DATA::key
+		LDA	(ptrBenitoA32), Y
+		CMP	#$FF
+		BEQ	@exit
+
+		JSR	_benitoCalcBFrq
+
+;	Vibrato will move it again on the next pulse, but a wheel that
+;	is standing still must not leave the note where the last swing
+;	happened to put it
+		LDY	#BEN_SCHN_DATA::bfrq
+		LDA	(ptrBenitoA32), Y
+		STA	valBenTmp3
+		INY
+		LDA	(ptrBenitoA32), Y
+		STA	valBenTmp3 + 1
+
+		JSR	_benitoWrSIDFrq
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoPitchBend:
+;-----------------------------------------------------------
+;	$E0.  Latch the 14 bit wheel and re-seat the channel.
+
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+
+		ASL
+		TAY
+
+;	raw = MSB << 7 | LSB
+		LDA	valBenBuf0 + 2
+		LSR
+		STA	valBenPBRw0 + 1, Y
+		LDA	#$00
+		ROR
+		ORA	valBenBuf0 + 1
+		STA	valBenPBRw0, Y
+
+		JSR	_benitoPBUpdate
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoInitCtrl:
+;-----------------------------------------------------------
+;	Reset the per channel controller state.  Separate from the SID
+;	and DAC init because it covers all sixteen MIDI channels, not
+;	the twelve voices or the four sample channels.
+
+		LDX	#$0F
+@loop0:
+		TXA
+		ASL
+		TAY
+
+		LDA	#<8192
+		STA	valBenPBRw0, Y
+		LDA	#>8192
+		STA	valBenPBRw0 + 1, Y
+
+		LDA	#$00
+		STA	valBenPBOf0, Y
+		STA	valBenPBOf0 + 1, Y
+
+		LDA	#VAL_BEN_PBRNGDEF
+		STA	valBenPBRg0, X
+
+		LDA	#$7F
+		STA	valBenRPNM0, X
+		STA	valBenRPNL0, X
+
+		DEX
+		BPL	@loop0
+
+		LDA	#$00
+		STA	valBenLFOP0
+		STA	valBenLFOP0 + 1
+		STA	valBenLFOV0
+		STA	valBenLFOS0
 
 		RTS
 
