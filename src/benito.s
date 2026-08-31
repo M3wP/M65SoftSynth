@@ -178,7 +178,11 @@ ptrBenitoPBDes16=	$94
 ;	are write only, and expression has to know what is standing there
 ;	to refuse a rise and to keep the release nibble when it writes.
 		csr		.byte
-	.endstruct				;14
+;	Set when the sustain pedal is holding a voice past its note off.
+;	The key is already cleared by then - the note is logically over -
+;	so this is the only record that the voice is still sounding.
+		hold	.byte
+	.endstruct				;15
 
 
 	.struct	BEN_DCHN_DATA
@@ -646,6 +650,12 @@ valBenRPNL0:
 valBenExpr0:
 	.repeat	16
 	.byte		$7F
+	.endrepeat
+
+;Sustain pedal, CC 64, per MIDI channel.  Zero up, $FF down.
+valBenPedal0:
+	.repeat	16
+	.byte		$00
 	.endrepeat
 
 ;The vibrato LFO.  One phase for the whole synth rather than one per
@@ -1511,6 +1521,9 @@ _benitoCCChange:
 		CMP	#$0B
 		LBEQ	@expr
 
+		CMP	#$40
+		LBEQ	@pedal
+
 ;	Channel mode messages.  122 is Local Control and means nothing
 ;	here; 124 to 127 are the omni/mono/poly switches, which the
 ;	spec says also imply All Notes Off.
@@ -1654,6 +1667,29 @@ _benitoCCChange:
 		JSR	_benitoPBUpdate
 
 @exit2:
+		RTS
+
+@pedal:
+;	CC 64.  64 and up is "down" by convention.
+		LDA	valBenBuf0
+		AND	#$0F
+		CMP	#$0C
+		BCS	@ignore
+
+		TAX
+
+		LDA	valBenBuf0 + 2
+		CMP	#$40
+		BCC	@pedup
+
+		LDA	#$FF
+		STA	valBenPedal0, X
+
+		RTS
+
+@pedup:
+		JSR	_benitoPedalUp
+
 		RTS
 
 @allsnd:
@@ -2622,6 +2658,11 @@ _benitoNoteOn:
 		LDY	#BEN_SCHN_DATA::csr
 		STA	(ptrBenitoA32), Y
 
+;	A new note owns the voice, whatever the pedal was holding
+		LDA	#$00
+		LDY	#BEN_SCHN_DATA::hold
+		STA	(ptrBenitoA32), Y
+
 		LDA	recBenSIDG + BEN_SIDC_GHOST::base
 		STA	ptrBenitoA32
 		LDA	recBenSIDG + BEN_SIDC_GHOST::base + 1
@@ -2723,6 +2764,21 @@ _benitoNoteOff:
 		LDA	#$FF
 		STA	(ptrBenitoA32), Y
 
+;	The sustain pedal holds the note past its note off.  The key is
+;	cleared either way, because the note is logically over and a new
+;	one may take the voice - the hold flag is what remembers that
+;	something is still sounding.
+		LDX	valBenTmp0
+		LDA	valBenPedal0, X
+		BEQ	@release
+
+		LDA	#$FF
+		LDY	#BEN_SCHN_DATA::hold
+		STA	(ptrBenitoA32), Y
+
+		RTS
+
+@release:
 ;	Clear GATE only, so the voice runs its release phase.  The
 ;	waveform comes from the shadow - SID regs are write only.
 		LDY	#BEN_SCHN_DATA::gate
@@ -2740,6 +2796,71 @@ _benitoNoteOff:
 		LDA	recBenSIDG + BEN_SIDC_GHOST::wav
 
 		STA	(ptrBenitoA32), Y
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoWrSIDCtl:
+;-----------------------------------------------------------
+;	Write the byte in valBenTmp3 to voice X's control register.
+;	Like the other two register helpers this goes through
+;	ptrBenitoB32 and leaves X alone.
+
+		TXA
+		ASL
+		TAY
+
+		LDA	valBenSBA0, Y
+		STA	ptrBenitoB32
+		LDA	valBenSBA0 + 1, Y
+		STA	ptrBenitoB32 + 1
+
+		LDY	#$04
+		LDA	valBenTmp3
+		STA	(ptrBenitoB32), Y
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoPedalUp:
+;-----------------------------------------------------------
+;	Lift the sustain pedal on channel X and release whatever it was
+;	holding.  Called from CC 64 and from Reset All Controllers.
+
+		LDA	#$00
+		STA	valBenPedal0, X
+
+		CPX	#$0C
+		BCS	@exit
+
+		TXA
+		ASL
+		TAY
+
+		LDA	idxBenSCh0, Y
+		STA	ptrBenitoA32
+		LDA	idxBenSCh0 + 1, Y
+		STA	ptrBenitoA32 + 1
+
+		LDY	#BEN_SCHN_DATA::hold
+		LDA	(ptrBenitoA32), Y
+		BEQ	@exit
+
+		LDA	#$00
+		STA	(ptrBenitoA32), Y
+
+;	The note off was consumed when the pedal caught it, so this is
+;	where its release finally runs
+		LDY	#BEN_SCHN_DATA::gate
+		LDA	(ptrBenitoA32), Y
+		AND	#(255 - VAL_BEN_SIDCTL_GATE)
+		STA	(ptrBenitoA32), Y
+		STA	valBenTmp3
+
+		JSR	_benitoWrSIDCtl
 
 @exit:
 		RTS
@@ -2796,11 +2917,14 @@ _benitoChanSilence:
 		LDA	#$FF
 		STA	(ptrBenitoA32), Y
 
-;	The vibrato has nothing left to swing around
+;	The vibrato has nothing left to swing around, and the pedal has
+;	nothing left to hold
 		LDA	#$00
 		LDY	#BEN_SCHN_DATA::mfac
 		STA	(ptrBenitoA32), Y
 		INY
+		STA	(ptrBenitoA32), Y
+		LDY	#BEN_SCHN_DATA::hold
 		STA	(ptrBenitoA32), Y
 
 		LDA	valBenTmp3
@@ -2861,6 +2985,8 @@ _benitoResetCtrl:
 		STA	valBenRPNM0, X
 		STA	valBenRPNL0, X
 
+		JSR	_benitoPedalUp
+
 		TXA
 		ASL
 		TAY
@@ -2916,11 +3042,13 @@ _benitoInitSIDs:
 		LDA	#$20
 		STA	(ptrBenitoA32), Y
 
-;	Nothing is sounding, so nothing is bent, wobbling or sustaining.
-;	bfrq, mfac, vsus and csr are adjacent, so one run of stores does
-;	the lot.
+;	Nothing is sounding, so nothing is bent, wobbling, sustaining or
+;	held.  bfrq, mfac, vsus, csr and hold are adjacent, so one run of
+;	stores does the lot.
 		LDA	#$00
 		LDY	#BEN_SCHN_DATA::bfrq
+		STA	(ptrBenitoA32), Y
+		INY
 		STA	(ptrBenitoA32), Y
 		INY
 		STA	(ptrBenitoA32), Y
@@ -3761,6 +3889,9 @@ _benitoInitCtrl:
 		STA	valBenRPNM0, X
 		STA	valBenRPNL0, X
 		STA	valBenExpr0, X
+
+		LDA	#$00
+		STA	valBenPedal0, X
 
 		DEX
 		BPL	@loop0

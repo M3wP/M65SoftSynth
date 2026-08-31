@@ -548,12 +548,44 @@ phase, so both come to the same thing.
 Neither matches against the sounding key the way a note off does. Not having to
 know what is sounding is the whole point of them.
 
+Verified on hardware by `alloff1` - a long note cut by 123, a second long note
+cut by 120, and a third note afterwards. The two cuts sound audibly different,
+which is the discriminating result, and the third note proves the voice
+recovers from TEST.
+
+Most sequencers do not expose 120/121/123 as named controllers; they sit behind
+a panic button, so a test file wants them entered as raw CC numbers.
+
 CC 121 leaves channel volume and pan alone - the spec excludes them, and on the
 DAC channels they are the only thing holding the mix together. It does re-centre
 the bend and zero the mod wheel, in that order, so the note lands on its unbent
 pitch rather than wherever the last vibrato swing left it. Expression going back
 to 127 does **not** lift a sounding note; that is the ratchet working, not an
 oversight.
+
+## The sustain pedal
+
+CC 64, 64 and up meaning down. `valBenPedal0` holds it per channel.
+
+A note off arriving while the pedal is down clears the key as usual - the note
+is logically over and a new one may take the voice - but does **not** clear
+GATE. `BEN_SCHN_DATA::hold` is then the only record that the voice is still
+sounding, since the key has gone. Lifting the pedal clears GATE and the release
+finally runs.
+
+`_benitoPedalUp` does that, and Reset All Controllers calls it too, as the spec
+asks.
+
+**The pedal cannot hold two notes on one channel.** A note on clears `hold` and
+takes the voice, so playing into a held note replaces it rather than adding to
+it. That is the channel being monophonic, not the pedal being wrong, and it is
+the single clearest argument for the voice allocation pool in the Later
+section - a sustain pedal is exactly the thing that makes the limitation
+obvious.
+
+Lifting a pedal that is holding nothing does nothing, and so does lifting one
+while the key is still down; only a note off that the pedal actually caught
+leaves anything to release.
 
 ## Tempo timing
 
