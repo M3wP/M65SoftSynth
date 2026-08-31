@@ -553,12 +553,17 @@ second long note cut by 120, and a third note afterwards. The two cuts sound
 audibly different, which is the discriminating result, and the third note
 proves the voice recovers from TEST.
 
-**121 is NOT tested.** It is the odd one out: it changes no note, so the only
-way to see it work is to move a controller first and watch it snap back. A test
-wants a note sounding with the bend off centre and the mod wheel up, then a 121,
-and the note should land dead still on its unbent pitch. Expression is the part
-that will look wrong and is not - a ratcheted-down note stays down, because the
-SID envelope cannot climb back.
+**121 verified too**, in the same file. It is the odd one out - it changes no
+note, so the only way to hear it is to move a controller first and listen for
+the snap back. `alloff1` sets the mod wheel to 127 before the note on so the
+note starts wobbling, bends to full deflection, pulls expression to 64, then
+sends the 121: the vibrato stops and the pitch lands dead still on the unbent
+note.
+
+Expression is the part that looks wrong and is not. At velocity 100 a patch
+sustain of 15 seats at 11, and expression 64 pulls that to 5 - where it stays
+through the reset, because the SID envelope cannot climb back to a higher
+sustain. Only the bend and the vibrato come back.
 
 Rene ignores the data byte on all of these. `alloff1` sends 123 with values 125,
 0 and 2, and all three act. That is the usual lenient reading; the spec asks for
