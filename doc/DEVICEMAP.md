@@ -179,9 +179,48 @@ The OPL is not being built yet, only allowed for, but the encoding above must
 not make this impossible to express later.
 
 
-## Still to decide
+## Bad data is the tool's problem, not the synth's
 
-- Whether an invalid map - two channels claiming the same voice, or OPL rhythm
-  colliding with melodic OPL channels - is rejected at load, silently fixed, or
-  simply allowed to misbehave.
-- Whether InsDesigner edits the M65D chunk, or a separate tool does.
+Decided: the synth does **no validation**. An invalid map - two channels
+claiming the same voice, OPL rhythm colliding with melodic OPL channels - is
+simply allowed to misbehave. Let the user make bad decisions.
+
+Validation belongs in InsDesigner, which is where the mistake is actually made
+and where it can be explained. The synth stays small and the loader stays
+straight.
+
+This holds only while the patch bank arrives as a file. A file is validated once,
+at authoring time, by a tool that can refuse to write it. Real-time upload has
+no such moment, and that is when some defensive handling has to appear - see
+below.
+
+
+## Editing it: a third tree root
+
+InsDesigner grows a **"Devices"** category alongside the voice and sample patch
+roots.
+
+Note that this is only safe because of the `Items.TopLvlItems[]` fix. The six
+root references used to be flat `Items[0]` / `Items[1]` lookups, which happen to
+work with exactly two roots and break confusingly with three.
+
+
+## Real-time upload, later
+
+Eventually the maps and patches want to arrive over the wire rather than
+appended to a file, for a live MIDI input device. The intent is a custom
+DLS-like protocol carried over SysEx.
+
+**The device ID question is already answered.** MIDI reserves manufacturer ID
+`$7D` for non-commercial, educational and private use, which is precisely this
+case:
+
+    F0 7D <sub-id> <payload> F7
+
+No registration needed. It must not be used in a commercial product, and `$7E`
+and `$7F` are the Universal non-real-time and real-time IDs, so those are out.
+
+This is the point at which "let the user make bad decisions" stops being enough.
+A file gets validated once by a tool that can refuse to write it; a stream has
+no such moment. Some logical handling of problematic data will be needed then -
+but not before, and it is not worth building now.
