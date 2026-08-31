@@ -148,14 +148,51 @@ def main():
     ap.add_argument('--hat')
     ap.add_argument('--rawdir', default='test',
                     help='where to drop the generated .raw files')
+    ap.add_argument('--peak', type=int, default=120,
+                    help='normalise supplied samples to this peak, 0 to '
+                         'leave them alone')
+    ap.add_argument('--trim', type=float, default=0.0,
+                    help='drop the tail below this many dB under the '
+                         'peak, 0 to keep it all')
     a = ap.parse_args()
+
+    def conditio(raw, name, path):
+        """Trim the inaudible tail, then normalise.
+
+        Normalising is about RESOLUTION as much as loudness.  An 8 bit
+        sample peaking at 36 is using under six of its eight bits; bring
+        it to full scale and set the balance with CC 7 instead, and the
+        same mix arrives with less quantisation noise in it.
+        """
+        s = [x - 256 if x > 127 else x for x in raw]
+        pk = max(abs(v) for v in s) or 1
+        note = []
+
+        if a.trim > 0.0:
+            thr = pk * (10.0 ** (-a.trim / 20.0))
+            last = 0
+            for i, v in enumerate(s):
+                if abs(v) > thr:
+                    last = i
+            if last + 1 < len(s):
+                note.append('trimmed %d bytes of tail' % (len(s) - last - 1))
+                s = s[:last + 1]
+
+        if a.peak > 0 and pk != a.peak:
+            note.append('peak %d -> %d' % (pk, a.peak))
+            s = [int(round(v / float(pk) * a.peak)) for v in s]
+
+        out = bytes(max(-128, min(127, v)) & 0xFF for v in s)
+        print('  %-6s %-18s %6d bytes%s'
+              % (name, os.path.basename(path or '(synthesised)'), len(out),
+                 '  ' + ', '.join(note) if note else ''))
+        return out
 
     def load(path, fallback, name):
         if path:
             with open(path, 'rb') as f:
                 d = f.read()
-            print('  %-6s %s, %d bytes' % (name, path, len(d)))
-            return d
+            return conditio(d, name, path)
         d = fallback()
         out = os.path.join(a.rawdir, '%s 22050 8s.raw' % name)
         with open(out, 'wb') as f:
