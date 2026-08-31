@@ -3,6 +3,11 @@
 ;	Determine whether MID loading is from D81 or SDC.
 	.define		DEF_RENE_USEMINI	0
 
+;Print the player counters and SID parameters to the screen from
+;inside the IRQ.  Scaffolding from bringing the player up, off by
+;default - it costs up to seven decimal conversions on every tick.
+	.define		DEF_RENE_IRQDBG		0
+
 	.feature	leading_dot_in_identifiers, loose_string_term
 
 ptrPatchData		=	$B0
@@ -1482,6 +1487,11 @@ plyrIRQ:
 		JMP	@done
 
 @proc:
+;	Left over from bringing the player up.  The values behind these
+;	are still live - the key loop edits them - it is only the display
+;	of them that was debug.  Something more useful belongs here once
+;	the DACs are on ring buffers and their own IRQs.
+	.if	DEF_RENE_IRQDBG
 		LDA	flgRenDirty
 		BEQ	@cont
 
@@ -1537,6 +1547,7 @@ plyrIRQ:
 		STA	numConvVALUE + 1
 
 		JSR	numConvPRTINT
+	.endif
 
 
 @cont:
@@ -1547,6 +1558,11 @@ plyrIRQ:
 		LDA	#$01
 		STA	$D020
 
+;	Left over from bringing the player up.  The values behind these
+;	are still live - the key loop edits them - it is only the display
+;	of them that was debug.  Something more useful belongs here once
+;	the DACs are on ring buffers and their own IRQs.
+	.if	DEF_RENE_IRQDBG
 		LDA	#<ADDR_SCREEN
 		STA	numConvHeapPtr
 		LDA	#>ADDR_SCREEN
@@ -1570,6 +1586,7 @@ plyrIRQ:
 		STA	numConvVALUE + 1
 
 		JSR	numConvPRTINT
+	.endif
 
 		CLC
 		LDA	#$01
@@ -1647,6 +1664,11 @@ plyrIRQ:
 @skip0:
 		JSR	benitoPulse
 
+;	Left over from bringing the player up.  The values behind these
+;	are still live - the key loop edits them - it is only the display
+;	of them that was debug.  Something more useful belongs here once
+;	the DACs are on ring buffers and their own IRQs.
+	.if	DEF_RENE_IRQDBG
 		LDA	#<(ADDR_SCREEN + 16)
 		STA	numConvHeapPtr
 		LDA	#>(ADDR_SCREEN + 16)
@@ -1658,6 +1680,7 @@ plyrIRQ:
 		STA	numConvVALUE + 1
 
 		JSR	numConvPRTINT
+	.endif
 
 
 
