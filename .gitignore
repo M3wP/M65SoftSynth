@@ -10,3 +10,8 @@
 # AnotherWorld fork and the parked sully/sandy streaming engine, but it
 # is history rather than source and is deliberately not tracked.
 /_OLD/
+
+# DAW project files - the .mid and .mma next to them are what matters
+*.cwp
+/test/Audio Export/
+/test/MixScenes/
