@@ -174,9 +174,10 @@ melodic channels 6, 7 and 8 to make its five percussion voices. So "this channel
 is OPL with PERKEY" is not a local statement - it takes three melodic channels
 away from every other OPL channel in the file.
 
-That wants either validation at load or an explicit statement in the config.
-The OPL is not being built yet, only allowed for, but the encoding above must
-not make this impossible to express later.
+Since the synth validates nothing, this is InsDesigner's to catch - it is
+exactly the kind of mistake a tool can explain and a loader cannot. The OPL is
+not being built yet, only allowed for, but the encoding above must not make the
+situation impossible to express later.
 
 
 ## Bad data is the tool's problem, not the synth's
