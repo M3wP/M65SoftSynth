@@ -19,9 +19,27 @@
 > fresh note picks up the standing fader position). Note velocity changed how
 > every earlier test sounds, because they all play at velocity 100. Channel mode
 > messages are in and verified by alloff1, 120, 121 and 123 alike. The sustain
-> pedal is in and verified (sus1). That leaves only the
-> per-chip filter lookup, which is deliberately parked until the device config
-> chunk - see STRUCTURE.md "SID output assignment". Pitch
+> pedal is in and verified (sus1).
+>
+> The per-chip filter is IN, not yet heard on hardware. A channel sets the
+> filter of whichever chip its own voices are on, so the chip lookup the device
+> map made possible is finally used and the old "channel 0 only, chip 0 only"
+> special case is gone:
+>
+> | CC | | |
+> |---|---|---|
+> | 74 | cutoff MSB | also CC 16, whose defined LSB partner is 48 |
+> | 48 | cutoff LSB | the fine half, MSB first per the spec |
+> | 71 | resonance | four bits is all the chip has |
+> | 70 | mode and routing | 0 off, 1 LP, 2 BP, 4 HP, 5 notch - the value's low three bits ARE $D418 bits 4-6 |
+>
+> The cutoff is eleven bits, three in $D415 and eight in $D416, so a lone CC 74
+> reaches 128 of the 2048 steps and the pair reaches all of them. $D417 and
+> $D418 each hold two unrelated things and are write only, so both are shadowed
+> per chip. CC 70 routes THIS CHANNEL'S voices by walking _benitoNextVoice,
+> which is the polyphony iterator doing a second job. sync2 is the test.
+>
+> Pitch
 > bend on the four sample channels is deliberately left out for now - it needs
 > the whole rate calculation redone rather than a register rewritten.
 >
