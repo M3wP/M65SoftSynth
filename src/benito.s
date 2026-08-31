@@ -170,7 +170,11 @@ ptrBenitoPBDes16=	$94
 ;	had a chance to pull it down.  Expression can only drop it, so it
 ;	needs the seated value to drop FROM.
 		vsus	.byte
-	.endstruct				;13
+;	The sustain/release register byte as last written.  SID registers
+;	are write only, and expression has to know what is standing there
+;	to refuse a rise and to keep the release nibble when it writes.
+		csr		.byte
+	.endstruct				;14
 
 
 	.struct	BEN_DCHN_DATA
@@ -629,6 +633,13 @@ valBenRPNM0:
 	.endrepeat
 
 valBenRPNL0:
+	.repeat	16
+	.byte		$7F
+	.endrepeat
+
+;Expression, CC 11, per MIDI channel.  Channel state that persists
+;across notes, so a note starting while the fader is down starts down.
+valBenExpr0:
 	.repeat	16
 	.byte		$7F
 	.endrepeat
@@ -1493,6 +1504,9 @@ _benitoCCChange:
 		CMP	#$06
 		LBEQ	@dataent
 
+		CMP	#$0B
+		LBEQ	@expr
+
 		CMP	#$64
 		LBEQ	@rpnlsb
 
@@ -1623,6 +1637,82 @@ _benitoCCChange:
 @exit2:
 		RTS
 
+@expr:
+;	CC 11.  SID sustain is a ceiling the envelope can only fall to, so
+;	expression pulls a sounding note down but can never lift it back -
+;	writing a higher sustain mid note does nothing on real hardware.
+;	Hence the refusal below rather than a plain write.
+		LDA	valBenBuf0
+		AND	#$0F
+		CMP	#$0C
+		BCS	@exit2
+
+		TAX
+
+		LDA	valBenBuf0 + 2
+		STA	valBenExpr0, X
+
+		TXA
+		ASL
+		TAY
+
+		LDA	idxBenSCh0, Y
+		STA	ptrBenitoA32
+		LDA	idxBenSCh0 + 1, Y
+		STA	ptrBenitoA32 + 1
+
+;	Nothing sounding - the value is latched for the next note on
+		LDY	#BEN_SCHN_DATA::key
+		LDA	(ptrBenitoA32), Y
+		CMP	#$FF
+		BEQ	@exit2
+
+		LDA	valBenBuf0 + 2
+		STA	valBenTmp3
+
+		LDY	#BEN_SCHN_DATA::vsus
+		LDA	(ptrBenitoA32), Y
+		JSR	_benitoScaleSus
+
+		STA	valBenTmp2
+
+		LDY	#BEN_SCHN_DATA::csr
+		LDA	(ptrBenitoA32), Y
+		PHA
+
+		LSR
+		LSR
+		LSR
+		LSR
+
+		CMP	valBenTmp2
+		BCC	@nolift
+		BEQ	@nolift
+
+		PLA
+		AND	#$0F
+		STA	valBenTmp1
+
+		LDA	valBenTmp2
+		ASL
+		ASL
+		ASL
+		ASL
+		ORA	valBenTmp1
+
+		LDY	#BEN_SCHN_DATA::csr
+		STA	(ptrBenitoA32), Y
+
+		STA	valBenTmp3
+		JSR	_benitoWrSIDSR
+
+		RTS
+
+@nolift:
+		PLA
+
+		RTS
+
 @modwhl:
 ;	CC 1, vibrato depth.  Scaling it here rather than in the pulse
 ;	loop is what keeps the per pulse cost at two multiplies.
@@ -1681,12 +1771,12 @@ _benitoCCChange:
 ;	otherwise leave the note wherever the last one put it
 		LDA	valBenTmp0
 		ORA	valBenTmp0 + 1
-		BNE	@exit2
+		LBNE	@exit2
 
 		LDY	#BEN_SCHN_DATA::key
 		LDA	(ptrBenitoA32), Y
 		CMP	#$FF
-		BEQ	@exit2
+		LBEQ	@exit2
 
 		LDY	#BEN_SCHN_DATA::bfrq
 		LDA	(ptrBenitoA32), Y
@@ -2447,40 +2537,39 @@ _benitoNoteOn:
 ;	own value DOWN rather than replacing it - that way the patch still
 ;	says what the instrument sounds like and a full velocity note is
 ;	exactly the patch as designed.
-;
-;		sus = patch_sus * (vel + 1) / 128
-;
-;	The + 1 makes velocity 127 give the patch value back exactly; a
-;	plain / 127 would round it down a step.
-		LDA	recBenSIDG + BEN_SIDC_GHOST::sus
-		AND	#$0F
-		STA	valBenTmp0
-		LDA	#$00
-		STA	valBenTmp0 + 1
-		STA	valBenTmp0 + 2
-		STA	valBenTmp0 + 3
-
 		LDA	valBenBuf0 + 2
-		AND	#$7F
-		CLC
-		ADC	#$01
-		STA	valBenTmp1
-		LDA	#$00
-		STA	valBenTmp1 + 1
-		STA	valBenTmp1 + 2
-		STA	valBenTmp1 + 3
+		STA	valBenTmp3
+		LDA	recBenSIDG + BEN_SIDC_GHOST::sus
+		JSR	_benitoScaleSus
 
-		__BEN_MATH_MEM32_MEM32	valBenTmp0, valBenTmp1
+		LDY	#BEN_SCHN_DATA::vsus
+		STA	(ptrBenitoA32), Y
 
-;	The product cannot pass 15 * 128, so >> 7 of two bytes does it
-		LDA	$D778
-		ASL
-		LDA	$D779
-		ROL
+;	Expression is channel state and persists across notes, so a note
+;	arriving while the fader is down starts down.  It scales the value
+;	velocity just seated, never the patch, so the two do not compound
+;	on a second message.
+		PHA
+		LDA	valBenExpr0, X
+		STA	valBenTmp3
+		PLA
+		JSR	_benitoScaleSus
 
 		STA	recBenSIDG + BEN_SIDC_GHOST::sus
 
-		LDY	#BEN_SCHN_DATA::vsus
+;	Pack sustain and release while the record is still addressable -
+;	expression has to rewrite this byte later without the ghost, and
+;	cannot read the SID back to find the release nibble.
+		ASL
+		ASL
+		ASL
+		ASL
+		STA	valBenTmp2
+		LDA	recBenSIDG + BEN_SIDC_GHOST::rel
+		AND	#$0F
+		ORA	valBenTmp2
+
+		LDY	#BEN_SCHN_DATA::csr
 		STA	(ptrBenitoA32), Y
 
 		LDA	recBenSIDG + BEN_SIDC_GHOST::base
@@ -2631,10 +2720,12 @@ _benitoInitSIDs:
 		STA	(ptrBenitoA32), Y
 
 ;	Nothing is sounding, so nothing is bent, wobbling or sustaining.
-;	bfrq, mfac and vsus are adjacent, so one run of stores does all
-;	three.
+;	bfrq, mfac, vsus and csr are adjacent, so one run of stores does
+;	the lot.
 		LDA	#$00
 		LDY	#BEN_SCHN_DATA::bfrq
+		STA	(ptrBenitoA32), Y
+		INY
 		STA	(ptrBenitoA32), Y
 		INY
 		STA	(ptrBenitoA32), Y
@@ -2974,6 +3065,69 @@ _benitoWrSIDFrq:
 		STA	(ptrBenitoB32), Y
 		INY
 		LDA	valBenTmp3 + 1
+		STA	(ptrBenitoB32), Y
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoScaleSus:
+;-----------------------------------------------------------
+;	A is a sustain, valBenTmp3 a 0 to 127 controller value.  Returns
+;
+;		A = sustain * (value + 1) / 128
+;
+;	The + 1 is what hands the sustain back exactly at 127; a plain
+;	/ 127 would round the top step down.  It can never round up.
+;
+;	X and Y survive.  valBenTmp0 and valBenTmp1 do not.
+
+		AND	#$0F
+		STA	valBenTmp0
+		LDA	#$00
+		STA	valBenTmp0 + 1
+		STA	valBenTmp0 + 2
+		STA	valBenTmp0 + 3
+
+		LDA	valBenTmp3
+		AND	#$7F
+		CLC
+		ADC	#$01
+		STA	valBenTmp1
+		LDA	#$00
+		STA	valBenTmp1 + 1
+		STA	valBenTmp1 + 2
+		STA	valBenTmp1 + 3
+
+		__BEN_MATH_MEM32_MEM32	valBenTmp0, valBenTmp1
+
+;	The product cannot pass 15 * 128, so >> 7 of two bytes does it
+		LDA	$D778
+		ASL
+		LDA	$D779
+		ROL
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoWrSIDSR:
+;-----------------------------------------------------------
+;	Write the byte in valBenTmp3 to voice X's sustain/release
+;	register.  Like _benitoWrSIDFrq this goes through ptrBenitoB32
+;	and leaves X alone.
+
+		TXA
+		ASL
+		TAY
+
+		LDA	valBenSBA0, Y
+		STA	ptrBenitoB32
+		LDA	valBenSBA0 + 1, Y
+		STA	ptrBenitoB32 + 1
+
+		LDY	#$06
+		LDA	valBenTmp3
 		STA	(ptrBenitoB32), Y
 
 		RTS
@@ -3409,6 +3563,7 @@ _benitoInitCtrl:
 		LDA	#$7F
 		STA	valBenRPNM0, X
 		STA	valBenRPNL0, X
+		STA	valBenExpr0, X
 
 		DEX
 		BPL	@loop0

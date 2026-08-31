@@ -484,6 +484,39 @@ expression has to have something to drop *from* - it can only pull the sustain
 below where velocity put it, for the same reason velocity only pulls it below
 the patch.
 
+### Expression, CC 11
+
+The same scaling again, applied to what velocity seated:
+
+    sounding = vsus * (expr + 1) / 128
+
+Expression is channel state and persists across notes, so it is applied at note
+on too - a note arriving while the fader is down starts down. It always scales
+`vsus` and never the previous result, so repeated messages do not compound.
+
+**It can pull a sounding note down but never lift it back.** That is the
+hardware, not a policy: the SID envelope generator only ever falls toward the
+sustain level, so writing a higher sustain part way through a note does nothing
+audible. Rather than write it and let the register disagree with what is
+sounding, a rise is refused outright and the shadow left alone:
+
+| CC 11 | target | what happens | sounding |
+|---|---|---|---|
+| 64 | 7 | applied | 7 |
+| 96 | 11 | refused | 7 |
+| 32 | 3 | applied | 3 |
+| 127 | 15 | refused | 3 |
+
+A note off and a fresh note on re-seat from velocity, so the ratchet only ever
+lasts for the note it started in.
+
+`BEN_SCHN_DATA::csr` holds the sustain/release byte as last written. SID
+registers are write only, so it is the only way to know what is standing there
+- both to refuse the rise and to keep the release nibble when rewriting.
+
+Verified at full expression being an exact no-op at every velocity and patch
+value, and never rounding up.
+
 ## Tempo timing
 
 `reneCalcTimer` turns the tempo meta-event into microseconds per pulse
