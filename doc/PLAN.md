@@ -14,11 +14,12 @@
 > Step 4 PART DONE and verified on hardware: CC 7 volume and CC 10 pan on the
 > DAC channels, pitch bend with RPN 0 bend range, and CC 1 mod wheel vibrato -
 > see STRUCTURE.md "Pitch bend and vibrato". Velocity to sustain is in and verified
-> (vel1, vel2). Expression is in and builds but is NOT yet heard on hardware -
-> see STRUCTURE.md "Velocity and sustain". Note velocity changed how every
-> earlier test sounds, because they all play at velocity 100. Still to do, all
-> SID side and none of it blocked: sustain pedal, all-notes-off, and the
-> per-chip filter lookup. Pitch
+> (vel1, vel2). Expression is in and verified (expr1 to expr3:
+> the downward sweep follows, the upward sweep is correctly ignored, and a
+> fresh note picks up the standing fader position). Note velocity changed how
+> every earlier test sounds, because they all play at velocity 100. Still to
+> do, all SID side and none of it blocked: sustain pedal, all-notes-off, and
+> the per-chip filter lookup. Pitch
 > bend on the four sample channels is deliberately left out for now - it needs
 > the whole rate calculation redone rather than a register rewritten.
 >

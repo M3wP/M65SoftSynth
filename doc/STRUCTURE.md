@@ -515,7 +515,13 @@ registers are write only, so it is the only way to know what is standing there
 - both to refuse the rise and to keep the release nibble when rewriting.
 
 Verified at full expression being an exact no-op at every velocity and patch
-value, and never rounding up.
+value, and never rounding up, and on hardware by `expr1` to `expr3`.
+
+One thing that is easy to get backwards: the **latch is unconditional**, only
+the hardware write is refused. `valBenExpr0` is stored on every CC 11 before
+the comparison, so the ratchet dies with the note but the fader position
+survives it - a note started after an ignored upward sweep comes in at the new
+high value, not at the ratcheted-down one.
 
 ## Tempo timing
 
