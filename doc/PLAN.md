@@ -18,8 +18,8 @@
 > the downward sweep follows, the upward sweep is correctly ignored, and a
 > fresh note picks up the standing fader position). Note velocity changed how
 > every earlier test sounds, because they all play at velocity 100. Channel mode
-> messages (CC 120, 121, 123-127) are in and verified (alloff1). The sustain
-> pedal is in and builds but is NOT yet heard on hardware. That leaves only the
+> messages are in; CC 120 and 123 are verified by alloff1, but **CC 121 has not
+> been tested** and neither has the sustain pedal, which is also in and builds. That leaves only the
 > per-chip filter lookup, which is deliberately parked until the device config
 > chunk - see STRUCTURE.md "SID output assignment". Pitch
 > bend on the four sample channels is deliberately left out for now - it needs

@@ -548,10 +548,21 @@ phase, so both come to the same thing.
 Neither matches against the sounding key the way a note off does. Not having to
 know what is sounding is the whole point of them.
 
-Verified on hardware by `alloff1` - a long note cut by 123, a second long note
-cut by 120, and a third note afterwards. The two cuts sound audibly different,
-which is the discriminating result, and the third note proves the voice
-recovers from TEST.
+**120 and 123 verified** on hardware by `alloff1` - a long note cut by 123, a
+second long note cut by 120, and a third note afterwards. The two cuts sound
+audibly different, which is the discriminating result, and the third note
+proves the voice recovers from TEST.
+
+**121 is NOT tested.** It is the odd one out: it changes no note, so the only
+way to see it work is to move a controller first and watch it snap back. A test
+wants a note sounding with the bend off centre and the mod wheel up, then a 121,
+and the note should land dead still on its unbent pitch. Expression is the part
+that will look wrong and is not - a ratcheted-down note stays down, because the
+SID envelope cannot climb back.
+
+Rene ignores the data byte on all of these. `alloff1` sends 123 with values 125,
+0 and 2, and all three act. That is the usual lenient reading; the spec asks for
+zero but nothing sensible refuses on it.
 
 Most sequencers do not expose 120/121/123 as named controllers; they sit behind
 a panic button, so a test file wants them entered as raw CC numbers.
