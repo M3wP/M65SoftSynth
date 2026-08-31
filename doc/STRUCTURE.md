@@ -603,6 +603,19 @@ Lifting a pedal that is holding nothing does nothing, and so does lifting one
 while the key is still down; only a note off that the pedal actually caught
 leaves anything to release.
 
+Verified on hardware by `sus1`, in three parts:
+
+- Note on, pedal down, note off, a **1.5 second gap**, pedal up. The gap is the
+  point - without it a held note cannot be told from a slow release.
+- Pedal down and up again while the key is still down, so nothing was ever
+  caught and the lift does nothing. The note off that follows releases
+  normally, which also covers a plain note off after a pedal cycle.
+- A note off and the next note on landing on the **same tick** with the pedal
+  down: the first note is caught and then immediately replaced. Correct, but it
+  sounds like ordinary monophonic behaviour, so it confirms nothing breaks
+  rather than proving anything on its own - no stuck voice, no lost note off,
+  and a normal release afterwards.
+
 ## Tempo timing
 
 `reneCalcTimer` turns the tempo meta-event into microseconds per pulse

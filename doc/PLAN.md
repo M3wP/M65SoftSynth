@@ -19,7 +19,7 @@
 > fresh note picks up the standing fader position). Note velocity changed how
 > every earlier test sounds, because they all play at velocity 100. Channel mode
 > messages are in and verified by alloff1, 120, 121 and 123 alike. The sustain
-> pedal is in and builds but is NOT yet heard on hardware. That leaves only the
+> pedal is in and verified (sus1). That leaves only the
 > per-chip filter lookup, which is deliberately parked until the device config
 > chunk - see STRUCTURE.md "SID output assignment". Pitch
 > bend on the four sample channels is deliberately left out for now - it needs
