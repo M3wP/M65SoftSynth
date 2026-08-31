@@ -1,0 +1,194 @@
+"""Build an M65B patch bank and append it to a Standard MIDI File.
+
+The bank format is InsDesignerTypes.pas, record for record:
+
+    sample header   $20 idx 0  len=16   8 bytes meta, key, rate hi/lo,
+                                        depth, loopstart hi/lo, looplen hi/lo
+    sample data     $20 idx 1  len      the raw bytes
+    voice header    $10 idx 0  len=14   8 bytes meta, a, d, s, r, hrtype,
+                                        hrpulse
+    wave table      $10 idx 1  len      pairs
+
+Depth is bit 7 set for signed, low two bits the TSampleDepth ordinal -
+2 for 8 bit, 3 for 16 bit.  So 8 bit signed is $82.
+
+Also synthesises placeholder drums, so a kit can be built without going
+looking for samples.  Point --kick/--snare/--hat at .raw files (8 bit
+signed mono) to use real ones instead.
+
+    python doc/mkbank.py drums --mid test/perkey1.mid \\
+                               --out test/perkey1.mma
+"""
+import argparse
+import math
+import os
+import random
+import struct
+import sys
+
+RATE = 22050
+VAL_STYP = 0x20
+VAL_VTYP = 0x10
+
+
+# --------------------------------------------------------------- synthesis
+def envelope(n, decay):
+    """Exponential decay over n samples, 1.0 down to about 0.01."""
+    return [math.exp(-decay * i / n) for i in range(n)]
+
+
+def normalise(vals, peak=120):
+    """Scale a list of floats so the loudest sample sits at `peak`.
+
+    Without this the hat comes out around a quarter the level of the kick
+    simply because filtered noise has a much lower peak than a sine, and
+    a drum kit wants its parts at comparable levels.
+    """
+    m = max(abs(v) for v in vals) or 1.0
+    return bytes(max(-128, min(127, int(round(v / m * peak)))) & 0xFF
+                 for v in vals)
+
+
+def make_kick(ms=170):
+    n = int(RATE * ms / 1000)
+    env = envelope(n, 5.0)
+    out = []
+    phase = 0.0
+    for i in range(n):
+        # pitch sweeps 120Hz down to 45Hz over the first third
+        t = min(1.0, i / (n * 0.35))
+        f = 120.0 - (120.0 - 45.0) * t
+        phase += 2.0 * math.pi * f / RATE
+        # a touch of click at the very start
+        click = math.exp(-60.0 * i / n) * 0.35
+        out.append(math.sin(phase) * env[i] * 0.9 + click)
+    return normalise(out)
+
+
+def make_snare(ms=180):
+    n = int(RATE * ms / 1000)
+    env = envelope(n, 6.0)
+    nenv = envelope(n, 4.0)
+    rnd = random.Random(1234)
+    out = []
+    phase = 0.0
+    lp = 0.0
+    for i in range(n):
+        phase += 2.0 * math.pi * 185.0 / RATE
+        noise = rnd.uniform(-1.0, 1.0)
+        # one pole high pass, so it rattles rather than rumbles
+        lp += 0.55 * (noise - lp)
+        hp = noise - lp
+        out.append(math.sin(phase) * env[i] * 0.35 + hp * nenv[i] * 0.75)
+    return normalise(out)
+
+
+def make_hat(ms=55):
+    n = int(RATE * ms / 1000)
+    env = envelope(n, 9.0)
+    rnd = random.Random(4321)
+    out = []
+    lp = 0.0
+    for i in range(n):
+        noise = rnd.uniform(-1.0, 1.0)
+        lp += 0.80 * (noise - lp)
+        out.append((noise - lp) * env[i] * 0.85)
+    return normalise(out, 100)
+
+
+# --------------------------------------------------------------- bank
+def meta8(name):
+    s = (name + '        ')[:8]
+    return s.encode('latin-1')
+
+
+def rec(typ, idx, sub, payload):
+    return (bytes([typ, idx, sub, (len(payload) >> 8) & 0xFF,
+                   len(payload) & 0xFF]) + payload)
+
+
+def sample_patch(idx, name, data, key=60, rate=RATE, signed=True,
+                 bits=8, loopstart=0, looplen=0):
+    depth = (0x80 if signed else 0x00) | (2 if bits == 8 else 3)
+    head = (meta8(name) +
+            bytes([key & 0x7F,
+                   (rate >> 8) & 0xFF, rate & 0xFF,
+                   depth,
+                   (loopstart >> 8) & 0xFF, loopstart & 0xFF,
+                   (looplen >> 8) & 0xFF, looplen & 0xFF]))
+    assert len(head) == 16, len(head)
+    return rec(VAL_STYP, idx, 0, head) + rec(VAL_STYP, idx, 1, data)
+
+
+def chunk(tag, body):
+    return tag + struct.pack('>I', len(body)) + body
+
+
+def strip_bank(d):
+    """Return the SMF chunks of d, dropping any M65B/M65D already there."""
+    out = bytearray()
+    p = 0
+    while p + 8 <= len(d):
+        tag = d[p:p + 4]
+        ln = struct.unpack('>I', d[p + 4:p + 8])[0]
+        if tag in (b'MThd', b'MTrk'):
+            out += d[p:p + 8 + ln]
+        p += 8 + ln
+    return bytes(out)
+
+
+# --------------------------------------------------------------- main
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('what', choices=['drums'])
+    ap.add_argument('--mid', help='SMF to append the bank to')
+    ap.add_argument('--out', help='where to write the .mma')
+    ap.add_argument('--kick')
+    ap.add_argument('--snare')
+    ap.add_argument('--hat')
+    ap.add_argument('--rawdir', default='test',
+                    help='where to drop the generated .raw files')
+    a = ap.parse_args()
+
+    def load(path, fallback, name):
+        if path:
+            with open(path, 'rb') as f:
+                d = f.read()
+            print('  %-6s %s, %d bytes' % (name, path, len(d)))
+            return d
+        d = fallback()
+        out = os.path.join(a.rawdir, '%s 22050 8s.raw' % name)
+        with open(out, 'wb') as f:
+            f.write(d)
+        print('  %-6s synthesised -> %s, %d bytes' % (name, out, len(d)))
+        return d
+
+    print('samples:')
+    kick = load(a.kick, make_kick, 'kick')
+    snare = load(a.snare, make_snare, 'snare')
+    hat = load(a.hat, make_hat, 'hat')
+
+    body = (sample_patch(0, 'Kick', kick) +
+            sample_patch(1, 'Snare', snare) +
+            sample_patch(2, 'Hat', hat))
+    bank = chunk(b'M65B', body)
+    print('\nM65B chunk: %d bytes, 3 sample patches' % len(bank))
+    print('  patch 0 Kick, 1 Snare, 2 Hat - 8 bit signed, %d Hz, no loop'
+          % RATE)
+    print('  root keys are left at 60 and are IGNORED on a PERKEY channel,')
+    print('  which plays every sample at its own rate.')
+
+    if a.mid:
+        with open(a.mid, 'rb') as f:
+            src = f.read()
+        out = strip_bank(src) + bank
+        dest = a.out or (os.path.splitext(a.mid)[0] + '.mma')
+        with open(dest, 'wb') as f:
+            f.write(out)
+        print('\nwrote %s, %d bytes' % (dest, len(out)))
+    else:
+        print('\nno --mid given, so nothing was written')
+
+
+if __name__ == '__main__':
+    main()
