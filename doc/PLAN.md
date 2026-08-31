@@ -1,4 +1,4 @@
-> **Status at 2026-08-31.**
+> **Status at 2026-09-01.**
 >
 > Steps 1-3 DONE and verified on hardware. The restructure into `src/` was
 > checked byte-identical against a baseline build of `_OLD/MIDI/rene.s` before
@@ -36,9 +36,19 @@
 > channel 9, hats on channel 10, both PERKEY on their own DAC voice. See
 > doc/DEVICEMAP.md.
 >
-> Next: POLY. The flag is already parsed out of the channel map but nothing
-> acts on it - the voice allocator is the missing piece, and the channel/voice
-> split is the groundwork it needs.
+> POLY is BUILT, not yet heard on hardware. A POLY channel spreads over the
+> voices next to the one it is mapped to, up to the end of its own SID chip -
+> WIDE lifts that limit - and `_benitoAllocVoice` picks one round robin at note
+> on, stealing the oldest sounding voice when they are all busy. Note off,
+> expression, the pedal, the channel mode messages and pitch bend all walk the
+> channel's voices through `_benitoNextVoice` now, so a MONO channel takes the
+> same path with one voice in it. `drums2` is the test: a POLY sawtooth
+> accompaniment, a MONO triangle bass on another chip, and the drums1 kit
+> unchanged. See doc/DEVICEMAP.md "POLY: where the voices come from".
+>
+> `doc/mkbank.py` grew a `devmap` mode, `--chan`/`--base`/`--drum` for building
+> a channel map from the command line, and `--voice` for plain SID patches, so
+> a test .mma can be built without the InsDesigner.
 > The headline of that design: keymap and voicing are orthogonal, so PERKEY
 > drums need no voice allocator, and the real cost is separating channel state
 > from voice state - which is the same work polyphony needs.

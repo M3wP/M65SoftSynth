@@ -18,6 +18,19 @@ signed mono) to use real ones instead.
 
     python doc/mkbank.py drums --mid test/perkey1.mid \\
                                --out test/perkey1.mma
+
+The devmap mode writes only the M65D channel map, keeping whatever
+M65B is already on the file - that is the one to use on a .mma the
+InsDesigner has already put a bank into.
+
+    python doc/mkbank.py devmap --mid test/poly1.mma --base none \\
+                                --chan 0=SID0:0,POLY \\
+                                --chan 1=SID2:0
+
+Both modes will build plain SID voice patches as well, which is enough
+for a test that only wants a waveform and an envelope:
+
+    --voice 0=TRI,0,6,10,6,Bass  --voice 1=SAW,2,8,12,6,Accomp
 """
 import argparse
 import math
@@ -120,8 +133,88 @@ def sample_patch(idx, name, data, key=60, rate=RATE, signed=True,
     return rec(VAL_STYP, idx, 0, head) + rec(VAL_STYP, idx, 1, data)
 
 
+# SID control bytes, GATE already in them.  The wave table hands its
+# entry straight to the control register, so the gate bit has to be
+# part of the value or the note never sounds.
+#
+# PULSE is left out on purpose: the pulse width is still hardcoded to
+# $003F in the synth, which is a sliver of a duty cycle and barely
+# audible.  It goes in when the pulse table does.
+WAVES = {'TRI': 0x11, 'SAW': 0x21, 'NOISE': 0x81}
+
+
+def voice_patch(idx, name, wave, atk, dcy, sus, rel):
+    """A one entry wave table and an envelope, which is a whole patch.
+
+    The waveform lives in the wave table, not in the header - a voice
+    patch with no table plays the default sawtooth whatever else it
+    says.  One entry sets the waveform at note on and then runs out,
+    which is a plain unmodulated instrument.
+    """
+    head = meta8(name) + bytes([atk & 0x0F, dcy & 0x0F,
+                                sus & 0x0F, rel & 0x0F, 0, 0])
+    assert len(head) == 14, len(head)
+    return (rec(VAL_VTYP, idx, 0, head) +
+            rec(VAL_VTYP, idx, 1, bytes([wave, 0x00])))
+
+
+def parse_voice(spec):
+    """IDX=WAVE,A,D,S,R[,NAME] - "0=TRI,0,6,10,6,Bass".
+
+    A D S R are the SID nibbles, 0 to 15, exactly as the chip takes
+    them.  Velocity scales the sustain down from there at note on, so
+    write the patch as it should sound at full velocity.
+    """
+    idx, _, rest = spec.partition('=')
+    if not rest:
+        raise SystemExit('--voice wants IDX=WAVE,A,D,S,R[,NAME], got %r'
+                         % spec)
+    idx = int(idx, 0)
+    if not 0 <= idx <= 63:
+        raise SystemExit('--voice %r: patch number is 0 to 63' % spec)
+
+    p = rest.split(',')
+    if len(p) < 5:
+        raise SystemExit('--voice %r: wants WAVE,A,D,S,R and an optional '
+                         'name' % spec)
+
+    w = p[0].upper()
+    if w in WAVES:
+        wave = WAVES[w]
+    else:
+        try:
+            wave = int(w, 16)
+        except ValueError:
+            raise SystemExit('--voice %r: waveform is %s or a hex SID '
+                             'control byte'
+                             % (spec, ', '.join(sorted(WAVES))))
+
+    adsr = [int(v, 0) for v in p[1:5]]
+    for v in adsr:
+        if not 0 <= v <= 15:
+            raise SystemExit('--voice %r: A D S R are 0 to 15' % spec)
+
+    name = p[5] if len(p) > 5 else 'Patch%d' % idx
+    return idx, name, wave, adsr
+
+
+def voices_from_args(a):
+    """The voice patch records --voice describes, and a line about each."""
+    body = b''
+    lines = []
+    for spec in a.voice or []:
+        idx, name, wave, adsr = parse_voice(spec)
+        body += voice_patch(idx, name, wave, *adsr)
+        wname = ([k for k, v in WAVES.items() if v == wave] or
+                 ['$%02X' % wave])[0]
+        lines.append('  voice patch %-2d %-8s %-5s  A%d D%d S%d R%d'
+                     % (idx, name, wname, adsr[0], adsr[1], adsr[2],
+                        adsr[3]))
+    return body, lines
+
+
 DEV_NONE, DEV_SID, DEV_DAC, DEV_OPL = 0x00, 0x10, 0x20, 0x30
-FLG_POLY, FLG_PKEY = 0x80, 0x40
+FLG_POLY, FLG_PKEY, FLG_WIDE = 0x80, 0x40, 0x20
 
 
 def default_map():
@@ -159,6 +252,108 @@ def devmap_chunk(chan, drums=None):
     return chunk(b'M65D', out)
 
 
+FLAGS = {'POLY': FLG_POLY, 'PKEY': FLG_PKEY, 'WIDE': FLG_WIDE}
+DEVS = {'NONE': DEV_NONE, 'DAC': DEV_DAC, 'OPL': DEV_OPL,
+        'SID0': DEV_SID | 0, 'SID1': DEV_SID | 1,
+        'SID2': DEV_SID | 2, 'SID3': DEV_SID | 3}
+
+
+def parse_chan(spec):
+    """CH=DEV[:voice][,FLAG...] - "0=SID0:0,POLY", "9=DAC:1,PKEY".
+
+    The voice is within the device: 0 to 2 on a SID, 0 to 3 on the DAC.
+    Flags are POLY, PKEY and WIDE in any order.
+    """
+    ch, _, rest = spec.partition('=')
+    if not rest:
+        raise SystemExit('--chan wants CH=DEV[:voice][,FLAG...], got %r'
+                         % spec)
+    ch = int(ch, 0)
+    if not 0 <= ch <= 15:
+        raise SystemExit('--chan %r: channel is 0 to 15' % spec)
+
+    parts = rest.upper().split(',')
+    dev, _, voi = parts[0].partition(':')
+    if dev not in DEVS:
+        raise SystemExit('--chan %r: device is one of %s'
+                         % (spec, ', '.join(sorted(DEVS))))
+
+    flg = 0
+    for f in parts[1:]:
+        if f not in FLAGS:
+            raise SystemExit('--chan %r: flag is one of %s'
+                             % (spec, ', '.join(sorted(FLAGS))))
+        flg |= FLAGS[f]
+
+    return ch, [DEVS[dev], flg | (int(voi or '0', 0) & 0x0F)]
+
+
+def bind(chan):
+    """What _benitoBindVoices makes of a map: voice -> owning channel.
+
+    Kept in step with the synth deliberately.  Being able to see which
+    voices a POLY channel actually ends up with, before putting the
+    file on the machine, is most of the value of the tool.
+    """
+    sid = [None] * 12
+    dac = [None] * 4
+
+    for ch, (dev, voi) in enumerate(chan):
+        v = voi & 0x0F
+        if dev & 0xF0 == DEV_SID:
+            v += (dev & 0x0F) * 3
+            if v < 12:
+                sid[v] = ch
+        elif dev & 0xF0 == DEV_DAC and v < 4:
+            dac[v] = ch
+
+    for ch, (dev, voi) in enumerate(chan):
+        if not voi & FLG_POLY or dev & 0xF0 != DEV_SID:
+            continue
+        v = (voi & 0x0F) + (dev & 0x0F) * 3
+        if v >= 12:
+            continue
+        end = 11 if voi & FLG_WIDE else v - v % 3 + 2
+        while v < end:
+            v += 1
+            if sid[v] is not None:
+                break
+            sid[v] = ch
+
+    return sid, dac
+
+
+def report(chan, sid, dac):
+    names = {DEV_NONE: '-', DEV_DAC: 'DAC', DEV_OPL: 'OPL'}
+    for ch, (dev, voi) in enumerate(chan):
+        if dev == DEV_NONE:
+            print('  ch %-2d  -' % ch)
+            continue
+        name = names.get(dev, 'SID%d' % (dev & 0x0F))
+        flg = [f for f in ('POLY', 'WIDE', 'PKEY') if voi & FLAGS[f]]
+        if dev & 0xF0 == DEV_SID:
+            own = [v for v, o in enumerate(sid) if o == ch]
+        elif dev & 0xF0 == DEV_DAC:
+            own = [v for v, o in enumerate(dac) if o == ch]
+        else:
+            own = []
+        print('  ch %-2d  %-5s voice %d %-11s %s'
+              % (ch, name, voi & 0x0F, ' '.join(flg),
+                 ('-> %s %s' % ('voices' if len(own) > 1 else 'voice',
+                                ','.join(str(v) for v in own)))
+                 if own else '-> NOTHING, the map has it taken'))
+
+
+def find_chunk(d, tag):
+    p = 0
+    while p + 8 <= len(d):
+        ln = struct.unpack('>I', d[p + 4:p + 8])[0]
+        if d[p:p + 4] == tag:
+            return d[p:p + 8 + ln]
+        p += 8 + ln
+    return b''
+
+
 def chunk(tag, body):
     return tag + struct.pack('>I', len(body)) + body
 
@@ -176,10 +371,93 @@ def strip_bank(d):
     return bytes(out)
 
 
+def map_from_args(a):
+    """The channel map --base and --chan describe."""
+    if a.base == 'none':
+        chan = [[DEV_NONE, 0] for _ in range(16)]
+    else:
+        chan = default_map()
+
+    for spec in a.chan or []:
+        ch, ent = parse_chan(spec)
+        chan[ch] = ent
+
+    return chan
+
+
+def drums_from_args(a):
+    """The drum map --drum describes, or None for no map at all."""
+    if not a.drum:
+        return None, {}
+
+    entries = {}
+    for spec in a.drum:
+        note, _, patch = spec.partition('=')
+        entries[int(note, 0)] = int(patch, 0)
+
+    return drum_map(entries), entries
+
+
+def cmd_devmap(a):
+    """Write an M65D channel map, keeping the M65B already on the file."""
+    chan = map_from_args(a)
+    drums, entries = drums_from_args(a)
+
+    dev = devmap_chunk(chan, drums)
+    sid, dac = bind(chan)
+
+    print('M65D chunk: %d bytes' % len(dev))
+    report(chan, sid, dac)
+
+    free = [v for v, o in enumerate(sid) if o is None]
+    if free:
+        print('  SID voices no channel owns: %s'
+              % ', '.join(str(v) for v in free))
+    if drums is not None:
+        print('  drum map: %s'
+              % ', '.join('%d -> %d' % kv for kv in sorted(entries.items())))
+
+    if not a.mid:
+        print('\nno --mid given, so nothing was written')
+        return
+
+    with open(a.mid, 'rb') as f:
+        src = f.read()
+
+    body = find_chunk(src, b'M65B')[8:]
+    extra, lines = voices_from_args(a)
+
+    print('')
+    if body and extra:
+        print('M65B chunk: %d bytes kept from %s, %d bytes added'
+              % (len(body), os.path.basename(a.mid), len(extra)))
+    elif body:
+        print('M65B chunk: %d bytes, carried over unchanged' % len(body))
+    elif extra:
+        print('M65B chunk: %d bytes, all of it built here' % len(extra))
+    else:
+        print('M65B chunk: NONE ON THE FILE - every channel will play '
+              'the default patch')
+
+    for ln in lines:
+        print(ln)
+
+    body += extra
+    bank = chunk(b'M65B', body) if body else b''
+
+    # M65D first.  The patch loader reads records to the end of the
+    # FILE rather than the end of its chunk, so nothing may follow M65B.
+    out = strip_bank(src) + dev + bank
+    dest = a.out or (os.path.splitext(a.mid)[0] + '.mma')
+    with open(dest, 'wb') as f:
+        f.write(out)
+    print('wrote %s, %d bytes' % (dest, len(out)))
+
+
 # --------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('what', choices=['drums'])
+    ap.add_argument('what', choices=['drums', 'devmap'])
     ap.add_argument('--mid', help='SMF to append the bank to')
     ap.add_argument('--out', help='where to write the .mma')
     ap.add_argument('--kick')
@@ -196,10 +474,37 @@ def main():
     ap.add_argument('--peak', type=int, default=120,
                     help='normalise supplied samples to this peak, 0 to '
                          'leave them alone')
+    ap.add_argument('--voice', action='append',
+                    metavar='IDX=WAVE,A,D,S,R[,NAME]',
+                    help='build a plain voice patch, repeatable.  '
+                         'e.g. 0=TRI,0,6,10,6,Bass  1=SAW,2,8,12,6,Accomp')
+    ap.add_argument('--keep-bank', action='store_true',
+                    help='drums: keep the M65B records already on --mid '
+                         'and add the samples to them, which is how a '
+                         'kit joins the voice patches the InsDesigner '
+                         'drew')
+    ap.add_argument('--base', choices=['default', 'none'],
+                    default='default',
+                    help='what the channels not named by --chan '
+                         'are.  "default" is the map the synth has with '
+                         'no chunk at all, one voice each; "none" leaves '
+                         'them driving nothing, which is what frees the '
+                         'voices for a POLY channel to spread over.')
+    ap.add_argument('--chan', action='append', metavar='CH=DEV[:V][,FLAG]',
+                    help='map one channel, repeatable.  '
+                         'e.g. 0=SID0:0,POLY  1=SID2:0  9=DAC:1,PKEY')
+    ap.add_argument('--drum', action='append', metavar='NOTE=PATCH',
+                    help='one drum map entry, repeatable.  In devmap '
+                         'mode, no --drum means no drum map at all; in '
+                         'drums mode it means the GM three, 36=0 38=1 '
+                         '42=2.')
     ap.add_argument('--trim', type=float, default=0.0,
                     help='drop the tail below this many dB under the '
                          'peak, 0 to keep it all')
     a = ap.parse_args()
+
+    if a.what == 'devmap':
+        return cmd_devmap(a)
 
     def conditio(raw, name, path):
         """Trim the inaudible tail, then normalise.
@@ -254,38 +559,66 @@ def main():
     body = (sample_patch(0, 'Kick', kick, rate=a.rate) +
             sample_patch(1, 'Snare', snare, rate=a.rate) +
             sample_patch(2, 'Hat', hat, rate=a.rate))
-    bank = chunk(b'M65B', body)
 
-    # Channel 9 kick and snare, channel 10 hats, both PERKEY on their own
-    # DAC voice.  Channels 12 and 13 have to move off voices 0 and 1 or
-    # they would claim them straight back - the binding runs in channel
-    # order and the last claim wins.
-    chan = default_map()
-    chan[9] = [DEV_DAC, FLG_PKEY | 0]
-    chan[10] = [DEV_DAC, FLG_PKEY | 1]
-    chan[12] = [DEV_DAC, 2]
-    chan[13] = [DEV_DAC, 3]
-    chan[14] = [DEV_NONE, 0]
-    chan[15] = [DEV_NONE, 0]
-
-    drums = drum_map({36: 0, 38: 1, 42: 2})
-    dev = devmap_chunk(chan, drums)
-
-    print('')
-    print('M65D chunk: %d bytes' % len(dev))
-    print('  ch 9  DAC voice 0 PERKEY    ch 12 DAC voice 2')
-    print('  ch 10 DAC voice 1 PERKEY    ch 13 DAC voice 3')
-    print('  ch 14 and 15 unmapped, so nothing claims a voice back')
-    print('  drum map: note 36 -> patch 0, 38 -> 1, 42 -> 2')
-    print('\nM65B chunk: %d bytes, 3 sample patches' % len(bank))
-    print('  patch 0 Kick, 1 Snare, 2 Hat - 8 bit signed, %d Hz, no loop'
-          % a.rate)
-    print('  root keys are left at 60 and are IGNORED on a PERKEY channel,')
-    print('  which plays every sample at its own rate.')
-
+    src = b''
     if a.mid:
         with open(a.mid, 'rb') as f:
             src = f.read()
+
+    # An M65B is a flat run of records and the type byte says what each
+    # one is, so voice patches drawn in the InsDesigner and sample
+    # patches made here go in the same bank with nothing to reconcile.
+    kept = 0
+    if a.keep_bank:
+        old = find_chunk(src, b'M65B')[8:]
+        kept = len(old)
+        body = old + body
+
+    extra, lines = voices_from_args(a)
+    body += extra
+
+    bank = chunk(b'M65B', body)
+
+    if a.chan:
+        chan = map_from_args(a)
+    else:
+        # Channel 9 kick and snare, channel 10 hats, both PERKEY on their
+        # own DAC voice.  Channels 12 and 13 have to move off voices 0
+        # and 1 or they would claim them straight back - the binding runs
+        # in channel order and the last claim wins.
+        chan = default_map()
+        chan[9] = [DEV_DAC, FLG_PKEY | 0]
+        chan[10] = [DEV_DAC, FLG_PKEY | 1]
+        chan[12] = [DEV_DAC, 2]
+        chan[13] = [DEV_DAC, 3]
+        chan[14] = [DEV_NONE, 0]
+        chan[15] = [DEV_NONE, 0]
+
+    drums, entries = drums_from_args(a)
+    if drums is None:
+        entries = {36: 0, 38: 1, 42: 2}
+        drums = drum_map(entries)
+
+    dev = devmap_chunk(chan, drums)
+    sid, dac = bind(chan)
+
+    print('')
+    print('M65D chunk: %d bytes' % len(dev))
+    report(chan, sid, dac)
+    print('  drum map: %s'
+          % ', '.join('%d -> %d' % kv for kv in sorted(entries.items())))
+    print('\nM65B chunk: %d bytes' % len(bank))
+    if kept:
+        print('  %d bytes of records carried over from %s'
+              % (kept, os.path.basename(a.mid)))
+    print('  sample patch 0 Kick, 1 Snare, 2 Hat - 8 bit signed, %d Hz, '
+          'no loop' % a.rate)
+    print('  root keys are left at 60 and are IGNORED on a PERKEY channel,')
+    print('  which plays every sample at its own rate.')
+    for ln in lines:
+        print(ln)
+
+    if a.mid:
         # M65D FIRST.  The patch loader reads records until the
         # FILE ends rather than until its chunk does, so nothing
         # may follow M65B.

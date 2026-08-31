@@ -38,7 +38,7 @@ mistake:
 The practical consequence: **PERKEY needs no voice allocator.** Drums on both
 the SIDs and the DAC channels are available without building POLY at all, and
 without a program change before every eighth note. POLY is the expensive half
-and can come later.
+and came later - it is built now, and PERKEY still does not depend on it.
 
 
 ## Encoding
@@ -55,16 +55,90 @@ byte 0   device
          high nibble = device class, low nibble = instance
 
 byte 1   voicing and flags
-         bit 7      POLY - the voice field below is ignored
+         bit 7      POLY - the voice field is the FIRST voice
          bit 6      PERKEY - the key selects the patch
-         bits 5-4   reserved
-         bits 3-0   voice number, when not POLY
+         bit 5      WIDE - POLY may cross SID chips
+         bit 4      reserved
+         bits 3-0   voice number
 ```
 
 The class/instance split in byte 0 leaves room for a second OPL, or whatever
 comes after it, without disturbing anything.
 
 Four bits of voice covers the OPL's nine melodic channels with room spare.
+
+
+## POLY: where the voices come from
+
+There is **no voice count in the map**, and adding one was the wrong answer:
+four spare bits cannot express "up to twelve", and a count that disagreed with
+the rest of the map would need validating somewhere.
+
+Instead a POLY channel **spreads**. `_benitoBindVoices` runs twice over the
+map:
+
+1. every channel claims the one voice it names, in channel order, last claim
+   winning;
+2. every POLY channel then takes the voices after its own, up to the end of
+   its own SID chip, stopping early at the first one another channel already
+   holds.
+
+So the voice field is the channel's *first* voice, not an ignored field, and
+the count is whatever is left lying next to it. A POLY channel on voice 0 of a
+chip nothing else touches has three voices. Map another channel onto voice 2
+and it has two. That is the entire mechanism, and it is expressed in the map
+the user was already writing.
+
+**WIDE** lifts the chip limit and lets the spread run to voice 11. Without it
+POLY stops at the chip, and that is the right default: the four SIDs are wired
+**R, R, L, L**, so a chord that spilled from chip 1 to chip 2 would jump from
+the right speaker to the left in the middle of itself. WIDE says the twelve
+voices are a single instrument and you know what you are asking for.
+
+DAC channels never spread. Sample voices hold one sound each - a kick, a
+snare, a pad - and reallocating one out from under a sound halfway through
+would only ever be a surprise.
+
+### Allocation, and stealing
+
+`_benitoAllocVoice` picks the voice at note on. MONO hands back the mapped
+voice and nothing else happens, which is why every test built before polyphony
+still behaves identically.
+
+POLY walks the channel's own voices **round robin** from wherever the last
+note left the cursor, and takes the first idle one - no key sounding and
+nothing the sustain pedal is holding. A voice still running its release counts
+as idle: the note is over and its tail is worth less than the note asking for
+a voice.
+
+Round robin rather than lowest-first is what makes the walk approximate
+oldest-first, since the longest-idle voice is the one furthest from the
+cursor. When every voice is busy the note **steals** the voice the cursor
+lands on, which is the oldest still sounding. The stolen note's own note off
+then finds no voice holding its key and is dropped, which is exactly right.
+
+### What became polyphonic for free
+
+Everything that used to reach for "the channel's voice" now walks
+`_benitoNextVoice` instead:
+
+| | |
+|---|---|
+| note off | finds the voice sounding that key, rather than testing the one |
+| CC 11 expression | pulls every sounding voice down |
+| CC 64 pedal up | releases every voice it was holding |
+| CC 120/123 | silences all of them |
+| pitch bend | re-seats all of them |
+
+A MONO channel owns exactly one voice, so the same loop serves both and no
+handler has to ask which it is dealing with. Vibrato and the wave tables
+needed no change at all - `benitoPulse` already walks voices and looks up the
+owning channel.
+
+One deliberate behaviour change came with it: **All Sound Off now takes notes
+the pedal is holding, and All Notes Off still leaves them.** That is what the
+spec says, and the old code could not tell the difference because it only ever
+looked at one voice.
 
 
 ## The default map
@@ -144,9 +218,10 @@ behaving exactly as a tracker would.
 as 22050 plays an octave low at half speed, which is how the first drums1 build
 went wrong.
 
-**Next is POLY.** The flag is parsed out of the channel map already and nothing
-acts on it; the voice allocator is all that is missing, and the channel/voice
-split exists precisely so it can be written.
+POLY is built on top of this - see "POLY: where the voices come from" above.
+The channel/voice split is what made it small: the allocator is one routine
+and an iterator, and the handlers that had to become polyphonic did so by
+looping over something that already existed.
 
 
 ## Pass 1 is done

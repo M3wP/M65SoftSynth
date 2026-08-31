@@ -114,8 +114,14 @@ VAL_BEN_DEV_OPL		=	$03
 ;POLY says how many voices the channel may use.  A MONO PERKEY channel
 ;is one drum channel, tracker style, and needs no voice allocator at
 ;all - which is why drums work before polyphony does.
+;WIDE is how far POLY spreads.  On its own a POLY channel takes the
+;rest of its own SID chip and no more, which is three voices and one
+;side of the stereo pair - the SIDs are wired R, R, L, L, so a chord
+;that spilled onto the next chip would scatter itself across the mix.
+;WIDE says take everything going instead.
 VAL_BEN_CHFLG_POLY	=	$80
 VAL_BEN_CHFLG_PKEY	=	$40
+VAL_BEN_CHFLG_WIDE	=	$20
 VAL_BEN_SIZSFQGN	=	$01000000
 ;The MEGA65 "1MHz" clock, which tunes both the SID oscillators
 ;and the CIAs.  These are MEGA65 values, NOT the C64 ones - the
@@ -700,6 +706,20 @@ valBenChVce0:
 valBenChFlg0:
 	.repeat	VAL_BEN_NUMMCHN
 	.byte		$00
+	.endrepeat
+
+;The last voice on each voice's own SID chip.  A three way divide for
+;something asked once per channel per bank load is not worth writing.
+valBenVEnd0:
+	.byte		$02, $02, $02, $05, $05, $05
+	.byte		$08, $08, $08, $0B, $0B, $0B
+
+;Where each channel's voice allocator got to last time.  Only a POLY
+;channel uses it; starting it at the last voice means the first note on
+;wraps straight round to the lowest voice the channel owns.
+valBenVCur0:
+	.repeat	VAL_BEN_NUMMCHN
+	.byte		(VAL_BEN_NUMSVCE - 1)
 	.endrepeat
 
 ;The drum map: one patch number per MIDI note, $FF for an empty key.
@@ -1886,53 +1906,21 @@ _benitoCCChange:
 		LDA	valBenBuf0 + 2
 		STA	valBenExpr0, Y
 
-;	Nothing sounding - the value is latched for the next note on
+;	Every voice the channel is sounding, which on a MONO channel is
+;	the one.  A voice with no key latches nothing - the channel value
+;	just seated is what the next note on will read.
+		LDX	#$FF
+@exloop:
+		JSR	_benitoNextVoice
+		BCS	@exit2
+
 		LDA	valBenVKey0, X
 		CMP	#$FF
-		BEQ	@exit2
+		BEQ	@exloop
 
-		LDA	valBenBuf0 + 2
-		STA	valBenTmp3
+		JSR	_benitoVExpr
 
-		LDA	valBenVSus0, X
-		JSR	_benitoScaleSus
-
-		STA	valBenTmp2
-
-		LDA	valBenVCsr0, X
-		PHA
-
-		LSR
-		LSR
-		LSR
-		LSR
-
-		CMP	valBenTmp2
-		BCC	@nolift
-		BEQ	@nolift
-
-		PLA
-		AND	#$0F
-		STA	valBenTmp1
-
-		LDA	valBenTmp2
-		ASL
-		ASL
-		ASL
-		ASL
-		ORA	valBenTmp1
-
-		STA	valBenVCsr0, X
-
-		STA	valBenTmp3
-		JSR	_benitoWrSIDSR
-
-		RTS
-
-@nolift:
-		PLA
-
-		RTS
+		JMP	@exloop
 
 @modwhl:
 ;	CC 1, vibrato depth.  Scaling it here rather than in the pulse
@@ -2587,8 +2575,12 @@ _benitoNoteOn:
 		RTS
 
 @tstvpch:
-;	SID voice, index in .X.  Park it before the ghost clear below
-;	takes .X for a counter.
+;	SID voice.  On a MONO channel the map decides it; on a POLY
+;	channel the allocator picks one of the channel's own.
+		JSR	_benitoAllocVoice
+		LBCS	@drop0
+
+;	Park it before the ghost clear below takes .X for a counter.
 		STX	valBenCurVc
 
 		LDA	#$00
@@ -2852,14 +2844,18 @@ _benitoNoteOff:
 		RTS
 
 @voice:
-		TXA
-		JSR	_benitoGetSIDBase
+;	Find the voice sounding this key.  A MONO channel owns one, so
+;	this is the old "is it the sounding key" test; a POLY channel
+;	owns several and any of them may have taken the note on.  A note
+;	off for a key nothing is playing is dropped either way.
+		LDX	#$FF
+@find:
+		JSR	_benitoNextVoice
 		BCS	@exit
 
-;	Ignore a note off that is not for the sounding key
 		LDA	valBenVKey0, X
 		CMP	valBenBuf0 + 1
-		BNE	@exit
+		BNE	@find
 
 		LDA	#$FF
 		STA	valBenVKey0, X
@@ -2934,8 +2930,13 @@ _benitoPedalUp:
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
+		LDX	#$FF
+@loop0:
+		JSR	_benitoNextVoice
+		BCS	@exit
+
 		LDA	valBenVHld0, X
-		BEQ	@exit
+		BEQ	@loop0
 
 		LDA	#$00
 		STA	valBenVHld0, X
@@ -2948,6 +2949,8 @@ _benitoPedalUp:
 		STA	valBenTmp3
 
 		JSR	_benitoWrSIDCtl
+
+		JMP	@loop0
 
 @exit:
 		PLX
@@ -2993,18 +2996,14 @@ _benitoChanSilence:
 		RTS
 
 @voice:
-		LDA	valBenVKey0, X
-		CMP	#$FF
-		BEQ	@exit
+;	The mode has to outlive the loop, and valBenTmp3 cannot hold it -
+;	_benitoWrSIDCtl takes its byte from there.
+		LDA	valBenTmp3
+		STA	valBenTmp2
 
-		LDA	#$FF
-		STA	valBenVKey0, X
-
-;	The vibrato has nothing left to swing around, and the pedal has
-;	nothing left to hold
-		LDA	#$00
-		STA	valBenVHld0, X
-
+;	The vibrato has nothing left to swing around.  That is channel
+;	state rather than voice state, so it happens once whether the
+;	channel has one voice or twelve.
 		LDA	valBenCurCh
 		ASL
 		TAY
@@ -3013,7 +3012,34 @@ _benitoChanSilence:
 		STA	valBenMFac0, Y
 		STA	valBenMFac0 + 1, Y
 
-		LDA	valBenTmp3
+		LDX	#$FF
+@loop0:
+		JSR	_benitoNextVoice
+		BCS	@exit
+
+		LDA	valBenVKey0, X
+		CMP	#$FF
+		BNE	@sound
+
+;	No key, so either the voice is idle or the pedal is holding the
+;	tail of one.  All Sound Off takes that too; All Notes Off leaves
+;	it, because the pedal is still down and the note is still meant
+;	to be sounding.
+		LDA	valBenVHld0, X
+		BEQ	@loop0
+
+		LDA	valBenTmp2
+		BEQ	@loop0
+
+@sound:
+		LDA	#$FF
+		STA	valBenVKey0, X
+
+;	The pedal has nothing left to hold
+		LDA	#$00
+		STA	valBenVHld0, X
+
+		LDA	valBenTmp2
 		BNE	@kill
 
 ;	Clear GATE only.  The waveform comes from the shadow, since
@@ -3033,6 +3059,8 @@ _benitoChanSilence:
 		STA	valBenTmp3
 
 		JSR	_benitoWrSIDCtl
+
+		JMP	@loop0
 
 @exit:
 		RTS
@@ -3569,7 +3597,7 @@ benitoSetChanMap:
 		STA	valBenChDev0, X
 
 		LDA	valBenTmp1
-		AND	#(VAL_BEN_CHFLG_POLY | VAL_BEN_CHFLG_PKEY)
+		AND	#(VAL_BEN_CHFLG_POLY | VAL_BEN_CHFLG_PKEY | VAL_BEN_CHFLG_WIDE)
 		STA	valBenChFlg0, X
 
 		LDA	valBenTmp1
@@ -3741,6 +3769,265 @@ _benitoBindVoices:
 		INX
 		CPX	#VAL_BEN_NUMMCHN
 		BNE	@loop2
+
+;	Now let the POLY channels spread.  A POLY channel takes the
+;	voices after the one it is mapped to, up to the end of its own
+;	SID chip, and stops early at the first that another channel has
+;	already claimed.
+;
+;	That is the whole voice count mechanism - there is no count in
+;	the map.  A channel gets what is left over after the others are
+;	placed, so a POLY channel mapped to voice 0 of a chip nothing
+;	else touches has three voices, and mapping another channel at
+;	voice 2 leaves it two.  WIDE lifts the chip limit and lets it
+;	run to the end of the bank, twelve voices if nothing is in the
+;	way.
+;
+;	The pass runs in channel order, so a low channel spreads before
+;	a high one gets the chance.
+;
+;	DAC channels do not spread.  Sample voices are used one sound
+;	each - a kick, a snare, a pad - and allocating them out from
+;	under a sound part way through would only ever be a surprise.
+		LDX	#$00
+@loop3:
+		LDA	valBenChFlg0, X
+		AND	#VAL_BEN_CHFLG_POLY
+		BEQ	@next3
+
+		LDA	valBenChDev0, X
+		CMP	#VAL_BEN_DEV_SID
+		BNE	@next3
+
+		LDY	valBenChVce0, X
+		CPY	#VAL_BEN_NUMSVCE
+		BCS	@next3
+
+;	How far it may reach - the end of its own chip, or the end of
+;	the bank if it is WIDE
+		LDA	valBenChFlg0, X
+		AND	#VAL_BEN_CHFLG_WIDE
+		BEQ	@chip3
+
+		LDA	#(VAL_BEN_NUMSVCE - 1)
+
+		JMP	@limit3
+
+@chip3:
+		LDA	valBenVEnd0, Y
+
+@limit3:
+		STA	valBenTmp0
+
+@spread:
+		INY
+		CPY	valBenTmp0
+		BEQ	@claim3
+		BCS	@next3
+
+@claim3:
+		LDA	valBenVChn0, Y
+		CMP	#$FF
+		BNE	@next3
+
+		TXA
+		STA	valBenVChn0, Y
+
+		JMP	@spread
+
+@next3:
+		INX
+		CPX	#VAL_BEN_NUMMCHN
+		BNE	@loop3
+
+;	Every channel starts its round robin at the top, so the first
+;	note on wraps to the lowest voice it owns
+		LDA	#(VAL_BEN_NUMSVCE - 1)
+		LDX	#(VAL_BEN_NUMMCHN - 1)
+@loop4:
+		STA	valBenVCur0, X
+		DEX
+		BPL	@loop4
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoNextVoice:
+;-----------------------------------------------------------
+;	Step .X to the next SID voice owned by valBenCurCh, carry clear.
+;	Carry set when there are no more.  Start a walk with .X = $FF.
+;
+;		LDX	#$FF
+;	@loop:	JSR	_benitoNextVoice
+;		BCS	@done
+;		...voice .X...
+;		JMP	@loop
+;
+;	A MONO channel owns exactly one voice, so every caller that walks
+;	this way is monophonic and polyphonic at once and needs no test
+;	for which it is dealing with.
+
+@loop0:
+		INX
+		CPX	#VAL_BEN_NUMSVCE
+		BCS	@done
+
+		LDA	valBenVChn0, X
+		CMP	valBenCurCh
+		BNE	@loop0
+
+		CLC
+		RTS
+
+@done:
+		SEC
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoAllocVoice:
+;-----------------------------------------------------------
+;	Pick the voice a note on should sound.  valBenCurCh is the
+;	channel and .X the voice the map gives it; returns the voice in
+;	.X, carry clear.  Carry set means there is nothing to play on.
+;
+;	A MONO channel hands back the mapped voice untouched, which is
+;	what every test built before polyphony expects.
+;
+;	A POLY channel walks its own voices from wherever it left off
+;	and takes the first that is idle.  Round robin rather than
+;	lowest first is what makes the walk order approximate oldest
+;	first, since the longest idle voice is the furthest from the
+;	cursor - and when every voice is busy the note steals the one
+;	the cursor lands on, which is the oldest still sounding.
+
+		LDY	valBenCurCh
+		LDA	valBenChFlg0, Y
+		AND	#VAL_BEN_CHFLG_POLY
+		BNE	@poly
+
+;	MONO takes the voice the map gives it - but only if the channel
+;	really owns it.  Two channels mapped to one voice is a bad map,
+;	and the one that lost the binding falling silent is a great deal
+;	kinder than it starting notes that its own note offs can never
+;	find again.
+		LDA	valBenVChn0, X
+		CMP	valBenCurCh
+		BNE	@none
+
+		CLC
+		RTS
+
+@poly:
+;	valBenTmp0 is the fallback: the first voice the walk passes,
+;	stolen if nothing turns out to be idle.  $FF is none yet.
+		LDA	#$FF
+		STA	valBenTmp0
+
+		LDX	valBenVCur0, Y
+
+		LDY	#VAL_BEN_NUMSVCE
+@loop0:
+		INX
+		CPX	#VAL_BEN_NUMSVCE
+		BCC	@test0
+
+		LDX	#$00
+
+@test0:
+		LDA	valBenVChn0, X
+		CMP	valBenCurCh
+		BNE	@next0
+
+		LDA	valBenTmp0
+		CMP	#$FF
+		BNE	@idle0
+
+		STX	valBenTmp0
+
+@idle0:
+;	Idle means no key and nothing the pedal is holding.  A voice
+;	still running its release looks idle here, which is right - the
+;	note is over and the tail is worth less than the new note.
+		LDA	valBenVKey0, X
+		CMP	#$FF
+		BNE	@next0
+
+		LDA	valBenVHld0, X
+		BEQ	@take
+
+@next0:
+		DEY
+		BNE	@loop0
+
+;	Every voice busy, so steal
+		LDA	valBenTmp0
+		CMP	#$FF
+		BEQ	@none
+
+		TAX
+
+@take:
+		LDY	valBenCurCh
+		TXA
+		STA	valBenVCur0, Y
+
+		CLC
+		RTS
+
+@none:
+		SEC
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoVExpr:
+;-----------------------------------------------------------
+;	Apply the expression value in valBenBuf0 + 2 to sounding voice
+;	.X.  Split out of the controller so a POLY channel can run it
+;	over every voice it owns.
+
+		LDA	valBenBuf0 + 2
+		STA	valBenTmp3
+
+		LDA	valBenVSus0, X
+		JSR	_benitoScaleSus
+
+		STA	valBenTmp2
+
+		LDA	valBenVCsr0, X
+		PHA
+
+		LSR
+		LSR
+		LSR
+		LSR
+
+		CMP	valBenTmp2
+		BCC	@nolift
+		BEQ	@nolift
+
+		PLA
+		AND	#$0F
+		STA	valBenTmp1
+
+		LDA	valBenTmp2
+		ASL
+		ASL
+		ASL
+		ASL
+		ORA	valBenTmp1
+
+		STA	valBenVCsr0, X
+
+		STA	valBenTmp3
+		JSR	_benitoWrSIDSR
+
+		RTS
+
+@nolift:
+		PLA
 
 		RTS
 
@@ -4159,9 +4446,14 @@ _benitoPBUpdate:
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
+		LDX	#$FF
+@loop0:
+		JSR	_benitoNextVoice
+		BCS	@exit
+
 		LDA	valBenVKey0, X
 		CMP	#$FF
-		BEQ	@exit
+		BEQ	@loop0
 
 		JSR	_benitoCalcBFrq
 
@@ -4174,6 +4466,8 @@ _benitoPBUpdate:
 		STA	valBenTmp3 + 1
 
 		JSR	_benitoWrSIDFrq
+
+		JMP	@loop0
 
 @exit:
 		RTS
