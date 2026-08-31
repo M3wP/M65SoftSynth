@@ -83,6 +83,26 @@ class Score(object):
             else:
                 self.cc14(tick + i * step, ch, 74, 48, v)
 
+    def bend(self, tick, ch, value):
+        """Pitch wheel, 0 to 16383, centre 8192."""
+        self.add(tick, 0, bytes([0xE0 | ch, value & 0x7F, (value >> 7) & 0x7F]))
+
+    def bendrange(self, tick, ch, semitones):
+        """RPN 0 - how far the wheel reaches, in semitones."""
+        self.cc(tick, ch, 101, 0)
+        self.cc(tick, ch, 100, 0)
+        self.cc(tick, ch, 6, semitones)
+
+    def ccramp(self, tick, ticks, ch, num, lo, hi, step=12):
+        n = ticks // step
+        for i in range(n + 1):
+            self.cc(tick + i * step, ch, num, lo + (hi - lo) * i // n)
+
+    def bendramp(self, tick, ticks, ch, lo, hi, step=6):
+        n = ticks // step
+        for i in range(n + 1):
+            self.bend(tick + i * step, ch, lo + (hi - lo) * i // n)
+
     def tempo(self, bpm):
         us = int(round(6e7 / bpm))
         self.add(0, 0, b'\xFF\x51\x03' + struct.pack('>I', us)[1:])
@@ -227,7 +247,137 @@ def sync2(res=64):
     return s
 
 
-TESTS = {'ring1': ring1, 'sync1': sync1, 'sync2': sync2}
+def demo1():
+    """Everything at once, sixteen bars of A minor.
+
+        ch 0   SID0 voice 1   sync lead carrier, filtered
+        ch 1   SID0 voice 0   its silent modulator
+        ch 2   SID1 voice 0   bass, with mod wheel and a bend
+        ch 3   SID2 voice 0   POLY pad, spreading to 6, 7 and 8
+        ch 9   DAC voice 0    kick and snare, PERKEY
+        ch 10  DAC voice 1    hats, PERKEY
+
+    The SIDs are wired R, R, L, L, so the lead and the bass come out
+    of the right and the pad out of the left.  The drums are on the
+    DACs and can be panned properly, so they sit in the middle and
+    hold the two sides together.
+
+    Chip 0 belongs entirely to the lead, which is what lets its filter
+    sweep without touching anything else - the filter is chip state,
+    and sharing a chip means sharing it.
+
+    The lead's PITCH is on the modulator and its TIMBRE on the
+    carrier, because that is how hard sync works: the carrier's
+    oscillator restarts every time the modulator's completes a cycle.
+    So the melody goes to channel 1 and channel 0 follows it a
+    nineteenth above, which keeps the timbre constant while the tune
+    moves.
+
+    It builds: drums, then bass, then pad, then the lead over the top
+    with the filter opening and closing under it.
+    """
+    s = Score()
+    s.tempo(120)
+
+    s.prog(0, 0, 0)                     # sync carrier
+    s.prog(0, 1, 1)                     # silent modulator
+    s.prog(0, 2, 2)                     # bass
+    s.prog(0, 3, 3)                     # pad
+
+    s.cc(0, 9, 7, 110)                  # kick and snare, centred
+    s.cc(0, 9, 10, 64)
+    s.cc(0, 10, 7, 85)                  # hats, a little to the right
+    s.cc(0, 10, 10, 80)
+
+    s.bendrange(0, 2, 12)               # an octave of wheel on the bass
+
+    # i - VI - III - VII, a bar each: root for the bass, triad for the pad
+    prog = [(33, [57, 60, 64]),         # Am
+            (29, [53, 57, 60]),         # F
+            (36, [60, 64, 67]),         # C
+            (31, [55, 59, 62])]         # G
+
+    EIGHTH = BEAT // 2
+
+    # ---- drums, all sixteen bars
+    for bar in range(16):
+        t = bar * BAR
+        s.note(t, 9, 36, BEAT, 110)
+        s.note(t + BEAT * 2, 9, 36, BEAT, 110)
+        s.note(t + BEAT, 9, 38, BEAT, 100)
+
+        for e in range(8):
+            s.note(t + e * EIGHTH, 10, 42, EIGHTH, 70)
+
+        # A roll closes each eight bar phrase.  It replaces the
+        # backbeat rather than joining it - channel 9 is one DAC voice,
+        # so two snares at once is one snare cutting the other, and the
+        # roll may as well own the beat.
+        if bar % 8 == 7:
+            for e in range(4):
+                s.note(t + BEAT * 3 + e * (EIGHTH // 2), 9, 38,
+                       EIGHTH // 2 - 2, 90 + e * 10)
+        else:
+            s.note(t + BEAT * 3, 9, 38, BEAT, 100)
+
+    # ---- bass from bar 3
+    patt = [0, 0, 12, 0, 0, 12, 0, 7]
+    for bar in range(2, 16):
+        t = bar * BAR
+        root = prog[bar % 4][0]
+        for e, off in enumerate(patt):
+            s.note(t + e * EIGHTH, 2, root + off, EIGHTH - 4, 100)
+
+    # ---- pad from bar 7
+    for bar in range(6, 16):
+        t = bar * BAR
+        for k in prog[bar % 4][1]:
+            s.note(t, 3, k, BAR - 8, 85)
+
+    # ---- lead from bar 11, pitch on the modulator, timbre on the carrier
+    # The middle number is how far the carrier sits above the melody,
+    # and it is the timbre control.  A round ratio syncs to something
+    # close to harmonic and sounds tame - +12 is an octave, 2:1, and
+    # the mildest of these - so it opens out bar by bar and the tone
+    # gets harder as the solo goes on.  That climb IS the sync sound;
+    # it is what a player would be doing with a knob.
+    tune = [(10, 12, [(69, BEAT), (72, BEAT), (71, BEAT), (69, BEAT)]),
+            (11, 16, [(65, BEAT), (69, BEAT), (67, BEAT), (65, BEAT)]),
+            (12, 20, [(64, BEAT), (67, BEAT), (72, BEAT), (67, BEAT)]),
+            (13, 24, [(74, BEAT), (71, BEAT), (67, BEAT), (62, BEAT)]),
+            (14, 20, [(69, BEAT * 2), (72, BEAT * 2)]),
+            (15, 17, [(69, BEAT * 4)])]
+
+    for bar, lift, notes in tune:
+        t = bar * BAR
+        for k, ln in notes:
+            s.note(t, 1, k, ln, 100)
+            s.note(t, 0, k + lift, ln, 110)
+            t += ln
+
+    # ---- the lead's filter, on its own chip
+    lead = 10 * BAR
+    s.cc(lead, 0, 70, 1)                # low pass, and route the lead in
+    s.cc(lead, 0, 71, 64)               # enough resonance to hear it move
+
+    s.sweep(lead, BAR, 0, 2000, 14000, bits=14)
+    s.sweep(lead + BAR, BAR, 0, 14000, 3000, bits=14)
+    s.sweep(lead + BAR * 2, BAR, 0, 3000, 12000, bits=14)
+    s.sweep(lead + BAR * 3, BAR, 0, 12000, 2000, bits=14)
+    s.sweep(lead + BAR * 4, BAR * 2, 0, 2000, 16000, bits=14)
+
+    # ---- mod wheel on the bass through the third phrase
+    s.ccramp(12 * BAR, BAR, 2, 1, 0, 45)
+    s.ccramp(14 * BAR, BAR, 2, 1, 45, 0)
+
+    # ---- and a bend dive into the last phrase
+    s.bendramp(13 * BAR + BEAT * 2, BEAT * 2, 2, 8192, 0)
+    s.bend(14 * BAR, 2, 8192)
+
+    return s
+
+
+TESTS = {'ring1': ring1, 'sync1': sync1, 'sync2': sync2, 'demo1': demo1}
 
 
 def main():
