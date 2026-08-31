@@ -1,0 +1,12 @@
+# Build output
+/obj/
+/tools/insdesigner/lib/
+/tools/insdesigner/InsDesigner.exe
+
+# Lazarus per-user session state
+*.lps
+
+# The pre-restructure archive.  Kept on disk as the reference for the
+# AnotherWorld fork and the parked sully/sandy streaming engine, but it
+# is history rather than source and is deliberately not tracked.
+/_OLD/

@@ -1,0 +1,141 @@
+;===========================================================
+;Basil
+;===========================================================
+;
+;Screen output helpers.  Pascal-string display and unsigned
+;16 bit decimal conversion direct to screen RAM.
+;
+;Expects ptrScreen/ptrTemp0 for displayPString and
+;numConvHeapPtr/numConvVALUE for numConvPRTINT.
+;
+;===========================================================
+
+
+;-----------------------------------------------------------
+displayPString:
+;-----------------------------------------------------------
+		LDY	#$00
+		LDZ	#$00
+
+		LDA	(ptrTemp0), Y
+		TAX
+		BEQ	@exit
+
+		INY
+
+@loop0:
+		LDA	(ptrTemp0), Y
+		STA	(ptrScreen), Z
+
+		INY
+		INZ
+
+		DEX
+		BNE	@loop0
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+numConvPRTINT:
+;-----------------------------------------------------------
+		PHA
+		PHX
+		PHY
+
+		LDY	#$00
+
+		LDX	#$4         		;OUTPUT UP TO 5 DIGITS
+
+;de	I'm pretty sure we have a problem below and this will help fix it
+;		STX	numConvLEAD0       	;INIT LEAD0 TO NON-NEG
+		LDA	#%10000000
+		STA	numConvLEAD0
+
+;
+@PRTI1:
+		LDA	#'0'        		;INIT DIGIT COUNTER
+		STA	numConvDIGIT
+;
+@PRTI2:
+		SEC            	 		;BEGIN SUBTRACTION PROCESS
+        LDA	numConvVALUE
+        SBC	numConvT10L, X      	;SUBTRACT LOW ORDER BYTE
+        PHA            		;AND SAVE.
+        LDA	numConvVALUE + $1    	;GET H.O BYTE
+        SBC	numConvT10H, X      	;AND SUBTRACT H.O TBL OF 10
+        BCC	@PRTI3       		;IF LESS THAN, BRANCH
+;
+        STA	numConvVALUE + $1    	;IF NOT LESS THAN, SAVE IN
+        PLA             		;VALUE.
+        STA	numConvVALUE
+        INC	numConvDIGIT       	;INCREMENT DIGIT COUNTER
+        JMP	@PRTI2
+;
+;
+@PRTI3:
+		PLA             		;FIX THE STACK
+        LDA	numConvDIGIT       	;GET CHARACTER TO OUTPUT
+
+		CPX	#$0         		;LAST DIGIT TO OUTPUT?
+        BEQ	@PRTI5       		;IF SO, OUTPUT REGARDLESS
+
+		CMP	#'0'        		;A ZERO?
+
+;de	#$31+ is not negative so this wouldn't work??
+;       BEQ 	@PRTI4       		;IF SO, SEE IF A LEADING ZERO
+;		STA 	numConvLEAD0       	;FORCE LEAD0 TO NEG.
+;de 	We'll do this instead
+		BNE	@PRTI5
+@PRTI4:
+		BIT	numConvLEAD0       	;SEE IF ZERO VALUES OUTPUT
+;de	I need to this as well
+;       BPL 	@PRTI6       		;YET.
+;		BPL 	@space			;de I want spaces.
+		BMI	@space
+
+@PRTI5:
+;		JSR 	numConvCOUT
+;de	And this too (only l6bit here)
+		CLC
+		ROR	numConvLEAD0
+
+		STA	(numConvHeapPtr), Y
+		INY
+
+		JMP	@PRTI6			;de This messes the routine but
+						;I need spaces
+
+@space:
+		LDA	#' '
+		STA	(numConvHeapPtr), Y
+		INY
+
+@PRTI6:
+		DEX             		;THROUGH YET?
+		BPL 	@PRTI1
+
+
+		PLY
+		PLX
+		PLA
+
+		RTS
+
+numConvT10L:
+	.byte 		<1
+	.byte 		<10
+	.byte		<100
+	.byte		<1000
+	.byte		<10000
+
+numConvT10H:
+	.byte		>1
+	.byte		>10
+	.byte		>100
+	.byte		>1000
+	.byte		>10000
+
+
+

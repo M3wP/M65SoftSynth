@@ -1,0 +1,47 @@
+object InsDesignerRelNoteForm: TInsDesignerRelNoteForm
+  Left = 644
+  Height = 424
+  Top = 252
+  Width = 407
+  Caption = 'Relative Note Value...'
+  ClientHeight = 424
+  ClientWidth = 407
+  DesignTimePPI = 120
+  LCLVersion = '2.0.10.0'
+  object StringGrid1: TStringGrid
+    Left = 8
+    Height = 360
+    Top = 8
+    Width = 391
+    Align = alClient
+    BorderSpacing.Bottom = 48
+    BorderSpacing.Around = 8
+    ColCount = 9
+    DefaultColWidth = 40
+    DefaultRowHeight = 27
+    RowCount = 13
+    TabOrder = 0
+  end
+  object Button2: TButton
+    Left = 197
+    Height = 31
+    Top = 378
+    Width = 94
+    Anchors = [akRight, akBottom]
+    Caption = 'OK'
+    Default = True
+    ModalResult = 1
+    TabOrder = 1
+  end
+  object Button1: TButton
+    Left = 305
+    Height = 31
+    Top = 378
+    Width = 94
+    Anchors = [akRight, akBottom]
+    Cancel = True
+    Caption = 'Cancel'
+    ModalResult = 2
+    TabOrder = 2
+  end
+end

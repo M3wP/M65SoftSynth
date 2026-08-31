@@ -1,0 +1,356 @@
+inherited InsDesignerVoiceFrame: TInsDesignerVoiceFrame
+  Height = 474
+  Width = 614
+  ClientHeight = 474
+  ClientWidth = 614
+  object Label1: TLabel[0]
+    Left = 8
+    Height = 20
+    Top = 48
+    Width = 45
+    Caption = 'Attack:'
+    ParentColor = False
+  end
+  object Label2: TLabel[1]
+    Left = 8
+    Height = 20
+    Top = 88
+    Width = 44
+    Caption = 'Decay:'
+    ParentColor = False
+  end
+  object Label3: TLabel[2]
+    Left = 208
+    Height = 20
+    Top = 48
+    Width = 50
+    Caption = 'Sustain:'
+    ParentColor = False
+  end
+  object Label4: TLabel[3]
+    Left = 208
+    Height = 20
+    Top = 88
+    Width = 54
+    Caption = 'Release:'
+    ParentColor = False
+  end
+  object Label5: TLabel[4]
+    Left = 400
+    Height = 20
+    Top = 48
+    Width = 58
+    Caption = 'HR Type:'
+    ParentColor = False
+  end
+  object Label6: TLabel[5]
+    Left = 400
+    Height = 20
+    Top = 88
+    Width = 61
+    Caption = 'HR Pulse:'
+    ParentColor = False
+  end
+  object Label7: TLabel[6]
+    Left = 8
+    Height = 20
+    Top = 152
+    Width = 78
+    Caption = 'Wave Table:'
+    ParentColor = False
+  end
+  object Label8: TLabel[7]
+    Left = 312
+    Height = 20
+    Top = 152
+    Width = 76
+    Caption = 'Pulse Table:'
+    ParentColor = False
+  end
+  object VirtualStringTree1: TVirtualStringTree[8]
+    Left = 8
+    Height = 272
+    Top = 192
+    Width = 280
+    Anchors = [akTop, akLeft, akBottom]
+    DefaultNodeHeight = 20
+    DefaultText = 'Node'
+    Header.AutoSizeIndex = 0
+    Header.Columns = <    
+      item
+        Position = 0
+        Text = 'Index'
+      end    
+      item
+        Position = 1
+        Text = 'Form'
+        Width = 150
+      end    
+      item
+        Position = 2
+        Text = 'Data'
+      end>
+    Header.Options = [hoColumnResize, hoDrag, hoShowSortGlyphs, hoVisible]
+    TabOrder = 0
+    TreeOptions.MiscOptions = [toFullRepaintOnResize, toGridExtensions, toInitOnSave, toWheelPanning]
+    TreeOptions.PaintOptions = [toThemeAware, toUseBlendedImages, toFullVertGridLines]
+    TreeOptions.SelectionOptions = [toFullRowSelect]
+    OnAfterCellPaint = VirtualStringTree1AfterCellPaint
+    OnDblClick = VirtualStringTree1DblClick
+    OnGetText = VirtualStringTree1GetText
+    OnGetHint = VirtualStringTree1GetHint
+  end
+  object VirtualStringTree2: TVirtualStringTree[9]
+    Left = 312
+    Height = 272
+    Top = 192
+    Width = 280
+    Anchors = [akTop, akLeft, akBottom]
+    DefaultNodeHeight = 20
+    DefaultText = 'Node'
+    Header.AutoSizeIndex = 0
+    Header.Columns = <    
+      item
+        Position = 0
+        Text = 'Index'
+      end    
+      item
+        Position = 1
+        Text = 'Command'
+        Width = 125
+      end    
+      item
+        Position = 2
+        Text = 'Data'
+        Width = 75
+      end>
+    Header.Options = [hoColumnResize, hoDrag, hoShowSortGlyphs, hoVisible]
+    TabOrder = 1
+    TreeOptions.MiscOptions = [toFullRepaintOnResize, toGridExtensions, toInitOnSave, toToggleOnDblClick, toWheelPanning, toEditOnClick]
+    TreeOptions.PaintOptions = [toShowButtons, toShowDropmark, toThemeAware, toUseBlendedImages, toFullVertGridLines]
+  end
+  object ComboBox1: TComboBox[10]
+    Left = 88
+    Height = 28
+    Top = 48
+    Width = 87
+    ItemHeight = 20
+    ItemIndex = 8
+    Items.Strings = (
+      '0'
+      '1'
+      '2'
+      '3'
+      '4'
+      '5'
+      '6'
+      '7'
+      '8'
+      '9'
+      'A'
+      'B'
+      'C'
+      'D'
+      'E'
+      'F'
+    )
+    OnChange = ComboBox1Change
+    Style = csDropDownList
+    TabOrder = 2
+    Text = '8'
+  end
+  object ComboBox5: TComboBox[11]
+    Left = 473
+    Height = 28
+    Top = 48
+    Width = 87
+    ItemHeight = 20
+    ItemIndex = 0
+    Items.Strings = (
+      'None'
+      '0F00'
+    )
+    OnChange = ComboBox5Change
+    Style = csDropDownList
+    TabOrder = 3
+    Text = 'None'
+  end
+  object ComboBox6: TComboBox[12]
+    Left = 474
+    Height = 28
+    Top = 88
+    Width = 87
+    ItemHeight = 20
+    ItemIndex = 2
+    Items.Strings = (
+      '0'
+      '2'
+      '4'
+      '8'
+    )
+    OnChange = ComboBox6Change
+    Style = csDropDownList
+    TabOrder = 4
+    Text = '4'
+  end
+  object ComboBox2: TComboBox[13]
+    Left = 88
+    Height = 28
+    Top = 88
+    Width = 86
+    ItemHeight = 20
+    ItemIndex = 8
+    Items.Strings = (
+      '0'
+      '1'
+      '2'
+      '3'
+      '4'
+      '5'
+      '6'
+      '7'
+      '8'
+      '9'
+      'A'
+      'B'
+      'C'
+      'D'
+      'E'
+      'F'
+    )
+    OnChange = ComboBox2Change
+    Style = csDropDownList
+    TabOrder = 5
+    Text = '8'
+  end
+  object ComboBox3: TComboBox[14]
+    Left = 285
+    Height = 28
+    Top = 48
+    Width = 83
+    ItemHeight = 20
+    ItemIndex = 8
+    Items.Strings = (
+      '0'
+      '1'
+      '2'
+      '3'
+      '4'
+      '5'
+      '6'
+      '7'
+      '8'
+      '9'
+      'A'
+      'B'
+      'C'
+      'D'
+      'E'
+      'F'
+    )
+    OnChange = ComboBox3Change
+    Style = csDropDownList
+    TabOrder = 6
+    Text = '8'
+  end
+  object ComboBox4: TComboBox[15]
+    Left = 285
+    Height = 28
+    Top = 88
+    Width = 83
+    ItemHeight = 20
+    ItemIndex = 8
+    Items.Strings = (
+      '0'
+      '1'
+      '2'
+      '3'
+      '4'
+      '5'
+      '6'
+      '7'
+      '8'
+      '9'
+      'A'
+      'B'
+      'C'
+      'D'
+      'E'
+      'F'
+    )
+    OnChange = ComboBox4Change
+    Style = csDropDownList
+    TabOrder = 7
+    Text = '8'
+  end
+  object SpeedButton1: TSpeedButton[16]
+    Left = 259
+    Height = 28
+    Top = 152
+    Width = 29
+    Images = InsDesignerMainDMod.ImgLstItems
+    ImageIndex = 1
+    OnClick = SpeedButton1Click
+  end
+  object SpeedButton2: TSpeedButton[17]
+    Left = 224
+    Height = 28
+    Top = 152
+    Width = 29
+    Images = InsDesignerMainDMod.ImgLstItems
+    ImageIndex = 0
+    OnClick = SpeedButton2Click
+  end
+  object SpeedButton3: TSpeedButton[18]
+    Left = 563
+    Height = 28
+    Top = 152
+    Width = 29
+    Images = InsDesignerMainDMod.ImgLstItems
+    ImageIndex = 1
+  end
+  object SpeedButton4: TSpeedButton[19]
+    Left = 528
+    Height = 28
+    Top = 152
+    Width = 29
+    Images = InsDesignerMainDMod.ImgLstItems
+    ImageIndex = 0
+  end
+  object Label9: TLabel[20]
+    Left = 8
+    Height = 20
+    Top = 8
+    Width = 37
+    Caption = 'Meta:'
+    ParentColor = False
+  end
+  object Label10: TLabel[21]
+    Left = 404
+    Height = 20
+    Top = 8
+    Width = 39
+    Caption = 'Index:'
+    ParentColor = False
+  end
+  object Edit1: TEdit[22]
+    Left = 88
+    Height = 28
+    Top = 8
+    Width = 280
+    MaxLength = 8
+    OnChange = Edit1Change
+    TabOrder = 8
+  end
+  object SpinEdit1: TSpinEdit[23]
+    Left = 474
+    Height = 28
+    Top = 8
+    Width = 86
+    MaxValue = 128
+    MinValue = 1
+    OnChange = SpinEdit1Change
+    TabOrder = 9
+    Value = 1
+  end
+end

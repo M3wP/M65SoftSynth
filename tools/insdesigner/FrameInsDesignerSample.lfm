@@ -1,0 +1,196 @@
+inherited InsDesignerSampleFrame: TInsDesignerSampleFrame
+  Height = 474
+  Width = 614
+  ClientHeight = 474
+  ClientWidth = 614
+  DesignLeft = 989
+  DesignTop = 239
+  object Edit1: TEdit[0]
+    Left = 88
+    Height = 28
+    Top = 8
+    Width = 280
+    MaxLength = 8
+    OnChange = Edit1Change
+    TabOrder = 0
+  end
+  object Label9: TLabel[1]
+    Left = 8
+    Height = 20
+    Top = 8
+    Width = 37
+    Caption = 'Meta:'
+    ParentColor = False
+  end
+  object Label10: TLabel[2]
+    Left = 404
+    Height = 20
+    Top = 8
+    Width = 39
+    Caption = 'Index:'
+    ParentColor = False
+  end
+  object SpinEdit1: TSpinEdit[3]
+    Left = 474
+    Height = 28
+    Top = 8
+    Width = 86
+    MaxValue = 128
+    MinValue = 1
+    OnChange = SpinEdit1Change
+    TabOrder = 1
+    Value = 1
+  end
+  object Label1: TLabel[4]
+    Left = 8
+    Height = 20
+    Top = 48
+    Width = 27
+    Caption = 'Key:'
+    ParentColor = False
+  end
+  object SpinEdit2: TSpinEdit[5]
+    Left = 88
+    Height = 28
+    Top = 46
+    Width = 87
+    MaxValue = 106
+    OnChange = SpinEdit2Change
+    TabOrder = 2
+  end
+  object Label3: TLabel[6]
+    Left = 208
+    Height = 20
+    Top = 48
+    Width = 33
+    Caption = 'Rate:'
+    ParentColor = False
+  end
+  object SpinEdit3: TSpinEdit[7]
+    Left = 285
+    Height = 28
+    Top = 46
+    Width = 87
+    Increment = 1000
+    MaxValue = 65535
+    OnChange = SpinEdit3Change
+    TabOrder = 3
+    Value = 44100
+  end
+  object Label5: TLabel[8]
+    Left = 400
+    Height = 20
+    Top = 48
+    Width = 44
+    Caption = 'Depth:'
+    ParentColor = False
+  end
+  object ComboBox5: TComboBox[9]
+    Left = 473
+    Height = 28
+    Top = 48
+    Width = 87
+    ItemHeight = 20
+    ItemIndex = 2
+    Items.Strings = (
+      '4Bit Lo'
+      '4bit Hi'
+      '8bit'
+      '16bit'
+    )
+    OnChange = ComboBox5Change
+    Style = csDropDownList
+    TabOrder = 4
+    Text = '8bit'
+  end
+  object Label2: TLabel[10]
+    Left = 8
+    Height = 20
+    Top = 90
+    Width = 48
+    Caption = 'L. Start:'
+    ParentColor = False
+  end
+  object SpinEdit4: TSpinEdit[11]
+    Left = 88
+    Height = 28
+    Top = 88
+    Width = 87
+    MaxValue = 65535
+    OnChange = SpinEdit4Change
+    TabOrder = 5
+  end
+  object SpinEdit5: TSpinEdit[12]
+    Left = 285
+    Height = 28
+    Top = 88
+    Width = 87
+    MaxValue = 65535
+    OnChange = SpinEdit5Change
+    TabOrder = 6
+  end
+  object Label4: TLabel[13]
+    Left = 208
+    Height = 20
+    Top = 90
+    Width = 43
+    Caption = 'L. Len.:'
+    ParentColor = False
+  end
+  object CheckBox1: TCheckBox[14]
+    Left = 400
+    Height = 24
+    Top = 92
+    Width = 88
+    Alignment = taLeftJustify
+    AutoSize = False
+    Caption = 'Signed:'
+    Checked = True
+    OnChange = CheckBox1Change
+    State = cbChecked
+    TabOrder = 7
+  end
+  object SpeedButton1: TSpeedButton[15]
+    Left = 259
+    Height = 28
+    Top = 152
+    Width = 29
+    Images = InsDesignerMainDMod.ImgLstItems
+    ImageIndex = 1
+    OnClick = SpeedButton1Click
+  end
+  object SpeedButton2: TSpeedButton[16]
+    Left = 224
+    Height = 28
+    Top = 152
+    Width = 29
+    Images = InsDesignerMainDMod.ImgLstItems
+    ImageIndex = 0
+    OnClick = SpeedButton2Click
+  end
+  object Label7: TLabel[17]
+    Left = 8
+    Height = 20
+    Top = 152
+    Width = 89
+    Caption = 'Sample Data:'
+    ParentColor = False
+  end
+  object Edit2: TEdit[18]
+    Left = 88
+    Height = 28
+    Top = 192
+    Width = 100
+    ReadOnly = True
+    TabOrder = 8
+    Text = '0'
+  end
+  object Label6: TLabel[19]
+    Left = 8
+    Height = 20
+    Top = 192
+    Width = 30
+    Caption = 'Size:'
+    ParentColor = False
+  end
+end

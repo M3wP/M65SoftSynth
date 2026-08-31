@@ -1,0 +1,47 @@
+object InsDesignerAbsNoteForm: TInsDesignerAbsNoteForm
+  Left = 725
+  Height = 319
+  Top = 275
+  Width = 564
+  Caption = 'Absolute Note Value...'
+  ClientHeight = 319
+  ClientWidth = 564
+  DesignTimePPI = 120
+  LCLVersion = '2.0.10.0'
+  object StringGrid1: TStringGrid
+    Left = 8
+    Height = 255
+    Top = 8
+    Width = 548
+    Align = alClient
+    BorderSpacing.Bottom = 48
+    BorderSpacing.Around = 8
+    ColCount = 13
+    DefaultColWidth = 40
+    DefaultRowHeight = 27
+    RowCount = 9
+    TabOrder = 0
+  end
+  object Button1: TButton
+    Left = 462
+    Height = 31
+    Top = 275
+    Width = 94
+    Anchors = [akRight, akBottom]
+    Cancel = True
+    Caption = 'Cancel'
+    ModalResult = 2
+    TabOrder = 1
+  end
+  object Button2: TButton
+    Left = 356
+    Height = 31
+    Top = 275
+    Width = 94
+    Anchors = [akRight, akBottom]
+    Caption = 'OK'
+    Default = True
+    ModalResult = 1
+    TabOrder = 2
+  end
+end

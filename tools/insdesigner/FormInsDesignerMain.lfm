@@ -1,0 +1,66 @@
+object InsDesignerMainForm: TInsDesignerMainForm
+  Left = 472
+  Height = 557
+  Top = 252
+  Width = 907
+  Caption = 'M65 Instrument Designer'
+  ClientHeight = 532
+  ClientWidth = 907
+  DesignTimePPI = 120
+  Menu = InsDesignerMainDMod.MainMenu1
+  LCLVersion = '2.0.10.0'
+  object TreeView1: TTreeView
+    Left = 8
+    Height = 491
+    Top = 33
+    Width = 200
+    Align = alLeft
+    BorderSpacing.Left = 8
+    BorderSpacing.Bottom = 8
+    Images = InsDesignerMainDMod.ImgLstItems
+    ReadOnly = True
+    ScrollBars = ssAutoVertical
+    TabOrder = 0
+    Options = [tvoAutoItemHeight, tvoHideSelection, tvoKeepCollapsedNodes, tvoReadOnly, tvoShowButtons, tvoShowLines, tvoShowRoot, tvoToolTips, tvoThemedDraw]
+    OnSelectionChanged = TreeView1SelectionChanged
+    Items.Data = {
+      F9FFFFFF0200020000000400000004000000FFFFFFFFFFFFFFFF000000000000
+      00000005000000566F6963650400000004000000FFFFFFFFFFFFFFFF00000000
+      00000000000600000053616D706C65
+    }
+  end
+  object ToolBar1: TToolBar
+    Left = 0
+    Height = 33
+    Top = 0
+    Width = 907
+    Caption = 'ToolBar1'
+    Images = InsDesignerMainDMod.ImgLstItems
+    TabOrder = 1
+    object ToolButton1: TToolButton
+      Left = 1
+      Top = 2
+      Action = InsDesignerMainDMod.ActEditVoiceNew
+    end
+    object ToolButton2: TToolButton
+      Left = 30
+      Top = 2
+      Action = InsDesignerMainDMod.ActEditSampleNew
+    end
+  end
+  object Splitter1: TSplitter
+    Left = 208
+    Height = 499
+    Top = 33
+    Width = 8
+  end
+  object Panel1: TPanel
+    Left = 216
+    Height = 499
+    Top = 33
+    Width = 691
+    Align = alClient
+    BevelOuter = bvNone
+    TabOrder = 3
+  end
+end

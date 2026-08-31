@@ -1,0 +1,257 @@
+object InsDesignerWaveForm: TInsDesignerWaveForm
+  Left = 707
+  Height = 409
+  Top = 259
+  Width = 482
+  BorderIcons = []
+  BorderStyle = bsDialog
+  Caption = 'Voice Patch Wave Table Entry...'
+  ClientHeight = 409
+  ClientWidth = 482
+  DesignTimePPI = 120
+  Position = poMainFormCenter
+  LCLVersion = '2.0.10.0'
+  object Label1: TLabel
+    Left = 16
+    Height = 20
+    Top = 40
+    Width = 34
+    Caption = 'Type:'
+    ParentColor = False
+  end
+  object Button1: TButton
+    Left = 369
+    Height = 31
+    Top = 360
+    Width = 94
+    Cancel = True
+    Caption = 'Cancel'
+    ModalResult = 2
+    TabOrder = 0
+  end
+  object Button2: TButton
+    Left = 264
+    Height = 31
+    Top = 360
+    Width = 94
+    Caption = 'OK'
+    Default = True
+    ModalResult = 1
+    TabOrder = 1
+  end
+  object RadioButton1: TRadioButton
+    Left = 85
+    Height = 24
+    Top = 80
+    Width = 62
+    Caption = 'Delay'
+    OnChange = RadioButton1Change
+    TabOrder = 2
+  end
+  object RadioButton2: TRadioButton
+    Left = 85
+    Height = 24
+    Top = 40
+    Width = 59
+    Caption = 'Jump'
+    OnChange = RadioButton1Change
+    TabOrder = 3
+  end
+  object RadioButton3: TRadioButton
+    Left = 85
+    Height = 24
+    Top = 120
+    Width = 70
+    Caption = 'Wave...'
+    Checked = True
+    OnChange = RadioButton1Change
+    TabOrder = 12
+    TabStop = True
+  end
+  object Label2: TLabel
+    Left = 16
+    Height = 20
+    Top = 168
+    Width = 37
+    Caption = 'Flags:'
+    ParentColor = False
+  end
+  object CheckBox1: TCheckBox
+    Left = 85
+    Height = 24
+    Top = 168
+    Width = 55
+    Caption = 'Gate'
+    TabOrder = 4
+  end
+  object CheckBox2: TCheckBox
+    Left = 85
+    Height = 24
+    Top = 200
+    Width = 54
+    Caption = 'Sync'
+    TabOrder = 5
+  end
+  object CheckBox3: TCheckBox
+    Left = 85
+    Height = 24
+    Top = 232
+    Width = 54
+    Caption = 'Ring'
+    TabOrder = 6
+  end
+  object CheckBox4: TCheckBox
+    Left = 85
+    Height = 24
+    Top = 264
+    Width = 51
+    Caption = 'Test'
+    TabOrder = 7
+  end
+  object CheckBox5: TCheckBox
+    Left = 168
+    Height = 24
+    Top = 168
+    Width = 62
+    Caption = 'Noise'
+    TabOrder = 8
+  end
+  object CheckBox6: TCheckBox
+    Left = 168
+    Height = 24
+    Top = 200
+    Width = 58
+    Caption = 'Pulse'
+    TabOrder = 9
+  end
+  object CheckBox7: TCheckBox
+    Left = 168
+    Height = 24
+    Top = 232
+    Width = 51
+    Caption = 'Saw'
+    TabOrder = 10
+  end
+  object CheckBox8: TCheckBox
+    Left = 168
+    Height = 24
+    Top = 264
+    Width = 78
+    Caption = 'Triangle'
+    TabOrder = 11
+  end
+  object Label3: TLabel
+    Left = 16
+    Height = 20
+    Top = 8
+    Width = 34
+    Caption = 'Form'
+    ParentColor = False
+  end
+  object Label4: TLabel
+    Left = 304
+    Height = 20
+    Top = 8
+    Width = 32
+    Caption = 'Data'
+    ParentColor = False
+  end
+  object Label5: TLabel
+    Left = 304
+    Height = 20
+    Top = 80
+    Width = 38
+    Caption = '64ths:'
+    ParentColor = False
+  end
+  object ComboBox1: TComboBox
+    Left = 369
+    Height = 28
+    Top = 80
+    Width = 94
+    Enabled = False
+    ItemHeight = 20
+    ItemIndex = 1
+    Items.Strings = (
+      '0'
+      '1'
+      '2'
+      '3'
+      '4'
+      '5'
+      '6'
+      '7'
+      '8'
+      '9'
+      'A'
+      'B'
+      'C'
+      'D'
+      'E'
+      'F'
+    )
+    Style = csDropDownList
+    TabOrder = 13
+    Text = '1'
+  end
+  object Label6: TLabel
+    Left = 304
+    Height = 20
+    Top = 40
+    Width = 25
+    Caption = 'Pos:'
+    ParentColor = False
+  end
+  object SpinEdit1: TSpinEdit
+    Left = 369
+    Height = 28
+    Top = 40
+    Width = 94
+    Enabled = False
+    MaxValue = 127
+    TabOrder = 14
+  end
+  object Label7: TLabel
+    Left = 304
+    Height = 20
+    Top = 168
+    Width = 39
+    Caption = 'Value:'
+    ParentColor = False
+  end
+  object Edit1: TEdit
+    Left = 369
+    Height = 28
+    Top = 168
+    Width = 94
+    Enabled = False
+    TabOrder = 15
+    Text = '80'
+  end
+  object Button3: TButton
+    Left = 369
+    Height = 31
+    Top = 248
+    Width = 94
+    Caption = 'Absolute...'
+    OnClick = Button3Click
+    TabOrder = 16
+  end
+  object Button4: TButton
+    Left = 369
+    Height = 31
+    Top = 288
+    Width = 94
+    Caption = 'Relative...'
+    OnClick = Button4Click
+    TabOrder = 17
+  end
+  object Button5: TButton
+    Left = 369
+    Height = 31
+    Top = 208
+    Width = 94
+    Caption = 'Unchanged'
+    TabOrder = 18
+  end
+end

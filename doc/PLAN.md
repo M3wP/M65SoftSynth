@@ -1,0 +1,293 @@
+> **Status at 2026-08-31.**
+>
+> Steps 1-3 DONE and verified on hardware. The restructure into `src/` was
+> checked byte-identical against a baseline build of `_OLD/MIDI/rene.s` before
+> any behaviour changed.
+>
+> Verified on hardware: sample pitch across two octaves, 16 bit rate doubling,
+> the `$D720` control byte, looping, tempo against a DAW over 17 bars, DAC
+> volume and constant-power pan. Test files are in `test/` as `.mma` (the `.mid`
+> with the `M65B` patch chunk appended - the `.mid` alone will not play).
+>
+> Step 4 PART DONE - CC 7 volume and CC 10 pan on the DAC channels are in and
+> verified. Still to do, all SID side and none of it blocked:
+> velocity to sustain, expression as a downward-only sustain scale, pitch bend,
+> mod wheel, sustain pedal, all-notes-off, and the per-chip filter lookup.
+>
+> InsDesigner moved to `tools/insdesigner/` and gained patch editing and wave
+> table editing. Those changes COMPILE but the GUI has not been clicked through.
+>
+> Known unresolved, recorded in STRUCTURE.md: the SIDs are supposed to be
+> L,R,L,R but MIDI channel 0 comes out on the right; the wave table Delay
+> command is broken and needs its intended encoding settled; InsDesigner still
+> cannot save or reload a bank.
+>
+> Build: `make` -> `obj/rene.prg`, `make tool` -> InsDesigner. Read
+> `STRUCTURE.md` first - it carries the hardware facts that were expensive to
+> learn, several of which are counter-intuitive.
+
+# Rene — restructure, correctness pass, and sample pitch
+
+## Context
+
+Rene is a MEGA65 software synthesizer that plays a format-0 Standard MIDI File with an
+extra `M65B` chunk appended carrying a patch bank (built by the InsDesigner tool). It
+drives a **12-voice SID bank** (4 × SID at `$D400/$D420/$D440/$D460`, three voices each,
+MIDI channels 0–11) plus **4 audio-DMA sample channels** (MIDI channels 12–15). Timing
+comes from CIA#1 Timer B, retuned on every tempo meta-event.
+
+The code grew by accretion from several earlier programs, currently lives in `_OLD/` as
+two divergent forks, has no build system, and carries duplicated dead files. The two forks
+each hold one half of a working solution:
+
+| | `_OLD/MIDI` (generic) | `_OLD/AnotherWorld` |
+|---|---|---|
+| CIA tempo timing | **correct** — converts µs/pulse to CPU cycles | broken — writes µs straight to `$DC04-07` |
+| Sample pitch | **broken** — rate hardcoded to `$000E58`, marked `FIXME` | correct, but via Amiga period tables |
+| Sample source | chip RAM `$00020000`, 3-byte pointers, direct DMA | attic RAM `$08000000`, streamed in `$1000` chunks by `sully`/`sandy` via audio-DMA IRQs |
+
+**Decisions taken:** the generic MIDI fork becomes the trunk; its CIA timing is the good
+one and is kept. Sample pitch is implemented fresh from the MEGA65 rate formula rather
+than ported from the Amiga-period path. The `sully`/`sandy` attic-RAM streaming engine
+stays parked in `_OLD/` for a later milestone — samples remain chip-RAM-resident and
+capped at 64K each for now.
+
+**Scope of this pass: steps 1 and 2 only** — restructure into `src/`, then the correctness
+fixes. Step 3 (sample pitch) and step 4 (controllers) are specified below for the next
+pass and are not implemented now; step 3 in particular wants your other project's notes to
+confirm the rate constant first.
+
+**Outcome of this pass:** a clean `src/` tree that assembles to a byte-identical binary,
+with the latent correctness bugs fixed on top of it.
+
+---
+
+## BLOCKER — build command needed
+
+Sources are **ca65** syntax (`.setcpu "4510"`, `.struct`/`.tag`/`.endstruct`, `.feature
+leading_dot_in_identifiers`, `.repeat`, `.loword`). Only `64tass` is on PATH
+(`/c/TOOLS/64tass`), which will not assemble this. Nothing in the tree records how it was
+built — no makefile, no `.cfg`, no script, no batch file.
+
+`rene.s` carries its own `.org $07FF` and hand-rolled BASIC stub with
+`.assert * = $080D`, so it is almost certainly assembled as a **single flat translation
+unit** (all modules pulled in by `.include`) to a raw binary — not linked from objects.
+
+**Paste your assembler invocation and the path to `cl65`/`ca65` before step 1.** Everything
+else in this plan is independent of it.
+
+---
+
+## Step 1 — Restructure into `src/`
+
+`src/`, `obj/` and `doc/` already exist and are empty. Keep the single-translation-unit
+`.include` model; keep the person-name module convention.
+
+Move and split:
+
+| New file | From | Contents |
+|---|---|---|
+| `src/rene.s` | `_OLD/MIDI/rene.s` | BASIC stub, `init`, `main` key loop, SMF/`M65B` chunk parsing, `plyrIRQ`, `reneCalcTimer`/`reneSetTimer` |
+| `src/benito.s` | `_OLD/MIDI/benito.s` | synth engine, unchanged in scope |
+| `src/bigglesworth.s` | `_OLD/MIDI/bigglesworth.s` | SD-card DOS |
+| `src/minime.s` | `_OLD/MIDI/minime.s` | D81 DOS (`DEF_RENE_USEMINI` path) |
+| `src/<name>.s` (new) | tail of `_OLD/MIDI/rene.s`, lines ~2058–2384 | `setCoefficient`, the `setXxxVolume` mixer routines, `initAudio`, `initM65IOFast`, `initState`, `initScreen` |
+| `src/<name>.s` (new) | `_OLD/MIDI/rene.s:1931-2054` | `displayPString`, `numConvPRTINT` + `numConvT10L/H` tables |
+
+Pick the two new module names in your existing convention — I'll use placeholders and you
+rename.
+
+**Delete, do not move:** `_OLD/MIDI/__init.s` and `_OLD/MIDI/initaudio.s`. Both are
+byte-identical dead copies of the mixer/`initAudio` code now inlined at the bottom of
+`rene.s`; they are `.include`d by nothing. `majere.s` and `senora.s` are standalone test
+harnesses (CIA timing tester, sample-player tester) — leave them in `_OLD/`.
+
+Leave `_OLD/` in place untouched as the reference for the parked streaming engine.
+
+## Step 2 — Correctness fixes
+
+These are independent of each other; each is small and locally verifiable.
+
+**2a. `plyrIRQ` must preserve Z.** [`_OLD/MIDI/rene.s:1438`](_OLD/MIDI/rene.s#L1438) pushes
+only A/X/Y. But `Z` is used as a live loop index across `JSR` boundaries in `loadPatches`
+(`rene.s:804`), `displayPString` (`rene.s:1934`) and `initScreen` (`rene.s:2397,2428`), and
+throughout `benitoAcceptPBPage`. Any IRQ landing inside those corrupts the index. The
+AnotherWorld fork already does this correctly — use `PHX/PHY/PHZ` … `PLZ/PLY/PLX` as it
+does at `_OLD/AnotherWorld/rene.s`. **This is the most likely source of the residual
+flakiness.**
+
+**2b. `benitoEvent` dispatch falls through.**
+[`_OLD/MIDI/benito.s:497-536`](_OLD/MIDI/benito.s#L497): after `JSR _benitoNoteOn` control
+drops into `@tstcntrlr: CMP #$B0` comparing whatever `A` happens to hold. On the wavetable
+path `_benitoNoteOn` returns with `A` = a byte read straight from the patch wavetable
+(`@wavmask`, `benito.s:1326`), which can legitimately be `$B0` or `$C0` — spuriously
+invoking `_benitoCCChange` or `_benitoPrgChange` on note data. Restructure as a proper
+dispatch: each handler `RTS`es, no fall-through. Present in both forks.
+
+**2c. Note-off should release, not kill.**
+[`_benitoNoteOff`](_OLD/MIDI/benito.s#L1714) writes `$08` to the voice control register —
+that sets TEST, hard-stopping the oscillator, so the release phase never runs. Read the
+current control register, clear bit 0 (GATE), write back. Keep the voice's waveform bits.
+
+**2d. Note-off must match the sounding key.** `_benitoNoteOff` ignores `valBenBuf0 + 1`
+entirely and unconditionally clears `BEN_SCHN_DATA::key`. Compare against the stored key
+first and ignore non-matching note-offs. (Real fix is polyphony — out of scope here, see
+Later.)
+
+**2e. Note-off and stop must handle DMA channels.** In the MIDI fork `_benitoNoteOff` has
+no channel ≥ 12 path at all, so sample voices only ever stop by running off the end of the
+sample, and `benitoStop` ([`benito.s:489`](_OLD/MIDI/benito.s#L489)) only resets SIDs. The
+AnotherWorld fork's `_benitoNoteOff` has the DAC branch to adapt — but strip its
+`sully`/`sandy` chunk-bookkeeping (`valSndChanDPll0`, `valSndIrqBits0`, `$D713`), which
+does not apply to direct chip-RAM playback. Here it reduces to clearing `$D720, X`.
+
+## Step 3 — Sample pitch
+
+Replace the hardcoded rate at
+[`_OLD/MIDI/benito.s:1376-1462`](_OLD/MIDI/benito.s#L1376) (`; FIXME: This is wrong`,
+then `LDA #$58 / STA $D724,X` … i.e. a fixed `$000E58`).
+
+The patch already carries everything needed — `InsDesignerTypes.pas:125-139` writes
+`Key` (root MIDI note), `Rate` (native Hz, big-endian word), `Depth`+signed flag,
+`LoopStart`, `LoopLen` — and `BEN_SPCH_CORE` mirrors it. Today `key` and `bdpth` are
+**never read**.
+
+**Formula.** The MEGA65 audio-DMA rate register (`$D724-$D726`, 24-bit) relates to output
+frequency as `rate = freq_Hz × 2²⁴ / 40,500,000`. This is recoverable from your
+AnotherWorld constants as a cross-check: `peppitoChanCalcFreq` computes
+`(107413 × (895343 / period)) >> 16`, and `107413/65536 ÷ (3546895/895343)` = `0.4137`
+against `2²⁴/40.5e6` = `0.4143` — agreeing to the truncation error. **Confirm against your
+other project's notes before committing to the constant.**
+
+For a note `n` played from a sample rooted at key `k`:
+
+```
+rate24 = srate × (2^((n-k)/12)) × 2²⁴ / 40,500,000
+```
+
+**Implementation — reuse `valBenNFL0`/`valBenNFH0`.** `benito.s:184-400` already holds a
+107-entry table of note frequencies in milliHz (C-1 … A#7), used by `_benitoCalcSIDFreq`.
+That gives the semitone ratio directly with no new table:
+
+```
+rate24 = srate × NF[n] / NF[k] × 2²⁴ / 40,500,000
+```
+
+Add `_benitoCalcSampleRate` next to `_benitoCalcSIDFreq`, staged through the math unit
+(`$D770-$D777` in, `$D768-$D76F` divide out, `$D778-$D77F` multiply out — note both units
+fire on the same input write, which existing code already exploits):
+
+1. `NF[n] ÷ NF[k]` → take a 16.16 slice of the 32.32 quotient.
+2. multiply by `srate`.
+3. multiply by `K = 2²⁴/40.5e6` as a 0.32 fixed-point constant.
+
+Use the **`BIT $D70F / BMI` busy-wait** already in the MIDI fork's macros, not the
+AnotherWorld `LDA $D020/STA $D020` delay padding.
+
+Guard rails: clamp `n` and `k` to the table's 0–`VAL_BEN_MAXMIDIN` (106) range — `k` comes
+from patch data and is currently unvalidated; saturate `rate24` at `$FFFFFF`.
+
+**Also derive the control byte from the patch** instead of hardcoding `$83`
+([`benito.s:1500`](_OLD/MIDI/benito.s#L1500)). `bdpth` holds `Ord(Depth)`
+(`msd4bLo/msd4bHi/msd8b/msd16b`) with bit 7 = signed. Known-good values observed:
+AnotherWorld uses `$82` for 8-bit signed no-loop and `$C2` looping
+(`_OLD/AnotherWorld/sandy.s:1795-1815`); MIDI currently uses `$83`. **The exact `$D720`
+bit layout needs checking against the MEGA65 reference manual** — do not infer it from
+these two samples alone. Wire `LoopStart`/`LoopLen` to the loop-enable bit at the same
+time.
+
+## Step 4 — Controller design (implement next milestone)
+
+Recorded now because it constrains how `_benitoCCChange` is rebuilt in step 2b. Today it
+handles exactly one controller — CC#74, channel 0 only, hardcoded to `$D415/$D416`
+([`benito.s:1092-1120`](_OLD/MIDI/benito.s#L1092)).
+
+- **Chip-wide SID settings are per-chip, not global.** Filter cutoff/resonance/routing/mode
+  and master volume (`$D415-$D418`) exist once per SID. Accept them **only on the first
+  voice channel of each chip — MIDI channels 0, 3, 6, 9** — and address
+  `chipbase = $D400 + (chan/3) × $20`. The current code writes SID #0's registers no matter
+  which channel the CC arrived on.
+- **Velocity → sustain.** Note-on velocity sets the SID sustain level
+  (`BEN_SIDC_GHOST::sus`, 4 bits) rather than being discarded as it is today.
+- **Expression (CC#11) → sustain, downward only.** Per SID voice channel, scales the
+  velocity-derived sustain down; raising above the seated value is a no-op, since SID
+  sustain is a ceiling and cannot be raised mid-note.
+- **Audio-DMA pan uses `$D71C + channel`**, the per-channel opposite-side volume — not the
+  mixer coefficients. `sandy.s:2443` (`STA $D71C, Y` beside `STA $D729, X`) is the working
+  reference, and [`benito.s:1517`](_OLD/MIDI/benito.s#L1517) has a commented-out stub of
+  exactly this. **You are supplying the register details.**
+- Also in scope: pitch bend `$E0` (SID frequency offset / DMA rate scale), CC#1 modulation
+  → vibrato, CC#7 volume, CC#64 sustain pedal, and the CC#120/121/123 channel-mode
+  messages most sequencers emit.
+
+## Verification
+
+1. **Build** — the tree assembles to a byte-comparable `.prg` before any behaviour change.
+   After step 1 alone the output should be *identical* to a build of `_OLD/MIDI/rene.s`;
+   diff the binaries. That single check validates the whole restructure.
+2. **Step 2 in isolation** — run an existing `.mid` + `M65B` file and confirm the timing
+   behaviour you already have is unchanged, and that long/held notes now decay through
+   release instead of cutting (2c).
+3. **Step 3 pitch** — build a patch bank with one sample at a known root key, play a
+   chromatic run across two octaves. Each semitone must be a semitone; an octave up must
+   read as exactly double rate. Cross-check the computed `$D724-$D726` against
+   `srate × 2^((n-k)/12) × 2²⁴/40.5e6` by hand for two or three notes.
+4. **Regression against AnotherWorld** — its sample pitch is known good. Feeding an
+   equivalent patch through the new formula should land on the same rate values its
+   Amiga-period path produces, within truncation error.
+5. `majere.s` (CIA timing harness) and `senora.s` (sample-player harness) in `_OLD/` are
+   available as isolated test rigs if timing or DMA behaviour needs cornering.
+
+## Roadmap
+
+Direction set by the author, recorded so it is not lost:
+
+- **A "device control" chunk.** A third chunk alongside `MThd`/`MTrk`/`M65B`
+  describing how SIDs, their voices, and the DAC channels map onto MIDI channels.
+  That is what makes polyphony configurable - all of a SID's voices answering
+  channel 0, or spread across 0-2, as the file asks. Needs device modes defined
+  first.
+- **OPL2 support.** The MEGA65's FM chip, as a third patch type beside voice and
+  sample. The blocker is authoring the patch data - an FM patch is a much larger
+  and more structured thing than an ADSR plus a wave table.
+
+Two notes from the code that bear on those:
+
+- `benitoAcceptPBPage` already dispatches on the descriptor's **type** byte (`$10`
+  voice, `$20` sample), and every patch carries a **page** number, so an FM type at
+  `$30` spread over several pages fits the existing bank format without changing it.
+- The step 4 rule "chip-wide SID settings belong to channels 0, 3, 6 and 9" is only
+  true while the mapping is fixed. If it is going to become configurable, that
+  wants writing as a lookup from the start rather than `chan / 3`, or it will need
+  rewriting when the device chunk lands.
+
+## Later (explicitly out of scope here)
+
+- **Polyphony.** MIDI channels map 1:1 onto SID voices, so the synth is monophonic per
+  channel and a note-off cuts whatever is sounding. A voice-allocation pool is the single
+  largest musical improvement available, and step 2d is a stopgap until it exists.
+- **Attic-RAM sample streaming.** Fold `sully`/`sandy` in as an option to lift the chip-RAM
+  and 64K-per-sample ceilings.
+- ~~**IRQ headroom.**~~ Withdrawn - this was 1MHz-era thinking. At ~40.5MHz a
+  960 PPQN tick (1920 Hz at 120bpm) still leaves **~21,000 CPU cycles per IRQ**, and
+  960 PPQN is confirmed working on hardware. The display work in `plyrIRQ` is not a
+  problem at any sane PPQN.
+- ~~**Tempo precision at high PPQN.**~~ DONE. There were *two* compounding
+  truncations - `tempo / PPQN` in `reneCalcTimer`, and the microseconds-to-CIA-ticks
+  multiply in `reneSetTimer` - and both now round instead. The error grew with PPQN,
+  the opposite of what one expects, because the dropped remainder is a larger share
+  of a smaller us-per-pulse:
+
+      PPQN (120bpm)   truncated   rounded    drift over 3 min
+               48      -0.014%    +0.006%    0.02s -> 0.01s
+              480      -0.122%    +0.074%    0.22s -> 0.13s
+              960      -0.317%    +0.074%    0.57s -> 0.13s
+
+  Applying that also exposed a genuine bug beside it: `reneSetTimer` kept only the
+  *fractional* part of its divide, which works on NTSC but left **PAL ~66x too
+  fast**. A 16.16 slice fixes PAL and leaves NTSC unchanged. Note the CIA wants
+  `1000000 / clock`, not `clock / 1000000` - see "The CIA is not clocked at the SID
+  rate" in STRUCTURE.md before touching it. `valBenPP32`/`valBenPP64` still truncate, but they set wavetable step rate
+  rather than tempo, so that was left alone.
+- Wavetable/pulse-table stepping is tied to `valBenPP64` (1/64th note), so patch modulation
+  speed follows tempo rather than running at a fixed rate — worth revisiting.
