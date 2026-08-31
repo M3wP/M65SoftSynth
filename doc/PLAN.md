@@ -30,6 +30,11 @@
 > InsDesigner moved to `tools/insdesigner/` and gained patch editing and wave
 > table editing. Tested and working.
 >
+> The M65D device map chunk is designed but not built - see doc/DEVICEMAP.md.
+> The headline of that design: keymap and voicing are orthogonal, so PERKEY
+> drums need no voice allocator, and the real cost is separating channel state
+> from voice state - which is the same work polyphony needs.
+>
 > Known unresolved, recorded in STRUCTURE.md: the wave table Delay command is
 > broken and needs its intended encoding settled; InsDesigner still cannot save
 > or reload a bank. The SID stereo question is answered - they are wired
