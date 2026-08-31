@@ -1,0 +1,844 @@
+# Rene - source structure
+
+## Building
+
+    make            # -> obj/rene.prg
+    make clean
+
+Toolchain is **cc65** at `C:/cc65/bin` (`ca65` + `cl65`). `rene.s` carries its own
+`.org $07FF` and hand-rolled BASIC stub, so it assembles as a single flat translation
+unit and links with `-t none` to a raw `.prg`. Every other module is pulled in by
+`.include`, which is why the Makefile lists them all as prerequisites of the one
+object file. `ca65` runs with `src` as the working directory so the includes resolve.
+
+## Modules
+
+| File | Role |
+|---|---|
+| `rene.s` | BASIC stub, `init`, `main` key loop, SMF and `M65B` chunk parsing, `plyrIRQ`, CIA tempo timing (`reneCalcTimer`/`reneSetTimer`) |
+| `benito.s` | The synth engine: patch bank, SID voices, audio DMA sample channels, MIDI event handling |
+| `basil.s` | Screen output - `displayPString`, `numConvPRTINT` |
+| `munch.s` | MEGA65 machine setup and audio mixer - `initM65IOFast`, `initState`, `initScreen`, `setCoefficient`, `initAudio` |
+| `bigglesworth.s` | SD card DOS replacement (default) |
+| `minime.s` | D81 DOS replacement, selected by `DEF_RENE_USEMINI 1` in `rene.s` |
+
+`basil.s` and `munch.s` were lifted out of the tail of `rene.s` during the
+restructure; the names are placeholders in the existing convention and are free to
+change. The extraction was verified byte-identical: the `.prg` built from `src/`
+before any behaviour change matched a build of `_OLD/MIDI/rene.s` exactly.
+
+`_OLD/MIDI/__init.s` and `_OLD/MIDI/initaudio.s` are dead duplicates of the
+`munch.s` code and are `.include`d by nothing. They were deliberately not carried
+into `src/`.
+
+## Architecture
+
+Rene plays a **format-0 Standard MIDI File** with an extra `M65B` chunk appended
+carrying a patch bank built by the InsDesigner tool (`_OLD/MIDI/tools`).
+
+MIDI channels map onto hardware **1:1, with no voice allocation**:
+
+| MIDI channel | Hardware |
+|---|---|
+| 0, 1, 2 | SID 0 at `$D400`, voices 1-3 |
+| 3, 4, 5 | SID 1 at `$D420` |
+| 6, 7, 8 | SID 2 at `$D440` |
+| 9, 10, 11 | SID 3 at `$D460` |
+| 12 - 15 | Audio DMA sample channels `$D720/$D730/$D740/$D750` |
+
+One voice per channel means the synth is monophonic per channel. Chip-wide SID
+settings (filter, master volume, `$D415-$D418`) exist once per SID and so belong to
+channels 0, 3, 6 and 9 - the first voice of each chip.
+
+Samples are played directly out of chip RAM from `$00020000` with 3 byte pointers,
+which caps them at 64K each. The AnotherWorld fork instead streams from attic RAM
+at `$08000000` in `$1000` chunks refilled from the audio DMA IRQ (`sully.s` and
+`sandy.s`); that engine is parked in `_OLD/` for a later milestone.
+
+## Channel state
+
+`BEN_SCHN_DATA::gate` holds a **shadow of the SID voice control register**. SID
+registers are write only, so note off cannot read the control register back to
+clear GATE - it takes the current waveform from this shadow instead. Anything that
+writes offset 4 of a SID voice must keep the shadow in step: `_benitoNoteOn`
+(`@updatesid`), `benitoPulse` (wavetable step) and `_benitoInitSIDs`.
+
+## Sample playback rate
+
+The audio DMA advances its sample pointer by `rate / 2^24` every 40.5MHz clock, so
+
+    rate = freq * 2^24 / 40500000
+
+`_benitoCalcSmpRate` in `benito.s` computes this per note-on. A sample plays at its
+own `srate` when the note equals the patch's root `key`, and scales by the ratio of
+the two note frequencies otherwise:
+
+    rate = srate * K * NF[note] / NF[key]
+
+`NF[]` is the existing `valBenNFL0`/`valBenNFH0` milliHz note table already used by
+`_benitoCalcSIDFreq`, so no new table was needed. `K = 2^24/40500000` is held as the
+0.32 constant `VAL_BEN_M65RATEK = floor(2^56/40500000) = 1779199853`.
+
+Unlike the SID note table this is **independent of PAL/NTSC** - the audio DMA is
+clocked from the fixed 40.5MHz system clock, not the CPU/CIA rate.
+
+Three math-unit passes, using the fact that writing the operands starts a multiply
+and a divide at once (`__BEN_MATH_*` macros):
+
+1. `srate * K` -> read the 16.16 window `$D77A-$D77D`
+2. `NF[note] / NF[key]` -> read the 16.16 window `$D76A-$D76D` of the 32.32 quotient
+3. product of the two -> `rate * 2^32`, read bytes 4-6 at `$D77C-$D77E`
+
+The result is rounded rather than truncated (`$D77B` bit 7), which halves the worst
+case pitch error - a rate LSB is worth the most cents when the rate is small.
+
+`doc/patchcheck.py` models this register window for register window and checks it
+against the ideal. Measured error: **within 0.05 cents at unison**, worst
+**1.05 cents** over root keys 36-84 at +/-2 octaves, and no saturation at any
+sensible rate. The residual is the 24-bit rate register's own resolution, not the
+fixed-point pipeline.
+
+### Root key
+
+`InsDesigner` defaults a sample patch's `Key` to 0 and offers no default in the UI,
+so existing banks may carry an unset root. `_benitoCalcSmpRate` reads 0 as "not set"
+and substitutes `VAL_BEN_DEFSKEY` (60, middle C) - C -1 at 8.176Hz is not a credible
+root, and taking it literally would upshift every note by five octaves. Out of range
+keys get the same treatment.
+
+### Sample format and looping
+
+The audio DMA control byte at `$D720 + channel * $10`:
+
+| bit | name | meaning |
+|---|---|---|
+| 7 | CH0EN | channel enable |
+| 6 | CH0LOOP | loop from end back to start |
+| 5 | CH0SGN | **set means UNsigned** sample data |
+| 4 | CH0SINE | test tone, ignores sample data |
+| 3 | CH0STP | stop flag |
+| 1-0 | CH0SBITS | `10` = 8 bit, `11` = 16 bit |
+
+`_benitoCalcSmpCtrl` builds this from the patch's `bdpth` byte, which InsDesigner
+writes as bit 7 = signed plus the `TSampleDepth` ordinal in the low bits. The 8 and
+16 bit ordinals (2 and 3) line up with CH0SBITS exactly, so the low two bits pass
+straight through. Note that CH0SGN and the patch flag have **opposite senses** - a
+signed patch leaves the bit clear.
+
+`msd4bLo` and `msd4bHi` are **not supported**. A patch carrying one is rejected and
+the note is dropped with the channel left untouched, rather than played as noise.
+InsDesigner still offers both in `ComboBox5` (`FrameInsDesignerSample.pas:150`) and
+should be changed to stop producing them.
+
+Looping is driven by the patch's `LoopLen`: non-zero means loop. Because the channel
+restarts from the **start** address rather than the play offset, a looping patch is
+set up as
+
+    play  = psmp                  (note begins at the top of the sample)
+    start = psmp + LoopStart      (where it returns to at the end)
+    end   = psmp + LoopStart + LoopLen
+
+and a one-shot as `play = start = psmp`, `end = psmp + ssiz`. `LoopStart`/`LoopLen`
+are treated as **byte** offsets, matching `ssiz`, which comes from `Length(Data)`.
+
+The end address registers (`$D727/$D728`) are only 16 bits while start and play are
+24, so the end comparison wraps within a 64K page - existing behaviour, retained.
+
+Note off for a sample channel writes `$00`, an immediate stop. `CH0STP` may be the
+better choice once its "naturally end" behaviour is pinned down.
+
+### 16 bit samples and the rate
+
+The audio DMA steps the play pointer in **bytes, not samples** - the end address at
+`$D727/$D728` is a byte address and the play pointer at `$D72A-$D72C` is compared
+against it. Two bytes per sample therefore needs **twice the rate**, and
+`_benitoCalcSmpRate` doubles it for a 16 bit patch after rounding and before the
+saturation check. Confirmed against a separate WAV player program.
+
+This affects the rate only. `ssiz`, `LoopStart` and `LoopLen` are byte quantities
+compared against a byte pointer, so the end and loop addresses are the same
+regardless of sample depth.
+
+## Testing
+
+`doc/patchcheck.py` models the pitch and control-byte arithmetic register window for
+register window, parsing `VAL_BEN_M65RATEK`, `VAL_BEN_DEFSKEY`, `VAL_BEN_MAXMIDIN`,
+the `$D720` bit constants and the whole note table straight out of `benito.s` so it
+cannot drift from the source. It reports worst-case cents error and cross-checks the
+control byte against the known good AnotherWorld values.
+
+`simple1.mma` is the hardware regression test and **passes**. One patch - a sine at
+C 4, 16 bit, 22050Hz, looping over its whole duration - played on MIDI channel 12
+(13 counting from one). It walks C 4 up to C 5 and back, then C 4 down to C 3 and
+back. That covers, in one pass: the rate maths across two octaves in both
+directions, 16 bit rate doubling, the control byte, and continuous looping. It lives in `test/`, along with
+`Sine 22050 C4.raw` and the Cakewalk project it was built from.
+
+Note that `test/simple1.mid` holds only `MThd` and `MTrk` - it is the sequencer
+export, before the `M65B` patch chunk is appended.
+
+The sine is a single cycle of 83 samples. A single-cycle loop takes its pitch from
+the loop length, and 22050/83 = 265.66Hz against C 4 at 261.626Hz, so the whole test
+sounds **+26.5 cents sharp**. That does not affect what the test checks - every note
+shifts by the same amount, so intervals and octaves are still exact - but it is the
+sample, not the synth, and it makes this a poor absolute pitch reference. 
+
+`Sine 22050 C4 x4.raw` is the replacement: 337 samples over exactly 4 cycles, same
+26214 amplitude, seamless at the loop join. It sounds at 261.721Hz, **+0.63 cents**,
+which is close enough to compare against a SID voice. Its patch needs `LoopLen` of
+**674** bytes - carrying the old 166 over would loop a quarter of the sample.
+
+## PAL / NTSC clocks
+
+`$D06F` bit 7 selects between `VAL_BEN_CNTPALCS` and `VAL_BEN_CNTNTSCS` in
+`benito.s`. This single pair is correct for both uses - on the MEGA65 the same
+"1MHz" clock tunes the SID oscillators and the CIAs, so `_benitoCalcSIDFreq` and
+`reneSetTimer` share it deliberately.
+
+    PAL    985248
+    NTSC  1020000
+
+**These are MEGA65 values, not C64 ones.** The MEGA65 NTSC rate genuinely differs
+from the C64's 1022727, so do not "correct" it towards the C64 figure. The 1020000
+came out of empirical testing with `majere.s`, the CIA timing harness in `_OLD/` -
+testing which is also how the MEGA65 team identified that an older core had the
+CIA cycle counts wrong in NTSC mode. The value is from runs with those core fixes
+applied.
+
+The AnotherWorld fork still carries **1022730**, the C64-derived figure. That is
+stale and should not be copied back when the streaming engine is folded in.
+
+The audio DMA needs neither constant - it is clocked from the fixed 40.5MHz system
+clock, confirmed by `simple1.mma` passing on NTSC hardware.
+
+## Voice patches and wave tables
+
+A wave table entry is two bytes. `_benitoProcPWav` reads the **first** byte only,
+except for a jump, and writes it **raw to the SID voice control register**:
+
+| value | meaning |
+|---|---|
+| `$00` | end of table |
+| `$01`-`$0F` | delay - **currently broken**, see below |
+| `$10`-`$DF` | waveform, written straight to the control register |
+| `$E0`-`$EF` | silence (writes `$00`) |
+| `$F0`-`$FE` | waveform, as `$10`-`$DF` |
+| `$FF` | jump; the second byte is the target index |
+
+Because the byte is the raw register value it **must carry bit 0, GATE**, or the note
+never gates and the voice stays silent. InsDesigner's wave-entry editor exposes the
+eight control bits as checkboxes - Gate, Sync, Ring, Test, Noise, Pulse, Saw,
+Triangle - and Gate is easy to leave unticked. `$21` is Saw + Gate, `$11` is
+Triangle + Gate.
+
+**The trap:** when a patch has no wave table the fallback is `VAL_BEN_DEFWAVFM + 1`
+= `$21`, Saw + Gate, with ADSR 8/8/8/8. Those are also InsDesigner's defaults, so a
+saw patch left at the default envelope is *acoustically identical to no patch at
+all* - it cannot tell you whether patch loading works. Test with something that
+differs from the fallback; `simple4` uses Triangle for exactly this reason.
+
+`simple4.mma` confirms the chain works: `$C0 ch0 -> program 2` selects voice patch 2
+(`$11`, Gate + Triangle) and `$C0 ch12 -> program 0` selects sample patch 0, and both
+sound correctly. Voice and sample patches are indexed separately -
+`_benitoPrgChange` masks `#$3F` into `idxBenVPc0` for channels 0-11 and `#$1F` into
+`idxBenSPc0` for 12-15 - so program 0 means different things on the two sides.
+
+### Known bug: the delay command
+
+For a value below `$10`, `_benitoProcPWav` does `SEC / SBC #$10`, so Delay 1 becomes
+a comparison against 241 and Delay 15 against 255. Every delay is 241-255 pulses
+regardless of what was asked for. The intended encoding is not recorded anywhere, so
+this needs a decision before it can be fixed. Avoid Delay entries until then.
+
+## InsDesigner
+
+The patch bank editor, now at `tools/insdesigner/` rather than buried in `_OLD/`.
+Lazarus 4.4 at `G:\Lazarus`, needs `virtualtreeview_package`.
+
+    make tool          # -> tools/insdesigner/InsDesigner.exe
+    make clean-tool
+
+The archived copy under `_OLD/MIDI/tools/src` is left as it was.
+
+### Changes made
+
+**Any patch can be edited, not just the last one.** Tree nodes now carry their
+patch in `TTreeNode.Data`, and `TreeView1SelectionChanged` hands it to the new
+`TInsDesignerMainDMod.OpenPatch`, which releases the current frame and builds the
+right one for the patch type. Creating a patch no longer builds its own frame - it
+adds the node and selects it, so new and existing patches take exactly the same
+path.
+
+**New patches went under the wrong tree root.** `TreeView1.Items[]` is a flat index
+over *every* node, not just the roots. `Items[0]` is always the Voice root, but
+`Items[1]` is the second node in flat order - which becomes the first voice patch as
+soon as one exists, so sample patches were being parented under a voice patch. All
+six root references now use `Items.TopLvlItems[]`.
+
+**Wave table entries can be edited and deleted.** `TInsDesignerWaveForm` gained
+`LoadEntry`/`SaveEntry`, so the dialog can be populated from an existing entry and
+read back; add, edit and delete all share them. Double-click a row to edit, and the
+left-hand speed button (`SpeedButton1`, previously unwired) deletes. `Initialise`
+now sets `RootNodeCount`, without which a reopened patch showed an empty table.
+
+**Hex entry was broken.** The inline parser mapped `'A'` to 0 instead of 10, so any
+Right byte containing a hex letter was wrong. Replaced with `HexByte`.
+
+**New entries default to `$21`**, Saw + Gate - matching the synth's own fallback,
+since leaving GATE clear is the classic way to end up with a silent voice.
+
+### Still open
+
+- Deleting a wave entry does not adjust `$FF` jump targets, which are absolute
+  indices into the table.
+- The Delay combo offers `'0'`-`'F'` mapping to `$00`-`$0F`, but `$00` is end-of-table
+  to the synth, so Delay 0 is not a delay. Related to the delay bug above; both need
+  the intended encoding settled first.
+- Banks still cannot be saved or reloaded - a bank exists only until the app closes,
+  and `Attach to MID` is the only output.
+- `TPatch.Dirty` is never set, so the ` *` marker in the tree never appears.
+- Wave table entries are edited by double-clicking a row. An explicit edit
+  button beside the add and delete ones would be clearer, but it needs a glyph
+  adding to `ImgLstItems` first - the existing two use index 0 for add and 1 for
+  remove. There is room for a third button around Left=194 on the wave table
+  side of `FrameInsDesignerVoice`.
+
+## Pitch bend and vibrato
+
+Both run off one idea: a pitch offset in **256ths of a semitone**, signed, which
+everything contributes to and one routine turns into hardware. Bend, vibrato
+and - if it is ever wanted - portamento are then the same machinery with
+different sources.
+
+### No divide anywhere
+
+Worth being explicit, because it looks like it should need one. A pitch offset
+is *multiplicative* - `d` semitones scales the frequency by `2^(d/12)` - so the
+whole path is multiplies, and the math unit's multiply is always ready.
+
+Better still, the expensive part is already done. `_benitoCalcSIDFreq` runs once
+at init and fills `valBenSFq0` with the SID register for every note, so **whole
+semitones of bend cost nothing but an index**. Only the fraction between two
+semitones needs arithmetic:
+
+    bfrq = valBenSFq0[key + s] * (1 + valBenFrT0[f])
+
+where `s` is the offset's high byte and `f` its low byte. Shifting the offset
+arithmetically floors it, which is exactly what leaves `f` positive on a
+downward bend.
+
+`valBenFrL0`/`valBenFrH0` hold `round((2^(f/3072) - 1) * 65536)` - the amount
+*above* 1.0, so it fits in 16 bits and the multiply yields the delta rather than
+the whole ratio, saving an add of the base back in.
+
+A consequence worth knowing: a bend of exactly N semitones lands on precisely
+the register a plain note-on N semitones up would use. Verified over the whole
+table.
+
+### Where the work happens
+
+The pulse loop is the thing to keep cheap, so nothing that can be hoisted out of
+it stays in it.
+
+| When | What | Cost |
+|---|---|---|
+| Bend event, or RPN 0 changing the range | `_benitoPBUpdate` derives the offset and re-seats `bfrq` | 2 multiplies, event rate |
+| Note on | `_benitoCalcBFrq` seats `bfrq` through the standing bend | 1 multiply |
+| CC 1 | `mfac = depth * 30`, by shifts | no multiply |
+| Every pulse | `_benitoStepLFO`, once for the whole synth | table lookup |
+| Every pulse, per voice | `_benitoApplyVib` | 2 multiplies, **only if `mfac` is non-zero** |
+
+So a voice the mod wheel has not touched costs one load and a branch per pulse.
+A bend that is standing still costs nothing at all per pulse - it was folded
+into `bfrq` when the event arrived. That is why `bfrq` exists as its own field
+rather than being read back: the SID is write only, and the vibrato has to swing
+around something that survives the swing.
+
+### Bend range comes from RPN 0
+
+CC 101 / CC 100 select the RPN, CC 6 carries the value. Default is +/- 2
+semitones, clamped to VAL_BEN_PBRNGMAX. The cents in CC 38 are ignored - whole
+semitones is what sequencers actually send. Both RPN bytes start at 127 (RPN
+Null) so a stray data entry does nothing.
+
+Supporting this rather than hardcoding a wider range is what makes the DAW's
+bend display match what is heard; a SID-style +/- 7 is then just something the
+file asks for.
+
+    offset = (raw - 8192) * range / 32
+
+which at full deflection with range 2 gives 512 - exactly two semitones, and the
+32 is a shift. The upward half reaches 511 rather than 512 because 14 bit bend
+is asymmetric about 8192; that is standard and correct.
+
+### Vibrato
+
+Full mod wheel is 50 cents either way. Over a span that small
+`2^(c/1200)` sits within a cent of `1 + c * ln2 / 1200`, so the vibrato is
+linear and needs no table:
+
+    delta = bfrq * |lfo| * mfac / 2^24
+    mfac  = depth * 30
+
+30 being `round(2^32 * 0.028876 / 127^2 / 256)`. The math unit is unsigned, so
+the LFO's sign is carried separately in `valBenLFOS0` and decides add or
+subtract.
+
+One LFO for the whole synth, not one per voice. It is cheaper - the quadrant
+folding is paid once a pulse instead of once a voice - and voices wobbling
+together is the more usual sound anyway. It reuses `valBenSinT0`, the quarter
+sine the pan already needed: bit 8 of the phase index picks the half and so the
+sign, bit 7 picks the quarter within it, and the second quarter of each half is
+the first one read backwards.
+
+### The LFO must not be tempo locked
+
+This is the trap. The wave table steps on `valBenPP64` and **should** stay tied
+to the beat - tracker-style patch stepping is musically part of the rhythm.
+Vibrato is the opposite: it has a speed in Hz, and a fixed step per pulse would
+make it twenty times faster at 960 PPQN than at 48, and faster again with tempo.
+
+So `benitoSetLFORate` rebuilds the phase increment from the microseconds per
+pulse, and `reneSetTimer` calls it wherever it sets the CIA:
+
+    inc = us_per_pulse * 5.5 * 65536 / 1000000
+
+Measured out of the model: 5.499 Hz at 48 PPQN, 5.499 at 96, 5.477 at 960, and
+5.478 at 200bpm/960 - flat across both, which is the point.
+
+### Verified on hardware
+
+- `bend1` / `bend2` - a C4 on channel 0 swept the full wheel against fixed C3
+  reference notes on channel 12. `bend2` sets range 7 through RPN 0, so the
+  sweep runs F3 to just under G4. The DAW sends the RPN pair, CC 6 and CC 38
+  but no RPN Null afterwards, which leaves RPN 0 selected for the rest of the
+  file - harmless here, a hazard only if something later sends CC 6 on that
+  channel.
+- `mod1` - one C4 held eight seconds with CC 1 swept 0 to 127 to 0 across 199
+  events, at 96 PPQN. Peak swing is 98 cents peak to peak, about 44 cycles
+  over the note.
+- `mod2` - the same at **480 PPQN**, which is the axis a tempo locked LFO fails
+  hardest on. Indistinguishable by ear from `mod1`, as the model predicted:
+  5.499 Hz against 5.491 Hz.
+
+The rate droops very slightly at high PPQN because the phase increment
+truncates to a whole 16 bit number - 187 rather than 187.7 at 960 PPQN, so
+0.4% flat. Known and inaudible.
+
+### Accuracy
+
+`doc/bendcheck.py` models the integer arithmetic register window for register
+window against the ideal, reading the tables straight out of `benito.s` the way
+`patchcheck.py` does.
+
+- Fraction table: worst 0.013 cents from `2^(f/3072)`; the step itself is 0.39
+  cents.
+- The bend arithmetic in isolation: within **0.94 LSB** of exactly scaling the
+  base entry, across every key and every offset.
+- End to end it reaches 2 LSB, the second one being the note table's own
+  truncation in `_benitoCalcSIDFreq` - pre-existing, not added here.
+- In cents that is dominated by wherever the bend *lands*, not where it starts,
+  because the SID register is coarse low down: one LSB is 0.40 cents at C-4 but
+  3.2 cents at C-1 and 6.5 cents an octave below that. A wide downward bend into
+  the bottom octave is therefore steppy by nature.
+- CC 1 at 127 gives 49.2 cents of the intended 50. CC 1 at 1 moves nothing at
+  C-4, because 0.39 cents is below one register LSB there.
+
+### Not done
+
+Pitch bend on the sample channels. `_benitoPBUpdate` stores the offset for all
+sixteen channels but only re-seats channels 0-11. A DAC channel would have to
+redo `_benitoCalcSmpRate` - the fractional note folds in the same way, as
+`NF[note + s] * frac[f]`, so the same table serves - and would need its base
+rate kept somewhere for the vibrato to swing around, the way `bfrq` is for the
+SIDs.
+
+## Velocity and sustain
+
+SID sustain is a **ceiling**, not a level: once the note is gated the envelope
+can fall to it but can never rise above it, and raising the register mid-note
+does nothing. Everything about how velocity and expression are handled follows
+from that.
+
+So velocity scales the patch's own sustain **down** rather than replacing it:
+
+    sus = patch_sus * (vel + 1) / 128
+
+The `+ 1` is what makes velocity 127 hand back the patch value exactly; a plain
+`/ 127` would round it down a step. Verified over every patch value and every
+velocity: full velocity is always exact, the result never rounds up, and it is
+monotonic in velocity.
+
+Replacing the patch value outright was the other option and was not taken. It
+would make sustain the one part of a patch InsDesigner could not actually set,
+and a full velocity note would always be sustain 15 - no decay at all - which
+is not what most patches want.
+
+**This changes how the existing tests sound.** They all play at velocity 100,
+so a patch sustain of 8 now seats at 6, and 15 seats at 11. That is correct
+behaviour, not a regression, but it is why simple2 onwards will not sound
+identical to the recordings taken before it.
+
+**`vel1` and `vel2` are weak tests and want rebuilding with longer notes.**
+Their notes are one beat, and with attack 8 and decay 8 that leaves only about a
+tenth of a second actually sitting at the sustain level - which is the only part
+velocity moves. Two beat notes would make the difference plain. Velocity does
+not change how loud a note *starts*, and cannot: sustain is a ceiling the
+envelope falls to, never a level it is set at.
+
+The seated value is kept per channel in `BEN_SCHN_DATA::vsus`, because
+expression has to have something to drop *from* - it can only pull the sustain
+below where velocity put it, for the same reason velocity only pulls it below
+the patch.
+
+### Expression, CC 11
+
+The same scaling again, applied to what velocity seated:
+
+    sounding = vsus * (expr + 1) / 128
+
+Expression is channel state and persists across notes, so it is applied at note
+on too - a note arriving while the fader is down starts down. It always scales
+`vsus` and never the previous result, so repeated messages do not compound.
+
+**It can pull a sounding note down but never lift it back.** That is the
+hardware, not a policy: the SID envelope generator only ever falls toward the
+sustain level, so writing a higher sustain part way through a note does nothing
+audible. Rather than write it and let the register disagree with what is
+sounding, a rise is refused outright and the shadow left alone:
+
+| CC 11 | target | what happens | sounding |
+|---|---|---|---|
+| 64 | 7 | applied | 7 |
+| 96 | 11 | refused | 7 |
+| 32 | 3 | applied | 3 |
+| 127 | 15 | refused | 3 |
+
+A note off and a fresh note on re-seat from velocity, so the ratchet only ever
+lasts for the note it started in.
+
+`BEN_SCHN_DATA::csr` holds the sustain/release byte as last written. SID
+registers are write only, so it is the only way to know what is standing there
+- both to refuse the rise and to keep the release nibble when rewriting.
+
+Verified at full expression being an exact no-op at every velocity and patch
+value, and never rounding up, and on hardware by `expr1` to `expr3`.
+
+One thing that is easy to get backwards: the **latch is unconditional**, only
+the hardware write is refused. `valBenExpr0` is stored on every CC 11 before
+the comparison, so the ratchet dies with the note but the fader position
+survives it - a note started after an ignored upward sweep comes in at the new
+high value, not at the ratcheted-down one.
+
+## Channel mode messages
+
+Per channel, as the MIDI spec has them - a sequencer emits them on every
+channel it used.
+
+| CC | | what Rene does |
+|---|---|---|
+| 120 | All Sound Off | stops the oscillator dead through the SID TEST bit |
+| 121 | Reset All Controllers | resets the controllers, leaves notes sounding |
+| 122 | Local Control | ignored |
+| 123-127 | All Notes Off | clears GATE, so the release phase runs |
+
+124 to 127 are the omni/mono/poly switches; the spec says they imply All Notes
+Off too, so they land in the same place.
+
+The difference between 120 and 123 is the audible one. **123 releases** - the
+note fades out over its release time, which is what a sequencer stopping
+mid-phrase should sound like. **120 stops dead** - TEST holds the oscillator
+and the envelope where they stand, and a later note on writes a fresh control
+byte which lifts it again. On the four sample channels there is no release
+phase, so both come to the same thing.
+
+Neither matches against the sounding key the way a note off does. Not having to
+know what is sounding is the whole point of them.
+
+**120 and 123 verified** on hardware by `alloff1` - a long note cut by 123, a
+second long note cut by 120, and a third note afterwards. The two cuts sound
+audibly different, which is the discriminating result, and the third note
+proves the voice recovers from TEST.
+
+**121 verified too**, in the same file. It is the odd one out - it changes no
+note, so the only way to hear it is to move a controller first and listen for
+the snap back. `alloff1` sets the mod wheel to 127 before the note on so the
+note starts wobbling, bends to full deflection, pulls expression to 64, then
+sends the 121: the vibrato stops and the pitch lands dead still on the unbent
+note.
+
+Expression is the part that looks wrong and is not. At velocity 100 a patch
+sustain of 15 seats at 11, and expression 64 pulls that to 5 - where it stays
+through the reset, because the SID envelope cannot climb back to a higher
+sustain. Only the bend and the vibrato come back.
+
+Rene ignores the data byte on all of these. `alloff1` sends 123 with values 125,
+0 and 2, and all three act. That is the usual lenient reading; the spec asks for
+zero but nothing sensible refuses on it.
+
+Most sequencers do not expose 120/121/123 as named controllers; they sit behind
+a panic button, so a test file wants them entered as raw CC numbers.
+
+CC 121 leaves channel volume and pan alone - the spec excludes them, and on the
+DAC channels they are the only thing holding the mix together. It does re-centre
+the bend and zero the mod wheel, in that order, so the note lands on its unbent
+pitch rather than wherever the last vibrato swing left it. Expression going back
+to 127 does **not** lift a sounding note; that is the ratchet working, not an
+oversight.
+
+## The sustain pedal
+
+CC 64, 64 and up meaning down. `valBenPedal0` holds it per channel.
+
+A note off arriving while the pedal is down clears the key as usual - the note
+is logically over and a new one may take the voice - but does **not** clear
+GATE. `BEN_SCHN_DATA::hold` is then the only record that the voice is still
+sounding, since the key has gone. Lifting the pedal clears GATE and the release
+finally runs.
+
+`_benitoPedalUp` does that, and Reset All Controllers calls it too, as the spec
+asks.
+
+**The pedal cannot hold two notes on one channel.** A note on clears `hold` and
+takes the voice, so playing into a held note replaces it rather than adding to
+it. That is the channel being monophonic, not the pedal being wrong, and it is
+the single clearest argument for the voice allocation pool in the Later
+section - a sustain pedal is exactly the thing that makes the limitation
+obvious.
+
+Lifting a pedal that is holding nothing does nothing, and so does lifting one
+while the key is still down; only a note off that the pedal actually caught
+leaves anything to release.
+
+Verified on hardware by `sus1`, in three parts:
+
+- Note on, pedal down, note off, a **1.5 second gap**, pedal up. The gap is the
+  point - without it a held note cannot be told from a slow release.
+- Pedal down and up again while the key is still down, so nothing was ever
+  caught and the lift does nothing. The note off that follows releases
+  normally, which also covers a plain note off after a pedal cycle.
+- A note off and the next note on landing on the **same tick** with the pedal
+  down: the first note is caught and then immediately replaced. Correct, but it
+  sounds like ordinary monophonic behaviour, so it confirms nothing breaks
+  rather than proving anything on its own - no stuck voice, no lost note off,
+  and a normal release afterwards.
+
+## Channels and voices are different things
+
+They used to be the same thing, because the mapping was 1:1 and hardcoded:
+`BEN_SCHN_DATA` was indexed by MIDI channel *and* was the voice record. That
+fusion is what `CMP #$0C` was, in a dozen places.
+
+Now:
+
+- **`BEN_SVCE_DATA`** and **`BEN_DVCE_DATA`** hold what is *sounding* - key,
+  gate shadow, `bfrq`, `csr`, `hold`, wave table position. Twelve and four of
+  them.
+- **Per channel arrays** hold what a channel is *asking for* - bend, expression,
+  mod depth, pedal, patch, volume, pan. Sixteen entries each.
+
+Per field arrays rather than records, on **both** sides: `LDA valBenVKey0, X`
+with the voice already in `.X` beats setting up a pointer for indirect
+addressing, and it means there is no table of record addresses to carry either.
+`idxBenSVc0` and `idxBenDVc0` are gone entirely.
+
+Sixteen bit fields are split low and high - `valBenVBfqL0` / `valBenVBfqH0` -
+the way `valBenNFL0` and `valBenNFH0` already were, so one `.X` serves
+everything and nothing has to be doubled.
+
+The conversion saved 285 bytes and made several routines markedly shorter.
+`_benitoProcPWav` is the clearest case: "step the wave table index and clear its
+counter" went from nine instructions through a pointer to `INC valBenVWti0, X`
+and two more.
+
+The voice index needs somewhere stable across `_benitoProcPWav`, which uses the
+`valBenTmp` slots as scratch - hence `valBenCurVc`, named rather than being
+another anonymous temp. Parking it in `valBenTmp0` was a real bug caught in
+review during the conversion.
+
+### The map, and the reverse
+
+`valBenChDev0` and `valBenChVce0` say which device each channel drives and which
+of its voices. **`_benitoChanDev` is the only code that knows this** - everything
+else asks it. The M65D chunk replaces the table contents and nothing else has to
+change.
+
+`_benitoBindVoices` fills in the reverse - each voice's `chan` - because
+`benitoPulse` walks *voices* and has to find the channel state for whatever it
+is playing. A voice no channel claims is left at `$FF` and never sounds.
+
+The runtime carries a device class and a **flat** voice index 0-11, because
+`valBenSBA0` is already flat across all four chips. The chunk's chip-plus-voice
+encoding folds into that when it loads.
+
+### Why bother, when the mapping has not changed
+
+Because POLY *is* voice allocation. One channel driving several voices is
+impossible while the channel and the voice are the same record. Doing this split
+now means the allocation pool nearly falls out of it later, instead of the same
+surgery happening twice.
+
+It also means a program change part way through a note still changes the sound,
+exactly as it always did - the wave table reads the patch from the channel every
+pulse rather than from a copy taken at note on.
+
+### Bad maps stop at the accessor
+
+`_benitoChanDev` bounds checks the voice index against its device's voice count
+and reports "drives nothing" if it is out of range.
+
+The synth validates nothing else about a map, deliberately, but that stops short
+of writing outside the arrays: the voice index reaches array indexing in a dozen
+routines, so a map pointing off the end has to fail in the one place they all go
+through.
+
+### Verified
+
+The mapping did not change, so the test is that nothing changed audibly.
+`simple3`, `simple4`, `simple5`, `bend2`, `mod1`, `vol1` and `pan1` all came
+back correct, and the whole set again after the per field array conversion.
+
+Those were chosen because the failure modes here are gross rather than subtle,
+which matters when the reference is memory:
+
+| broken | sounds like | caught by |
+|---|---|---|
+| patch pointer lost | every SID note falls to the default patch - plain pulse | simple3, simple4 |
+| voice index wrong | notes on the wrong voice, chords colliding | simple5 |
+| back-pointer wrong | no vibrato at all, or no bend | mod1, bend2 |
+| volume and pan move wrong | DAC levels wrong or everything centred | pan1, vol1 |
+
+One real bug was caught in review rather than on hardware: `_benitoChanSilence`
+indexed `valBenMFac0` with the raw channel instead of doubling it for a word
+array, which would have corrupted a neighbouring channel's mod depth on an all
+notes off. Worth remembering as the class of mistake this refactor invites -
+every new array access wants checking for byte against word indexing.
+
+## Tempo timing
+
+`reneCalcTimer` turns the tempo meta-event into microseconds per pulse
+(`valRenMSPP` = tempo / PPQN), then `reneSetTimer` turns that into a CIA count.
+The CIA counts **cycles, not microseconds**, so
+
+    ticks = microseconds * clock / 1000000
+
+Both steps round rather than truncate. The dropped remainder is a larger share of a
+smaller us-per-pulse, so truncation drifts *more* at high PPQN - the opposite of what
+finer resolution suggests - and 960 PPQN is a common DAW default.
+
+The factor is taken as a **16.16 slice** of the divider's 32.32 quotient (`$D76A`
+through `$D76D`), not the fraction alone, because it is above 1 on NTSC (1.02) and
+below it on PAL (0.985). The product is then `ticks * 2^16`, so bytes 2-5 of the
+multiplier output are read back and bit 7 of `$D779` decides the rounding.
+
+Measured against the ideal: within 0.05% at 120bpm on both PAL and NTSC, worst case
+0.33% across 40-240bpm at every PPQN, the residual being the 1us quantisation of
+`valRenMSPP` itself.
+
+### The CIA is not clocked at the SID rate
+
+This is the confusing part, and it cost a wrong "fix" before it was measured
+properly. Both of these are true at once:
+
+- **1020000 is correct as the SID clock.** `_benitoCalcSIDFreq` uses it as a
+  frequency in Hz, and a SID voice beaten against a DAC sample confirms it - were it
+  really 980392, every SID note would sit 68.6 cents flat.
+- **The CIA wants the reciprocal.** The factor that measures correct for the timer
+  is `1000000 / VAL_BEN_CNT...`, which on NTSC is 0.980392. So the CIAs tick near
+  **980kHz** while the SIDs run at **1020000Hz**. They are different rates.
+
+One constant serves both, through reciprocal formulas. **Do not "correct" the timer
+to `clock / 1000000`** - that reads like the obviously right conversion for a counter
+that ticks in cycles, and it is wrong. Doing so ran 3.9% slow, which measured as a
+full beat adrift by bar 7 of `simple2` against the DAW.
+
+### Fixed 2026-08-31
+
+The **PAL** path was broken: the code kept only the *fractional* part of the divide.
+On NTSC `1000000 / 1020000` is 0.980392, below 1, so the fraction was the whole value
+and the answer was right. On PAL `1000000 / 985248` is 1.014973 and the fraction
+alone is 0.014973 - PAL was roughly **66x too fast** and cannot ever have worked.
+Taking a 16.16 slice instead handles both. NTSC behaviour is unchanged to within
+0.0015%.
+
+Rounding was added at the same time, in both `reneCalcTimer` and `reneSetTimer`.
+
+### Measured
+
+`simple2` (96 PPQN, 120bpm, 4/4) held sync against the DAW over its full ~17 bars,
+34 seconds. Two things follow. The reciprocal factor is confirmed to roughly +/-0.4%
+- a 1/16 beat slip over that span would be about 0.37% - putting the CIA tick rate
+near 977-984kHz, comfortably clear of both 1000000 and the SID's 1020000. And the
+drift is not merely small but *not accumulating*, which rules out missed events or
+IRQ overrun as well as a wrong constant.
+
+Still unmeasured: PAL, which has no hardware here to test on, and a long run at 960
+PPQN where the rounding matters most.
+
+## DAC channel level and pan
+
+Each audio DMA channel has two volume registers: its **own side** at
+`$D729 + channel * 16`, and the **opposite side** at `$D71C + channel`.
+
+    CC 7   sets the channel volume   (BEN_DCHN_DATA::vol)
+    CC 10  sets the pan              (BEN_DCHN_DATA::pan, 64 = centre)
+
+`_benitoSetDACLvl` recomputes both registers from those two values on a note
+on, on either CC, and at init:
+
+    gain = (vol * valBenSinT0[amount]) >> 7
+
+`valBenSinT0` is a quarter sine, so the pan is **constant power** - a sweep holds
+level within 0.05dB instead of dipping 3dB across centre. Because
+`cos(x) = sin(127 - x)` one 128 byte table serves both sides, and it sits in front
+of the multiply that was already there, so the cost is the table plus two indexed
+loads and no extra arithmetic. The lookup goes through `.Y`; `.X` holds the channel
+throughout and is needed for `valBenDSid0` and `$D71C`.
+
+The `>> 7` divides by 128 where 127 is meant, worth about 0.8% - well inside a
+single register step. Both inputs are masked to 7 bits, so a malformed CC cannot
+push a register into the range where the hardware misbehaves.
+
+Only the MSB controllers are handled. MIDI does define CC 42 as the pan LSB and
+CC 39 as the volume LSB, but nothing sends them and the extra resolution has
+nowhere to go.
+
+### Levels and the L, L, R, R wiring
+
+The DAC channels are wired **L, L, R, R**. The Amiga convention would be
+**L, R, R, L**, and the opposite-side volume register is how that gets corrected.
+
+`valBenDSid0` records the wiring and `valBenDPan0` the power-on pan. Because the
+code decides which register is "own" from the wiring table, **a panned channel
+lands in the same place regardless of how it is wired** - pan 0 is hard left on
+every channel. The wiring only shows through when nothing sets a pan.
+
+The power-on default is centre on all four, which is the General MIDI default and
+makes the wiring invisible. Setting `valBenDPan0` to `$00, $7F, $7F, $00` gives
+Amiga style hard panning instead. Note this **changes previous behaviour**: DAC
+channels used to sit hard on their wired side at volume 64.
+
+**Register range.** The volume registers take up to `$FF`, but anything much above
+`$7F` misbehaves on the MEGA65, and `$40` is the Amiga nominal maximum. The
+arithmetic tops out at 126 with volume at 127, and at 63 with the default volume
+of 64.
+
+### SID output assignment - resolved
+
+The four SIDs are wired **R, R, L, L**, which is why MIDI channel 0 comes out
+on the right. Nothing is broken; the assignment is simply not the L, R, L, R
+that was assumed, and not the Amiga-like arrangement anyone would expect.
+
+Unlike the DAC channels, there is no per-channel "other side" volume to correct
+it with - `$D71C` has no SID equivalent. **Panning the SIDs means going through
+the mixer coefficients**, which is a bigger job and is deliberately left for
+later.
+
+The MEGA65 mixer sums nine sources at 16 bit, and its clipping had to be
+reworked into saturation during development. Treat it as territory to enter
+deliberately rather than in passing.
+
+This is also why `_benitoCCChange` still only touches the first chip's filter.
+The per-chip lookup is worth writing when the device config chunk arrives, since
+that chunk is what makes the channel-to-chip mapping configurable - building it
+twice would be waste.
