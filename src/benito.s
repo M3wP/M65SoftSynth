@@ -96,6 +96,7 @@ VAL_BEN_MAXMIDIN	=	106
 ;How much hardware there is.  MIDI always has sixteen channels; how
 ;many of them reach anything is what the channel map decides.
 VAL_BEN_NUMSVCE		=	12		;SID voices, three per chip
+VAL_BEN_NUMSCHP		=	4		;the SID chips themselves
 VAL_BEN_NUMDVCE		=	4		;audio DMA channels
 VAL_BEN_NUMMCHN		=	16		;MIDI channels
 
@@ -600,6 +601,52 @@ valBenSBA0:
 	.word		$D460
 	.word		$D467
 	.word		$D46E
+
+;The filter register base of each chip - $D415 and up: cutoff low,
+;cutoff high, resonance and routing, then mode and master volume.
+valBenFBA0:
+	.word		$D415
+	.word		$D435
+	.word		$D455
+	.word		$D475
+
+;Which chip each voice is on, and which bit routes it into that chip's
+;filter.  Both are a divide and a modulo by three that nothing should
+;have to do at run time.
+valBenVChp0:
+	.byte		$00, $00, $00, $01, $01, $01
+	.byte		$02, $02, $02, $03, $03, $03
+
+valBenVBit0:
+	.byte		$01, $02, $04, $01, $02, $04
+	.byte		$01, $02, $04, $01, $02, $04
+
+;Shadows of $D417 and $D418, which are write only like the rest of the
+;SID.  Resonance and routing share one register, mode and master volume
+;the other, so neither can be written without knowing what is already
+;in the half being kept.
+valBenFRes0:
+	.repeat	VAL_BEN_NUMSCHP
+	.byte		$00
+	.endrepeat
+
+valBenFMod0:
+	.repeat	VAL_BEN_NUMSCHP
+	.byte		$0F
+	.endrepeat
+
+;The cutoff controller, kept per chip as the two halves arrive.  The
+;LSB has to be remembered because an MSB on its own has to rebuild the
+;whole value, and the MSB because an LSB refining it has to.
+valBenFCMS0:
+	.repeat	VAL_BEN_NUMSCHP
+	.byte		$00
+	.endrepeat
+
+valBenFCLS0:
+	.repeat	VAL_BEN_NUMSCHP
+	.byte		$00
+	.endrepeat
 
 
 valBenSFq0:
@@ -1730,22 +1777,42 @@ _benitoCCChange:
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
-;	Only the filter cutoff, and only on the first chip.  The per chip
-;	lookup waits for the device map chunk, which is what makes the
-;	channel to chip mapping configurable in the first place.
-		LDA	valBenCurCh
-		BNE	@exit
-
+;	The filter is CHIP state - one cutoff, one resonance and one mode
+;	for all three voices - so a channel sets the filter of whichever
+;	chip its own voices sit on.  Two channels sharing a chip share
+;	its filter and the last write wins, which is the hardware showing
+;	through rather than being hidden.
 		LDA	valBenBuf0 + 1
+
+;	Cutoff MSB.  CC 74 is what a DAW calls brightness; CC 16 is
+;	General Purpose 1, whose defined LSB partner is CC 48, so a
+;	sequencer emitting a proper 14 bit pair lands here too.
 		CMP	#$4A
+		BEQ	@fcutms
+
+		CMP	#$10
+		BNE	@tstfcls
+
+@fcutms:
+		JMP	_benitoFCutMS
+
+@tstfcls:
+		CMP	#$30
+		BNE	@tstfres
+
+		JMP	_benitoFCutLS
+
+@tstfres:
+		CMP	#$47
+		BNE	@tstfmod
+
+		JMP	_benitoFRes
+
+@tstfmod:
+		CMP	#$46
 		BNE	@exit
 
-		LDA	#$00
-		STA	$D415
-
-		LDA	valBenBuf0 + 2
-		ASL
-		STA	$D416
+		JMP	_benitoFMode
 
 @exit:
 		RTS
@@ -3109,8 +3176,264 @@ _benitoResetCtrl:
 
 
 ;-----------------------------------------------------------
+_benitoFBase:
+;-----------------------------------------------------------
+;	The chip the current channel's filter belongs to, in .X, with
+;	its register base in ptrBenitoB32.  Carry set if the channel
+;	does not drive a SID voice at all.
+;
+;	It is the chip of the voice the MAP names, not of whatever voice
+;	a POLY channel happens to be using - the filter has to stay
+;	where the user put it while the notes move around underneath.
+
+		LDY	valBenCurCh
+		LDA	valBenChVce0, Y
+		CMP	#VAL_BEN_NUMSVCE
+		BCS	@fail
+
+		TAY
+		LDA	valBenVChp0, Y
+		TAX
+
+		ASL
+		TAY
+
+		LDA	valBenFBA0, Y
+		STA	ptrBenitoB32
+		LDA	valBenFBA0 + 1, Y
+		STA	ptrBenitoB32 + 1
+
+		CLC
+		RTS
+
+@fail:
+		SEC
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoFCutMS:
+;-----------------------------------------------------------
+;	Cutoff, high half.  Receiving an MSB zeroes the LSB, which is
+;	the MIDI convention and is what makes a lone CC 74 behave
+;	exactly as it did before any of this: 128 steps, evenly spread
+;	across the range, and no stale fine value hiding underneath.
+
+		JSR	_benitoFBase
+		BCS	@exit
+
+		LDA	valBenBuf0 + 2
+		AND	#$7F
+		STA	valBenFCMS0, X
+
+		LDA	#$00
+		STA	valBenFCLS0, X
+
+		JMP	_benitoFCutWr
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoFCutLS:
+;-----------------------------------------------------------
+;	Cutoff, low half.  Sent after the MSB, it fills in the fifteen
+;	steps between two of the MSB's - which is the difference between
+;	128 positions and all 2048 the chip has, and the difference
+;	between a resonant sweep that steps and one that glides.
+
+		JSR	_benitoFBase
+		BCS	@exit
+
+		LDA	valBenBuf0 + 2
+		AND	#$7F
+		STA	valBenFCLS0, X
+
+		JMP	_benitoFCutWr
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoFCutWr:
+;-----------------------------------------------------------
+;	Put the 14 bit controller value into the cutoff register.  .X is
+;	the chip and ptrBenitoB32 its register base.
+;
+;	The cutoff is ELEVEN bits: three in FC LOW and eight in FC HIGH.
+;	Fourteen of controller is more than enough to reach all 2048 of
+;	them, so the value is shifted down and the bottom three bits of
+;	it fall off the end.
+;
+;		fc      = msb * 16 + lsb / 8		11 bits
+;		FC LOW  = (lsb >> 3) & 7		 3 of them
+;		FC HIGH = (msb << 1) | (lsb >> 6)	 8 of them
+;
+;	Seven bits alone reaches 128 of the 2048, evenly spread - which
+;	is why a resonant sweep on CC 74 by itself steps, and why the
+;	low byte exists.
+
+		LDA	valBenFCLS0, X
+		LSR
+		LSR
+		LSR
+		AND	#$07
+
+		LDY	#$00
+		STA	(ptrBenitoB32), Y
+
+;	Bit 6 of the LSB is the one that carries into FC HIGH
+		LDA	valBenFCLS0, X
+		ASL
+		ASL
+		LDA	#$00
+		ROL
+		STA	valBenTmp0
+
+		LDA	valBenFCMS0, X
+		ASL
+		ORA	valBenTmp0
+
+		INY
+		STA	(ptrBenitoB32), Y
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoFRes:
+;-----------------------------------------------------------
+;	CC 71, resonance.  Four bits in the high nibble of $D417, with
+;	the routing bits in the low nibble left where they were.
+;
+;	Seven bits of controller onto four of resonance is plenty - the
+;	chip has sixteen settings and no amount of MIDI resolution will
+;	find a seventeenth.
+
+		JSR	_benitoFBase
+		BCS	@exit
+
+		LDA	valBenFRes0, X
+		AND	#$0F
+		STA	valBenTmp0
+
+		LDA	valBenBuf0 + 2
+		AND	#$78
+		ASL
+		ORA	valBenTmp0
+		STA	valBenFRes0, X
+
+		LDY	#$02
+		STA	(ptrBenitoB32), Y
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoFMode:
+;-----------------------------------------------------------
+;	CC 70, filter mode and routing together - on the SID they are
+;	one decision, because a voice is either filtered or it is not
+;	and the chip has a single mode for all of it.
+;
+;		0	off - this channel's voices bypass the filter
+;		1	low pass
+;		2	band pass
+;		4	high pass
+;		5	notch, low and high at once
+;
+;	Those numbers are not arbitrary: the low three bits of the value
+;	ARE bits 4 to 6 of $D418, shifted into place and no more.
+
+		JSR	_benitoFBase
+		BCS	@exit
+
+		STX	valBenTmp2
+
+		LDA	valBenBuf0 + 2
+		AND	#$07
+		STA	valBenTmp1
+
+;	Zero unroutes without disturbing the mode, so a channel can drop
+;	out of the filter and come back to the same one
+		BEQ	@route
+
+		ASL
+		ASL
+		ASL
+		ASL
+		STA	valBenTmp0
+
+		LDA	valBenFMod0, X
+		AND	#$0F
+		ORA	valBenTmp0
+		STA	valBenFMod0, X
+
+		LDY	#$03
+		STA	(ptrBenitoB32), Y
+
+@route:
+;	Only the voices on this chip.  A WIDE channel spanning two of
+;	them filters the half that lives where its map points and leaves
+;	the rest alone - there is no second filter to put them through.
+		LDX	#$FF
+@loop0:
+		JSR	_benitoNextVoice
+		BCS	@write
+
+		LDY	valBenVChp0, X
+		CPY	valBenTmp2
+		BNE	@loop0
+
+		LDY	valBenTmp2
+
+		LDA	valBenTmp1
+		BEQ	@clear
+
+		LDA	valBenFRes0, Y
+		ORA	valBenVBit0, X
+		STA	valBenFRes0, Y
+
+		JMP	@loop0
+
+@clear:
+		LDA	valBenVBit0, X
+		EOR	#$FF
+		AND	valBenFRes0, Y
+		STA	valBenFRes0, Y
+
+		JMP	@loop0
+
+@write:
+		LDY	valBenTmp2
+		LDA	valBenFRes0, Y
+
+		LDY	#$02
+		STA	(ptrBenitoB32), Y
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
 _benitoInitSIDs:
 ;-----------------------------------------------------------
+;	The filter shadows have to match what @loop1 writes below -
+;	no resonance, nothing routed, full master volume, no cutoff.
+		LDX	#(VAL_BEN_NUMSCHP - 1)
+@loopf:
+		LDA	#$00
+		STA	valBenFRes0, X
+		STA	valBenFCMS0, X
+		STA	valBenFCLS0, X
+		LDA	#$0F
+		STA	valBenFMod0, X
+		DEX
+		BPL	@loopf
+
 		LDZ	#$02
 		LDX	#$00
 @loop0:
