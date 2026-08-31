@@ -54,6 +54,18 @@
 > the whole rate calculation redone rather than a register rewritten.
 >
 > The IRQ screen output is scaffolding and is now off behind DEF_RENE_IRQDBG.
+> The border is not: black between entries, white while the handler works, and
+> RED from the first time an entry ran long enough that the next tick was
+> already waiting. Sticky, because one late tick is too quick to see. When it
+> is late the missed tick is taken inside the same entry rather than lost -
+> reading $DC0D is what clears the CIA flag, so noticing a late tick and
+> leaving it would DROP it, and a player that drops ticks drops notes.
+>
+> TIMING BUG, fixed 2026-09-01: the tick that processed events did not count
+> down toward the next one, so every event GROUP cost an extra tick. One group
+> a beat is under a percent and invisible, which is why it survived the tempo
+> test against a DAW over 17 bars. A 14 bit filter sweep sends a group every
+> three ticks, and demo1's solo ran 36% slow.
 >
 > InsDesigner moved to `tools/insdesigner/` and gained patch editing and wave
 > table editing. Tested and working.

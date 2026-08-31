@@ -197,7 +197,15 @@ flgRenLoad:
 	.byte		$00
 flgRenRsrt:
 	.byte		$00
-flgRenDidE:
+;Set, and left set, the first time an IRQ entry runs long enough that
+;the next one is already waiting.  Sticky on purpose: it is the single
+;late tick that matters and it is far too quick to see.
+flgRenLate:
+	.byte		$00
+
+;How many ticks one IRQ entry may take while catching up before it
+;gives up and lets the CIA hold the rest.
+cntRenCatch:
 	.byte		$00
 
 cntRenTick:
@@ -385,6 +393,11 @@ main:
 		LDA	flgRenPlay
 		EOR	#$01
 		STA	flgRenPlay
+
+;	A fresh run gets a fresh verdict on whether it kept up
+		LDA	#$00
+		STA	flgRenLate
+
 		CLI
 
 		JMP	@update
@@ -1764,8 +1777,8 @@ plyrIRQ:
 		ORA	#$80
 		STA	flgRenPlay
 
-		LDA	#$00
-		STA	flgRenDidE
+		LDA	#$04
+		STA	cntRenCatch
 
 @loop0:
 		LDA	cntRenNEvt
@@ -1778,9 +1791,6 @@ plyrIRQ:
 		JSR	handleEvent
 		BCS	@fail0
 
-		LDA	#$01
-		STA	flgRenDidE
-
 		LDA	flgRenRsrt
 		BNE	@finish
 
@@ -1792,9 +1802,14 @@ plyrIRQ:
 		JMP	@loop0
 
 @update0:
-		LDA	flgRenDidE
-		BNE	@skip0
-
+;	The counter cannot be zero here - @loop0 only falls through when
+;	it is not - so every tick that reaches this point is one tick off
+;	the wait, INCLUDING the one that just processed events.
+;
+;	It used to skip the decrement on that tick, which cost one extra
+;	tick per event GROUP.  At one group a beat that is under a
+;	percent and invisible.  At one group every three ticks, which is
+;	what a filter sweep sends, it is a third of the tempo.
 		SEC
 		LDA	cntRenNEvt
 		SBC	#$01
@@ -1831,6 +1846,30 @@ plyrIRQ:
 	.endif
 
 
+;	Did Timer B come round again while we were in here?  If it did,
+;	this entry took longer than a tick and the CIA is holding the
+;	next one for us.
+;
+;	Reading $DC0D is what CLEARS it, so a late tick cannot merely be
+;	noticed and left - it would be lost rather than late, and a
+;	player that drops ticks drops notes.  So the work is done here
+;	instead, which is what would have happened after the RTI anyway
+;	minus the round trip, and cntRenCatch stops it spiralling if the
+;	load is simply too high to keep up with at all.
+;	Not when the stop path brought us here - there is nothing left to
+;	catch up on, and the CIA can hold its flag for the next entry.
+		LDA	flgRenPlay
+		BEQ	@finish
+
+		LDA	$DC0D
+		AND	#$02
+		BEQ	@finish
+
+		LDA	#$FF
+		STA	flgRenLate
+
+		DEC	cntRenCatch
+		BNE	@loop0
 
 @finish:
 ;		LDA	#%11111101
@@ -1838,9 +1877,21 @@ plyrIRQ:
 ;		STA	$DC0D
 
 @done:
+;	The border is this IRQ's own instrument: black between entries,
+;	white while it works, and RED from the first time it ran late.
+		LDA	flgRenLate
+		BEQ	@black
+
+		LDA	#$02
+		STA	$D020
+
+		JMP	@restore
+
+@black:
 		LDA	#$00
 		STA	$D020
 
+@restore:
 		PLZ
 		PLY
 		PLX
