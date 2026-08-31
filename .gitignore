@@ -15,3 +15,8 @@
 *.cwp
 /test/Audio Export/
 /test/MixScenes/
+
+# Recordings of the tests.  Interesting to listen to, not to diff.
+*.mp3
+*.wav
+*.flac
