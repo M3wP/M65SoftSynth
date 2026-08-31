@@ -166,7 +166,11 @@ ptrBenitoPBDes16=	$94
 ;	Mod wheel depth, pre-scaled by VAL_BEN_MODFAC.  Zero is the whole
 ;	test that keeps an unmodulated voice out of the per pulse maths.
 		mfac	.word
-	.endstruct				;12
+;	The sustain velocity seated for this note, before expression has
+;	had a chance to pull it down.  Expression can only drop it, so it
+;	needs the seated value to drop FROM.
+		vsus	.byte
+	.endstruct				;13
 
 
 	.struct	BEN_DCHN_DATA
@@ -2438,6 +2442,47 @@ _benitoNoteOn:
 		LDA	(ptrBenitoA32), Y
 		STA	recBenSIDG + BEN_SIDC_GHOST::freq + 1
 
+;	Velocity seats the sustain.  SID sustain is a ceiling the note can
+;	never rise above once it is gated, so velocity scales the patch's
+;	own value DOWN rather than replacing it - that way the patch still
+;	says what the instrument sounds like and a full velocity note is
+;	exactly the patch as designed.
+;
+;		sus = patch_sus * (vel + 1) / 128
+;
+;	The + 1 makes velocity 127 give the patch value back exactly; a
+;	plain / 127 would round it down a step.
+		LDA	recBenSIDG + BEN_SIDC_GHOST::sus
+		AND	#$0F
+		STA	valBenTmp0
+		LDA	#$00
+		STA	valBenTmp0 + 1
+		STA	valBenTmp0 + 2
+		STA	valBenTmp0 + 3
+
+		LDA	valBenBuf0 + 2
+		AND	#$7F
+		CLC
+		ADC	#$01
+		STA	valBenTmp1
+		LDA	#$00
+		STA	valBenTmp1 + 1
+		STA	valBenTmp1 + 2
+		STA	valBenTmp1 + 3
+
+		__BEN_MATH_MEM32_MEM32	valBenTmp0, valBenTmp1
+
+;	The product cannot pass 15 * 128, so >> 7 of two bytes does it
+		LDA	$D778
+		ASL
+		LDA	$D779
+		ROL
+
+		STA	recBenSIDG + BEN_SIDC_GHOST::sus
+
+		LDY	#BEN_SCHN_DATA::vsus
+		STA	(ptrBenitoA32), Y
+
 		LDA	recBenSIDG + BEN_SIDC_GHOST::base
 		STA	ptrBenitoA32
 		LDA	recBenSIDG + BEN_SIDC_GHOST::base + 1
@@ -2585,10 +2630,13 @@ _benitoInitSIDs:
 		LDA	#$20
 		STA	(ptrBenitoA32), Y
 
-;	Nothing is sounding, so nothing is bent or wobbling either.
-;	bfrq and mfac are adjacent, so one run of stores does both.
+;	Nothing is sounding, so nothing is bent, wobbling or sustaining.
+;	bfrq, mfac and vsus are adjacent, so one run of stores does all
+;	three.
 		LDA	#$00
 		LDY	#BEN_SCHN_DATA::bfrq
+		STA	(ptrBenitoA32), Y
+		INY
 		STA	(ptrBenitoA32), Y
 		INY
 		STA	(ptrBenitoA32), Y

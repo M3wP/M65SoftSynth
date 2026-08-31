@@ -453,6 +453,37 @@ redo `_benitoCalcSmpRate` - the fractional note folds in the same way, as
 rate kept somewhere for the vibrato to swing around, the way `bfrq` is for the
 SIDs.
 
+## Velocity and sustain
+
+SID sustain is a **ceiling**, not a level: once the note is gated the envelope
+can fall to it but can never rise above it, and raising the register mid-note
+does nothing. Everything about how velocity and expression are handled follows
+from that.
+
+So velocity scales the patch's own sustain **down** rather than replacing it:
+
+    sus = patch_sus * (vel + 1) / 128
+
+The `+ 1` is what makes velocity 127 hand back the patch value exactly; a plain
+`/ 127` would round it down a step. Verified over every patch value and every
+velocity: full velocity is always exact, the result never rounds up, and it is
+monotonic in velocity.
+
+Replacing the patch value outright was the other option and was not taken. It
+would make sustain the one part of a patch InsDesigner could not actually set,
+and a full velocity note would always be sustain 15 - no decay at all - which
+is not what most patches want.
+
+**This changes how the existing tests sound.** They all play at velocity 100,
+so a patch sustain of 8 now seats at 6, and 15 seats at 11. That is correct
+behaviour, not a regression, but it is why simple2 onwards will not sound
+identical to the recordings taken before it.
+
+The seated value is kept per channel in `BEN_SCHN_DATA::vsus`, because
+expression has to have something to drop *from* - it can only pull the sustain
+below where velocity put it, for the same reason velocity only pulls it below
+the patch.
+
 ## Tempo timing
 
 `reneCalcTimer` turns the tempo meta-event into microseconds per pulse
