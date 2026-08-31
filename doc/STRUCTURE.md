@@ -616,6 +616,50 @@ Verified on hardware by `sus1`, in three parts:
   rather than proving anything on its own - no stuck voice, no lost note off,
   and a normal release afterwards.
 
+## Channels and voices are different things
+
+They used to be the same thing, because the mapping was 1:1 and hardcoded:
+`BEN_SCHN_DATA` was indexed by MIDI channel *and* was the voice record. That
+fusion is what `CMP #$0C` was, in a dozen places.
+
+Now:
+
+- **`BEN_SVCE_DATA`** and **`BEN_DVCE_DATA`** hold what is *sounding* - key,
+  gate shadow, `bfrq`, `csr`, `hold`, wave table position. Twelve and four of
+  them.
+- **Per channel arrays** hold what a channel is *asking for* - bend, expression,
+  mod depth, pedal, patch, volume, pan. Sixteen entries each.
+
+Per field arrays rather than a record: `LDA valBenExpr0, X` is cheaper and
+plainer than setting up a pointer for indirect addressing, and the channel
+number is already in a register.
+
+### The map, and the reverse
+
+`valBenChDev0` and `valBenChVce0` say which device each channel drives and which
+of its voices. **`_benitoChanDev` is the only code that knows this** - everything
+else asks it. The M65D chunk replaces the table contents and nothing else has to
+change.
+
+`_benitoBindVoices` fills in the reverse - each voice's `chan` - because
+`benitoPulse` walks *voices* and has to find the channel state for whatever it
+is playing. A voice no channel claims is left at `$FF` and never sounds.
+
+The runtime carries a device class and a **flat** voice index 0-11, because
+`valBenSBA0` is already flat across all four chips. The chunk's chip-plus-voice
+encoding folds into that when it loads.
+
+### Why bother, when the mapping has not changed
+
+Because POLY *is* voice allocation. One channel driving several voices is
+impossible while the channel and the voice are the same record. Doing this split
+now means the allocation pool nearly falls out of it later, instead of the same
+surgery happening twice.
+
+It also means a program change part way through a note still changes the sound,
+exactly as it always did - the wave table reads the patch from the channel every
+pulse rather than from a copy taken at note on.
+
 ## Tempo timing
 
 `reneCalcTimer` turns the tempo meta-event into microseconds per pulse

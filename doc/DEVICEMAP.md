@@ -129,6 +129,17 @@ high, length low:
 | $40 | 1 | 128 | the drum map |
 
 
+## Pass 1 is done
+
+The channel/voice split and the routing table are built - see STRUCTURE.md
+"Channels and voices are different things". `valBenChDev0` and `valBenChVce0`
+carry the old hardcoded mapping as data, and `_benitoChanDev` is the only code
+that reads them. Cost was 251 bytes.
+
+What remains is the chunk itself: parse `M65D` into those two tables plus the
+drum map, and the PERKEY lookup at note on.
+
+
 ## What this actually costs
 
 Not bytes. At 12243 bytes the program uses a tiny fraction of a 384K machine,
