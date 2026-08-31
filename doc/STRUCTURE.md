@@ -406,6 +406,25 @@ pulse, and `reneSetTimer` calls it wherever it sets the CIA:
 Measured out of the model: 5.499 Hz at 48 PPQN, 5.499 at 96, 5.477 at 960, and
 5.478 at 200bpm/960 - flat across both, which is the point.
 
+### Verified on hardware
+
+- `bend1` / `bend2` - a C4 on channel 0 swept the full wheel against fixed C3
+  reference notes on channel 12. `bend2` sets range 7 through RPN 0, so the
+  sweep runs F3 to just under G4. The DAW sends the RPN pair, CC 6 and CC 38
+  but no RPN Null afterwards, which leaves RPN 0 selected for the rest of the
+  file - harmless here, a hazard only if something later sends CC 6 on that
+  channel.
+- `mod1` - one C4 held eight seconds with CC 1 swept 0 to 127 to 0 across 199
+  events, at 96 PPQN. Peak swing is 98 cents peak to peak, about 44 cycles
+  over the note.
+- `mod2` - the same at **480 PPQN**, which is the axis a tempo locked LFO fails
+  hardest on. Indistinguishable by ear from `mod1`, as the model predicted:
+  5.499 Hz against 5.491 Hz.
+
+The rate droops very slightly at high PPQN because the phase increment
+truncates to a whole 16 bit number - 187 rather than 187.7 at 960 PPQN, so
+0.4% flat. Known and inaudible.
+
 ### Accuracy
 
 `doc/bendcheck.py` models the integer arithmetic register window for register

@@ -6,17 +6,20 @@
 >
 > Verified on hardware: sample pitch across two octaves, 16 bit rate doubling,
 > the `$D720` control byte, looping, tempo against a DAW over 17 bars, DAC
-> volume and constant-power pan. Test files are in `test/` as `.mma` (the `.mid`
-> with the `M65B` patch chunk appended - the `.mid` alone will not play).
+> volume and constant-power pan, pitch bend over a 7 semitone range, and mod
+> wheel vibrato at both 96 and 480 PPQN. Test files are in `test/` as `.mma`
+> (the `.mid` with the `M65B` patch chunk appended - the `.mid` alone will not
+> play). `doc/mmadump.py` prints any of their event streams.
 >
-> Step 4 PART DONE. In and verified: CC 7 volume and CC 10 pan on the DAC
-> channels. In and building, NOT yet heard on hardware: pitch bend with RPN 0
-> bend range, and CC 1 mod wheel vibrato, both on the SID voices - see
-> STRUCTURE.md "Pitch bend and vibrato". Still to do, all SID side and none of
-> it blocked: velocity to sustain, expression as a downward-only sustain scale,
-> sustain pedal, all-notes-off, and the per-chip filter lookup. Pitch bend on
-> the four sample channels is deliberately left out for now - it needs the whole
-> rate calculation redone rather than a register rewritten.
+> Step 4 PART DONE and verified on hardware: CC 7 volume and CC 10 pan on the
+> DAC channels, pitch bend with RPN 0 bend range, and CC 1 mod wheel vibrato -
+> see STRUCTURE.md "Pitch bend and vibrato". Still to do, all SID side and none
+> of it blocked: velocity to sustain, expression as a downward-only sustain
+> scale, sustain pedal, all-notes-off, and the per-chip filter lookup. Pitch
+> bend on the four sample channels is deliberately left out for now - it needs
+> the whole rate calculation redone rather than a register rewritten.
+>
+> The IRQ screen output is scaffolding and is now off behind DEF_RENE_IRQDBG.
 >
 > InsDesigner moved to `tools/insdesigner/` and gained patch editing and wave
 > table editing. Tested and working.
