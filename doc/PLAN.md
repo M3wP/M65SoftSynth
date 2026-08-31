@@ -30,7 +30,10 @@
 > InsDesigner moved to `tools/insdesigner/` and gained patch editing and wave
 > table editing. Tested and working.
 >
-> The M65D device map chunk is designed but not built - see doc/DEVICEMAP.md.
+> The M65D device map chunk: pass 1 is BUILT AND VERIFIED - channel state is
+> separated from voice state and all routing goes through _benitoChanDev, with
+> the old hardcoded map now sitting in a table. Pass 2, the chunk parse itself
+> plus the drum map and PERKEY, is still to do. See doc/DEVICEMAP.md.
 > The headline of that design: keymap and voicing are orthogonal, so PERKEY
 > drums need no voice allocator, and the real cost is separating channel state
 > from voice state - which is the same work polyphony needs.

@@ -660,6 +660,28 @@ It also means a program change part way through a note still changes the sound,
 exactly as it always did - the wave table reads the patch from the channel every
 pulse rather than from a copy taken at note on.
 
+### Verified
+
+The mapping did not change, so the test is that nothing changed audibly.
+`simple3`, `simple4`, `simple5`, `bend2`, `mod1`, `vol1` and `pan1` all came
+back correct.
+
+Those were chosen because the failure modes here are gross rather than subtle,
+which matters when the reference is memory:
+
+| broken | sounds like | caught by |
+|---|---|---|
+| patch pointer lost | every SID note falls to the default patch - plain pulse | simple3, simple4 |
+| voice index wrong | notes on the wrong voice, chords colliding | simple5 |
+| back-pointer wrong | no vibrato at all, or no bend | mod1, bend2 |
+| volume and pan move wrong | DAC levels wrong or everything centred | pan1, vol1 |
+
+One real bug was caught in review rather than on hardware: `_benitoChanSilence`
+indexed `valBenMFac0` with the raw channel instead of doubling it for a word
+array, which would have corrupted a neighbouring channel's mod depth on an all
+notes off. Worth remembering as the class of mistake this refactor invites -
+every new array access wants checking for byte against word indexing.
+
 ## Tempo timing
 
 `reneCalcTimer` turns the tempo meta-event into microseconds per pulse
