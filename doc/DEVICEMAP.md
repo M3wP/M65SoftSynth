@@ -129,6 +129,26 @@ high, length low:
 | $40 | 1 | 128 | the drum map |
 
 
+## Built and verified
+
+Both passes are done and heard on hardware. `drums1` is the test: 16 bars at
+100bpm with kick and snare on channel 9 and hats on channel 10, both PERKEY on
+their own DAC voice, sharing one drum map of note 36/38/42 to patch 0/1/2.
+
+Note what that test proves beyond PERKEY itself - two independent PERKEY
+channels sharing one drum map, a chunk-supplied channel map overriding the
+defaults, and the kick being cut by each snare, which is the mono channel
+behaving exactly as a tracker would.
+
+`doc/mkbank.py` writes both chunks. Its `--rate` matters: a 44100 file declared
+as 22050 plays an octave low at half speed, which is how the first drums1 build
+went wrong.
+
+**Next is POLY.** The flag is parsed out of the channel map already and nothing
+acts on it; the voice allocator is all that is missing, and the channel/voice
+split exists precisely so it can be written.
+
+
 ## Pass 1 is done
 
 The channel/voice split and the routing table are built - see STRUCTURE.md
