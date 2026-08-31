@@ -176,7 +176,7 @@ def sync1():
     return s
 
 
-def sync2():
+def sync2(res=64):
     """A sync lead under a resonant filter sweep, 7 bit against 14.
 
     Everything is held still except the filter: the modulator parks on
@@ -194,6 +194,11 @@ def sync2():
     Bars 5-8 then sweep the whole range up and down with the low byte
     in, because that is the one that sounds like something.
 
+    Resonance defaults to 64 rather than the top.  A resonant peak is
+    what makes the stepping audible, but the MEGA65's filters are not
+    the chip's and are not kind, so --res is there to go up or down
+    from a setting that will not take anybody's ears off.
+
     The cutoff is eleven bits, so across that range CC 74 alone can
     reach eight cutoffs and the pair can reach 128.  If bars 3-4 sound
     the same as bars 1-2, the low byte is not reaching the chip.
@@ -205,7 +210,7 @@ def sync2():
     s.prog(0, 1, 1)                     # modulator, silent
 
     s.cc(0, 0, 70, 1)                   # low pass, and route us into it
-    s.cc(0, 0, 71, 127)                 # all the resonance there is
+    s.cc(0, 0, 71, res)                 # see --res
 
     s.note(0, 1, 48, BAR * 8)           # modulator parked on C3
     for i in range(16):                 # carrier retriggered on D5
@@ -229,9 +234,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('what', choices=sorted(TESTS))
     ap.add_argument('--out', required=True)
+    ap.add_argument('--res', type=int, default=64,
+                    help='sync2 only: filter resonance, 0 to 127.  The '
+                         'default is deliberately short of the top.')
     a = ap.parse_args()
 
-    d = TESTS[a.what]().render()
+    fn = TESTS[a.what]
+    d = (fn(res=a.res) if fn is sync2 else fn()).render()
     with open(a.out, 'wb') as f:
         f.write(d)
     print('wrote %s, %d bytes' % (a.out, len(d)))

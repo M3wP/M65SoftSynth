@@ -37,7 +37,17 @@
 > reaches 128 of the 2048 steps and the pair reaches all of them. $D417 and
 > $D418 each hold two unrelated things and are write only, so both are shadowed
 > per chip. CC 70 routes THIS CHANNEL'S voices by walking _benitoNextVoice,
-> which is the polyphony iterator doing a second job. sync2 is the test.
+> which is the polyphony iterator doing a second job. sync2 is the test, and
+> its resonance is a --res flag rather than pinned at the top: the MEGA65's
+> filters are not the chip's and are widely disliked, so the demo should not
+> open at maximum resonance.
+>
+> Ring modulation and hard sync need NO synth code - the wave table byte goes
+> straight to the control register, so $15 is a ringing triangle and $23 a
+> synced sawtooth. What was missing was only a way to drive the modulator
+> voice, which is two channels on adjacent voices of one chip with the
+> modulator on $E0, the inaudible command: control register zero, oscillator
+> still running. ring1 and sync1 are both VERIFIED on hardware.
 >
 > Pitch
 > bend on the four sample channels is deliberately left out for now - it needs
