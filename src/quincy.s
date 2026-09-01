@@ -691,9 +691,14 @@ _quincyReport:
 ;	because the constants are what anyone actually needs.
 
 ;	Which standard this machine is in decides which pair of
-;	constants the numbers belong to
+;	constants the numbers belong to, so it is latched here and the
+;	labels below name the constant outright.  Printing "CIA?CS" and
+;	leaving the reader to work out which half of the pair they are
+;	holding is exactly the sort of thing that gets pasted into the
+;	wrong line.
 		LDA	$D06F
 		AND	#$80
+		STA	valQncNTSC
 		BEQ	@pal
 
 		LDA	#<strQncNTSC
@@ -730,9 +735,9 @@ _quincyReport:
 
 		JSR	displayPString
 
-		LDA	#<(ADDR_SCREEN + (80 * 18) + 22)
+		LDA	#<(ADDR_SCREEN + (80 * 18) + 24)
 		STA	numConvHeapPtr
-		LDA	#>(ADDR_SCREEN + (80 * 18) + 22)
+		LDA	#>(ADDR_SCREEN + (80 * 18) + 24)
 		STA	numConvHeapPtr + 1
 
 		__REN_MOV_MEM32_MEM32	numConvVAL32, valQncCTck
@@ -745,16 +750,28 @@ _quincyReport:
 		LDA	#>(ADDR_SCREEN + (80 * 19))
 		STA	ptrScreen + 1
 
-		LDA	#<strQncCIA
+		LDA	valQncNTSC
+		BEQ	@ciapal
+
+		LDA	#<strQncCIAN
 		STA	ptrTemp0
-		LDA	#>strQncCIA
+		LDA	#>strQncCIAN
 		STA	ptrTemp0 + 1
 
+		JMP	@ciashow
+
+@ciapal:
+		LDA	#<strQncCIAP
+		STA	ptrTemp0
+		LDA	#>strQncCIAP
+		STA	ptrTemp0 + 1
+
+@ciashow:
 		JSR	displayPString
 
-		LDA	#<(ADDR_SCREEN + (80 * 19) + 22)
+		LDA	#<(ADDR_SCREEN + (80 * 19) + 24)
 		STA	numConvHeapPtr
-		LDA	#>(ADDR_SCREEN + (80 * 19) + 22)
+		LDA	#>(ADDR_SCREEN + (80 * 19) + 24)
 		STA	numConvHeapPtr + 1
 
 		__REN_MOV_MEM32_MEM32	numConvVAL32, valQncFciaA
@@ -776,9 +793,9 @@ _quincyReport:
 
 		JSR	displayPString
 
-		LDA	#<(ADDR_SCREEN + (80 * 20) + 22)
+		LDA	#<(ADDR_SCREEN + (80 * 20) + 24)
 		STA	numConvHeapPtr
-		LDA	#>(ADDR_SCREEN + (80 * 20) + 22)
+		LDA	#>(ADDR_SCREEN + (80 * 20) + 24)
 		STA	numConvHeapPtr + 1
 
 		__REN_MOV_MEM32_MEM32	numConvVAL32, valQncFciaB
@@ -798,9 +815,9 @@ _quincyReport:
 
 		JSR	displayPString
 
-		LDA	#<(ADDR_SCREEN + (80 * 21) + 22)
+		LDA	#<(ADDR_SCREEN + (80 * 21) + 24)
 		STA	numConvHeapPtr
-		LDA	#>(ADDR_SCREEN + (80 * 21) + 22)
+		LDA	#>(ADDR_SCREEN + (80 * 21) + 24)
 		STA	numConvHeapPtr + 1
 
 		__REN_MOV_MEM32_MEM32	numConvVAL32, valQncFrTk
@@ -826,16 +843,28 @@ _quincyReport:
 		RTS
 
 @sidok:
-		LDA	#<strQncSID
+		LDA	valQncNTSC
+		BEQ	@sidpal
+
+		LDA	#<strQncSIDN
 		STA	ptrTemp0
-		LDA	#>strQncSID
+		LDA	#>strQncSIDN
 		STA	ptrTemp0 + 1
 
+		JMP	@sidshow
+
+@sidpal:
+		LDA	#<strQncSIDP
+		STA	ptrTemp0
+		LDA	#>strQncSIDP
+		STA	ptrTemp0 + 1
+
+@sidshow:
 		JSR	displayPString
 
-		LDA	#<(ADDR_SCREEN + (80 * 22) + 22)
+		LDA	#<(ADDR_SCREEN + (80 * 22) + 24)
 		STA	numConvHeapPtr
-		LDA	#>(ADDR_SCREEN + (80 * 22) + 22)
+		LDA	#>(ADDR_SCREEN + (80 * 22) + 24)
 		STA	numConvHeapPtr + 1
 
 		__REN_MOV_MEM32_MEM32	numConvVAL32, valQncFsid
@@ -845,32 +874,43 @@ _quincyReport:
 		RTS
 
 
+;Screen RAM takes SCREEN CODES, not ASCII.  Uppercase $41-$5A and
+;the digits $30-$39 pass through unchanged, which is why the rest of
+;this program is written in capitals - lowercase $61-$7A lands in the
+;graphics range and comes out as garbage, and so does underscore at
+;$5F.  Hyphens instead, and everything shouted.
 strQncBusy:
-	.defPStr	"CLOCK: measuring, about 28 seconds, do not touch anything"
+	.defPStr	"CLOCK: MEASURING, ABOUT 28 SECONDS. PLEASE WAIT."
 
 strQncPAL:
-	.defPStr	"CLOCK: this machine reports PAL                          "
+	.defPStr	"CLOCK: MACHINE REPORTS PAL - USE THE PAL LINES. "
 
 strQncNTSC:
-	.defPStr	"CLOCK: this machine reports NTSC                         "
+	.defPStr	"CLOCK: MACHINE REPORTS NTSC - USE THE NTSC LINES"
 
 strQncTick:
-	.defPStr	"  CIA ticks/span"
+	.defPStr	"  CIA TICKS/SPAN"
 
-strQncCIA:
-	.defPStr	"  VAL_BEN_CIA?CS"
+strQncCIAP:
+	.defPStr	"  VAL-BEN-CIAPALCS"
+
+strQncCIAN:
+	.defPStr	"  VAL-BEN-CIANTSCS"
 
 strQncFast:
-	.defPStr	"  same, 8x DMA rate"
+	.defPStr	"  SAME AT 8X DMA RATE"
 
 strQncFrame:
-	.defPStr	"  CIA ticks/frame"
+	.defPStr	"  CIA TICKS/FRAME"
 
-strQncSID:
-	.defPStr	"  VAL_BEN_SID?CS"
+strQncSIDP:
+	.defPStr	"  VAL-BEN-SIDPALCS"
+
+strQncSIDN:
+	.defPStr	"  VAL-BEN-SIDNTSCS"
 
 strQncNoOs:
-	.defPStr	"  VAL_BEN_SID?CS  no oscillator 3 readback - use the beat method"
+	.defPStr	"  SID CLOCK: NO OSC 3 READBACK ON THIS CORE"
 
 
 valQncNow:
@@ -927,4 +967,9 @@ valQncTmp:
 	.word		$0000
 
 valQncOsc3:
+	.byte		$00
+
+;Zero for PAL, non zero for NTSC, latched when the report runs so
+;the constant labels can name themselves
+valQncNTSC:
 	.byte		$00
