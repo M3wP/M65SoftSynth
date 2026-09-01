@@ -21,7 +21,19 @@ numConvDIGIT		=	$C3
 numConvVALUE		=	$C4
 numConvHeapPtr		=	$C6
 
-ADDR_SCREEN			=	$4000
+;Screen RAM, 80 x 25 = $7D0 bytes, pointed at by $D060-$D063.
+;
+;It was $4000, which put it 450 bytes above the end of the program
+;and made the real size ceiling $4000 rather than the $D000 that
+;the I/O page imposes.  Adding a module walked straight into it and
+;the screen filled with code.
+;
+;Up here the program gets $0801 to $CFFF - 51199 bytes - and the
+;screen sits clear of everything: the CPU vectors are at $FFFA, six
+;kilobytes above where this ends.  $01 is $1D so the KERNAL is
+;banked out and $E000 is RAM to the CPU, and the VIC-IV fetches
+;chip RAM directly, so both see the same bytes.
+ADDR_SCREEN			=	$E000
 
 ADDR_COLOUR			=	$0000
 BANK_COLOUR			=	$0FF8
@@ -2290,3 +2302,15 @@ initIRQ:
 	.else
 	.include	"minime.s"
 	.endif
+
+;-----------------------------------------------------------
+;	The program is one flat block loaded at $0801, so anything it
+;	grows into, it corrupts - silently, at run time, looking like
+;	a hardware fault rather than a build problem.
+;
+;	The screen used to sit at $4000 with 450 bytes of headroom
+;	below it.  Adding a module walked into it and filled the
+;	display with code, which is a long way from the symptom back
+;	to the cause.  These two turn that into a build error.
+	.assert		* < ADDR_SCREEN, error, "Program has run into screen RAM"
+	.assert		* < $D000, error, "Program has run into the I/O page"
