@@ -126,6 +126,8 @@ inherited InsDesignerVoiceFrame: TInsDesignerVoiceFrame
       end>
     Header.Options = [hoColumnResize, hoDrag, hoShowSortGlyphs, hoVisible]
     TabOrder = 1
+    OnDblClick = VirtualStringTree2DblClick
+    OnGetText = VirtualStringTree2GetText
     TreeOptions.MiscOptions = [toFullRepaintOnResize, toGridExtensions, toInitOnSave, toToggleOnDblClick, toWheelPanning, toEditOnClick]
     TreeOptions.PaintOptions = [toShowButtons, toShowDropmark, toThemeAware, toUseBlendedImages, toFullVertGridLines]
   end
@@ -308,6 +310,7 @@ inherited InsDesignerVoiceFrame: TInsDesignerVoiceFrame
     Width = 29
     Images = InsDesignerMainDMod.ImgLstItems
     ImageIndex = 1
+    OnClick = SpeedButton3Click
   end
   object SpeedButton4: TSpeedButton[19]
     Left = 528
@@ -316,6 +319,7 @@ inherited InsDesignerVoiceFrame: TInsDesignerVoiceFrame
     Width = 29
     Images = InsDesignerMainDMod.ImgLstItems
     ImageIndex = 0
+    OnClick = SpeedButton4Click
   end
   object Label9: TLabel[20]
     Left = 8

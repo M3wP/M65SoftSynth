@@ -50,6 +50,7 @@ type
         Right: Byte;
     end;
 
+    PPulseEntry = ^TPulseEntry;
     TPulseEntry = record
         Left,
         Right: Byte;

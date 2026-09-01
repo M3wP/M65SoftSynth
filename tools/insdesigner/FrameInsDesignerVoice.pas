@@ -47,7 +47,13 @@ type
         procedure Edit1Change(Sender: TObject);
         procedure SpeedButton1Click(Sender: TObject);
         procedure SpeedButton2Click(Sender: TObject);
+        procedure SpeedButton3Click(Sender: TObject);
+        procedure SpeedButton4Click(Sender: TObject);
         procedure VirtualStringTree1DblClick(Sender: TObject);
+        procedure VirtualStringTree2DblClick(Sender: TObject);
+        procedure VirtualStringTree2GetText(Sender: TBaseVirtualTree;
+            Node: PVirtualNode; Column: TColumnIndex; TextType: TVSTTextType;
+            var CellText: String);
         procedure SpinEdit1Change(Sender: TObject);
         procedure VirtualStringTree1AfterCellPaint(Sender: TBaseVirtualTree;
             TargetCanvas: TCanvas; Node: PVirtualNode; Column: TColumnIndex;
@@ -65,6 +71,10 @@ type
         function  SelectedWaveEntry: Integer;
         procedure RefreshWaveTable;
         function  EditWaveEntry(var AEntry: TWaveEntry): Boolean;
+
+        function  SelectedPulseEntry: Integer;
+        procedure RefreshPulseTable;
+        function  EditPulseEntry(var AEntry: TPulseEntry): Boolean;
     public
      	procedure Unprepare; override;
 
@@ -76,7 +86,7 @@ implementation
 {$R *.lfm}
 
 uses
-    DModInsDesignerMain, FormInsDesignerWave;
+    DModInsDesignerMain, FormInsDesignerWave, FormInsDesignerPulse;
 
 { TInsDesignerVoiceFrame }
 
@@ -187,6 +197,135 @@ procedure TInsDesignerVoiceFrame.SpeedButton2Click(Sender: TObject);
         RefreshWaveTable;
         end;
     end;
+
+{	The pulse table, in the same idiom as the wave table beside it -
+    double click a row to edit, the right hand buttons to add and
+    delete. }
+function TInsDesignerVoiceFrame.SelectedPulseEntry: Integer;
+    var
+    n: PVirtualNode;
+
+    begin
+    Result:= -1;
+
+    if  not Assigned(FVPatch) then
+        Exit;
+
+    n:= VirtualStringTree2.FocusedNode;
+
+    if  not Assigned(n) then
+        Exit;
+
+    if  Integer(n^.Index) <= High(FVPatch.PulseTable) then
+        Result:= Integer(n^.Index);
+    end;
+
+procedure TInsDesignerVoiceFrame.RefreshPulseTable;
+    begin
+    VirtualStringTree2.RootNodeCount:= Length(FVPatch.PulseTable);
+    VirtualStringTree2.Invalidate;
+    end;
+
+function TInsDesignerVoiceFrame.EditPulseEntry(
+        var AEntry: TPulseEntry): Boolean;
+    begin
+    if  not Assigned(InsDesignerPulseForm) then
+        Application.CreateForm(TInsDesignerPulseForm, InsDesignerPulseForm);
+
+    InsDesignerPulseForm.LoadEntry(AEntry);
+
+    Result:= InsDesignerPulseForm.ShowModal = mrOk;
+
+    if  Result then
+        InsDesignerPulseForm.SaveEntry(AEntry);
+    end;
+
+procedure TInsDesignerVoiceFrame.VirtualStringTree2DblClick(Sender: TObject);
+    var
+    i: Integer;
+
+    begin
+    i:= SelectedPulseEntry;
+
+    if  i < 0 then
+        Exit;
+
+    if  EditPulseEntry(FVPatch.PulseTable[i]) then
+        RefreshPulseTable;
+    end;
+
+{	Append.  A new entry defaults to Set $800 - a square, which is what
+    the synth seats when a patch has no pulse table at all, so adding a
+    first entry changes nothing until you say what it should be. }
+procedure TInsDesignerVoiceFrame.SpeedButton4Click(Sender: TObject);
+    var
+    pe: TPulseEntry;
+
+    begin
+    if  not Assigned(FVPatch) then
+        Exit;
+
+    pe.Left:= $18;
+    pe.Right:= $00;
+
+    if  EditPulseEntry(pe) then
+        begin
+        SetLength(FVPatch.PulseTable, Length(FVPatch.PulseTable) + 1);
+        FVPatch.PulseTable[High(FVPatch.PulseTable)]:= pe;
+
+        RefreshPulseTable;
+        end;
+    end;
+
+{	Delete, moving any jump that pointed past it - same reasoning as the
+    wave table's. }
+procedure TInsDesignerVoiceFrame.SpeedButton3Click(Sender: TObject);
+    var
+    i, j: Integer;
+
+    begin
+    i:= SelectedPulseEntry;
+
+    if  i < 0 then
+        Exit;
+
+    for j:= i to High(FVPatch.PulseTable) - 1 do
+        FVPatch.PulseTable[j]:= FVPatch.PulseTable[j + 1];
+
+    SetLength(FVPatch.PulseTable, Length(FVPatch.PulseTable) - 1);
+
+    for j:= 0 to High(FVPatch.PulseTable) do
+        if  (FVPatch.PulseTable[j].Left = $FF)
+        and (FVPatch.PulseTable[j].Right > i) then
+            Dec(FVPatch.PulseTable[j].Right);
+
+    RefreshPulseTable;
+    end;
+
+procedure TInsDesignerVoiceFrame.VirtualStringTree2GetText(
+    	Sender: TBaseVirtualTree; Node: PVirtualNode; Column: TColumnIndex;
+    	TextType: TVSTTextType; var CellText: String);
+    var
+    pe: PPulseEntry;
+
+	begin
+    if  TextType = ttStatic then
+        begin
+        CellText:= '';
+        Exit;
+        end;
+
+    pe:= @FVPatch.PulseTable[Node^.Index];
+
+	if  Column = 0 then
+        CellText:= Format('%3.3d', [Node^.Index + 1])
+    else if Column = 1 then
+        CellText:= PulseText(pe^)
+    else if Column = 2 then
+        CellText:= IntToHex(pe^.Right, 2)
+	else
+        CellText:= '';
+	end;
 
 procedure TInsDesignerVoiceFrame.SpinEdit1Change(Sender: TObject);
 	begin
@@ -413,6 +552,7 @@ procedure TInsDesignerVoiceFrame.Initialise;
         FVPatch:= FPatch as TVoicePatch;
 
         RefreshWaveTable;
+        RefreshPulseTable;
 
         ComboBox1.ItemIndex:= FVPatch.Attack;
         ComboBox2.ItemIndex:= FVPatch.Decay;
