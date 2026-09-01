@@ -3,8 +3,7 @@
 ;===========================================================
 ;
 ;Clock calibration.  Measures the CIA tick rate and the SID
-;oscillator clock SEPARATELY, on the machine, against the one
-;timebase on this board that is known and fixed.
+;oscillator clock SEPARATELY, on the machine.
 ;
 ;Why this exists: those two rates used to be one constant, used
 ;multiplied in _benitoCalcSIDFreq and reciprocally in
@@ -13,93 +12,50 @@
 ;compromise and could never say which half it had got right.
 ;See doc/CLOCKS.md.
 ;
-;THE REFERENCES, and why there are two of them.
+;THE REFERENCE IS THE VIDEO RASTER.
 ;
-;The audio DMA is clocked from the fixed 40.5MHz system clock and
-;is independent of PAL/NTSC - see STRUCTURE.md "Sample rates" -
-;so its play pointer at $D72A-$D72C looks like a stopwatch.  But
-;it is NOT unbound from the CPU: it takes the bus to fetch, it
-;blocks the CPU while it does, and it has its own yielding rules.
-;If its rate accumulator only advances when a fetch lands rather
-;than on the clock, the pointer is not a timebase at all.
+;It was going to be the audio DMA - fixed 40.5MHz, independent of
+;PAL and NTSC - until two objections landed on it.  The first was
+;that the DMA is not unbound from the CPU: it takes the bus, blocks
+;the CPU while it does, and has its own yielding rules, so its play
+;pointer might advance on fetches rather than on the clock.  The
+;second was worse and settled it: $D72A-$D72C does not read back as
+;a play pointer at all.  On hardware $D72B came back high enough
+;that both waits fell through in four microseconds.
 ;
-;So the DMA run happens TWICE, at rates eight times apart.  Same
-;answer means the accumulator is clocked and the pointer is a
-;stopwatch; different answers mean it is not, and the number to
-;believe is the third one:
+;The raster has neither problem.  There is no bus arbitration in
+;that path, and $D011 bit 7 rises exactly once a frame on both
+;standards.  What it costs is one assumption - the frame rate - and
+;that is why the report prints CIA TICKS/FRAME as well.  That
+;number assumes nothing, and Fcia scales straight off it if the
+;frame rate turns out to be something other than what is assumed
+;here.  Nobody has to re-run anything to correct it.
 ;
-;the VIDEO RASTER, counted as CIA ticks per frame.  There is no
-;bus arbitration anywhere in that path - video timing is pinned by
-;what a display will accept - and it is reported per frame rather
-;than as a frequency so that it assumes nothing about the frame
-;rate either.
-;
-;Nothing here depends on an ear, a DAW or a wall clock.
+;The DMA is still started, and the report shows what its pointer
+;reads and whether it moves, because that is worth knowing and
+;costs almost nothing.
 ;
 ;===========================================================
 
 
-;The DMA rate register value the reference channel runs at, and
-;the bank it walks.  It reads whatever happens to be in that
-;memory - the volume is held at zero and the audio is never
-;heard; only the POINTER matters.
-;
-;1676 is chosen because it makes the scale factor below come out
-;an exact integer, and because it walks the measured span in a
-;little over eight seconds - long enough that the pointer's one
-;byte granularity is nothing.
-VAL_QNC_RATE24		=	1676
-VAL_QNC_DMABANK		=	$03
-
-;Fcia = ticks * RATE24 * 40500000 / 2^39, and that whole factor
-;pre-multiplied by 2^32 is a 0.32 constant:
-;
-;	1676 * 40500000 / 128 = 530296875, exactly
-;
-;so Fcia is just the high 32 bits of ticks * this.
-VAL_QNC_KFCIA		=	530296875
-
-;THE SAME MEASUREMENT AT EIGHT TIMES THE MEMORY TRAFFIC.
-;
-;The audio DMA is not unbound from the CPU: it takes the bus to
-;fetch, it blocks the CPU while it does, and it has its own
-;yielding rules.  So "the pointer advances at the rate register's
-;rate" is an ASSUMPTION - true if the rate accumulator is clocked,
-;false if it only advances when a fetch actually lands.
-;
-;Running the whole thing again at 13400 instead of 1676 is what
-;tests it.  Eight times the fetches is eight times the chance to
-;be delayed, so if the accumulator is gated the two runs disagree
-;and the audio DMA is not a timebase.  If they agree, it is.
-;
-;	13400 * 40500000 / 128 = 4239843750, exactly, and still
-;	inside 32 bits - which is what caps the fast rate.
-VAL_QNC_RATEB		=	13400
-VAL_QNC_KFCIAB		=	4239843750
-
-;Frames to count for the raster cross check.  400 is about eight
-;seconds either side of the Atlantic.
-;
-;This reference has NO memory arbitration anywhere in it - the
-;video timing is pinned by what a display will accept, not by the
-;bus - so it is the one number here that the DMA objection cannot
-;touch.  It is reported as ticks PER FRAME rather than as a
-;frequency, because that needs no assumption about the frame rate
-;at all.  Multiply by 50 or by 59.94 to taste.
+;Frames to count.  400 is about eight seconds either side of the
+;Atlantic, which puts one tick of resolution at 0.00002%.
 VAL_QNC_FRAMES		=	400
 
-;The measured span, from pointer mid-byte $40 to $C0.  Both ends
-;are far from the start and end of the walk, so nothing is being
-;timed while the channel is starting or stopping.
-VAL_QNC_MIDLO		=	$40
-VAL_QNC_MIDHI		=	$C0
-
-;How long to wait for the play pointer before giving up on it, in
-;units of 16 million polls.  The honest wait is about eight
-;seconds; this is several times that, and it is the difference
-;between "the DMA reference is unavailable" on screen and a hang
-;that needs the power switch.
-VAL_QNC_PTRMX		=	$08
+;Fcia = ticks * framerate / VAL_QNC_FRAMES, and that factor
+;pre-multiplied by 2^32 is a 0.32 constant, so Fcia is the high 32
+;bits of ticks * this.
+;
+;	PAL   50.000 / 400 * 2^32 = 536870912 exactly
+;	NTSC  59.940 / 400 * 2^32 = 643600849
+;
+;THE FRAME RATES ARE THE ONE ASSUMPTION IN HERE.  50.000 and 59.940
+;are the display standards.  If this core runs C64 raster timing
+;instead - 50.125 and 59.826 - then Fcia reads high by 0.25% and
+;0.19% respectively.  Recompute from CIA TICKS/FRAME rather than
+;re-running: it is a plain multiply.
+VAL_QNC_KFPAL		=	536870912
+VAL_QNC_KFNTSC		=	643600849
 
 ;Oscillator 3 readback.  A frequency of 256 makes the accumulator
 ;wrap every 2^24/256 = 65536 SID clocks, about 15Hz, and 128 of
@@ -111,18 +67,29 @@ VAL_QNC_SIDFN		=	256
 VAL_QNC_OSC3N		=	128
 VAL_QNC_OSC3SC		=	$00800000
 
-;How long a single half cycle of osc 3 may take before the
-;readback is declared dead, counted in units of 65536 polls.  A
-;real half cycle is about 32ms; fifteen of these is a good deal
-;longer than that and still a blink to a human.
+;How long a single half cycle of osc 3 may take before the readback
+;is declared dead, in units of 65536 polls.  A real half cycle is
+;about 32ms; fifteen of these is a good deal longer and still a
+;blink to a human.
 VAL_QNC_SPINMX		=	$0F
+
+;The probe channel's rate and the bank it walks.  It reads whatever
+;is in that memory and the volume is held at zero, so nothing is
+;heard - only whether the pointer moves.
+VAL_QNC_RATE24		=	1676
+VAL_QNC_DMABANK		=	$03
+
+;Frames to let the DMA run before looking at its pointer again.  At
+;the rate above that is about 675 bytes, so a working pointer shows
+;a clearly non zero move and a dead one shows zero.
+VAL_QNC_DMAFRM		=	10
 
 
 ;-----------------------------------------------------------
 quincyCalibrate:
 ;-----------------------------------------------------------
-;	The whole measurement.  Playback must be stopped - this takes
-;	the CIA away from the player and hands it back at the end.
+;	Playback must be stopped - this takes the CIA away from the
+;	player and hands it back at the end.
 
 		SEI
 
@@ -132,43 +99,18 @@ quincyCalibrate:
 
 		JSR	_quincyBanner
 
-;	The reference run, slow and long
-		LDA	#<(VAL_QNC_RATE24)
-		STA	valQncRate
-		LDA	#>(VAL_QNC_RATE24)
-		STA	valQncRate + 1
+;	Latch the standard once.  Everything below needs it - the scale
+;	factor, and the names the constants are printed under.
+		LDA	$D06F
+		AND	#$80
+		STA	valQncNTSC
 
-		__REN_MOV_MEM32_MEM32	valQncK, valQncKA
-
-		JSR	_quincyMeasCIA
-
-		__REN_MOV_MEM32_MEM32	valQncFciaA, valQncFcia
-
-;	The same thing at eight times the memory traffic.  If the DMA
-;	rate accumulator is gated on fetches rather than clocked, this
-;	is where it shows.
-		LDA	#<(VAL_QNC_RATEB)
-		STA	valQncRate
-		LDA	#>(VAL_QNC_RATEB)
-		STA	valQncRate + 1
-
-		__REN_MOV_MEM32_MEM32	valQncK, valQncKB
-
-		JSR	_quincyMeasCIA
-
-		__REN_MOV_MEM32_MEM32	valQncFciaB, valQncFcia
-
-;	The reference that has no bus in it
 		JSR	_quincyMeasRaster
-
-;	Fsid hangs off the slow run, which is the one to trust
-		__REN_MOV_MEM32_MEM32	valQncFcia, valQncFciaA
-
 		JSR	_quincyMeasSID
+		JSR	_quincyProbeDMA
 
 		JSR	_quincyReport
 
-;	Hand the hardware back exactly as init left it
 		JSR	_quincyRelease
 
 		LDA	#%01111111
@@ -202,54 +144,11 @@ _quincyBanner:
 
 
 ;-----------------------------------------------------------
-_quincyStartDMA:
-;-----------------------------------------------------------
-;	Channel 0 walks a whole bank at a known rate, silently.
-
-		LDA	#$00
-		STA	$D720
-
-;	Start of the walk
-		LDA	#$00
-		STA	$D721
-		STA	$D722
-		LDA	#VAL_QNC_DMABANK
-		STA	$D723
-
-;	End of it, low word only - start and end share $D723, so the
-;	walk cannot leave the bank
-		LDA	#$F0
-		STA	$D727
-		LDA	#$FF
-		STA	$D728
-
-;	Rate, whichever run this is
-		LDA	valQncRate
-		STA	$D724
-		LDA	valQncRate + 1
-		STA	$D725
-		LDA	#$00
-		STA	$D726
-
-;	Silent, both sides.  The channel is reading whatever is in
-;	that bank and it is not music.
-		LDA	#$00
-		STA	$D729
-		STA	$D71C
-
-;	Enable, eight bit, no loop
-		LDA	#(VAL_BEN_ADCTL_EN | VAL_BEN_ADCTL_8BIT)
-		STA	$D720
-
-		RTS
-
-
-;-----------------------------------------------------------
 _quincyStartCIA:
 ;-----------------------------------------------------------
 ;	Timer A and Timer B chained into one 32 bit down counter on
-;	phi2, free running.  Exactly the chaining reneSetTimer sets
-;	up for the player, with the latches wide open instead.
+;	phi2, free running.  Exactly the chaining reneSetTimer sets up
+;	for the player, with the latches wide open instead.
 
 		LDA	#$FF
 		STA	$DC04
@@ -320,120 +219,6 @@ _quincyElapsed:
 
 
 ;-----------------------------------------------------------
-_quincyWaitPtr:
-;-----------------------------------------------------------
-;	Spin until the DMA play pointer's middle byte reaches .A.
-;	Carry set if it never got there.
-;
-;	Middle byte alone is enough: the pointer only climbs, and it
-;	starts at zero in a bank of its own.  One byte of granularity
-;	is 247us against an eight second span.
-;
-;	BOUNDED, because this runs with interrupts off and the whole
-;	premise is that we are not certain how the audio DMA behaves.
-;	A pointer that never moves - wrong register, channel refusing
-;	to start, a core that does not implement the readback - would
-;	otherwise hang the machine hard enough to need the power
-;	switch.  The limit is a few times the longest honest wait.
-
-		STA	valQncTmp
-
-		LDA	#$00
-		STA	valQncSpin
-		STA	valQncSpin + 1
-		STA	valQncSpin + 2
-		STA	valQncSpin + 3
-
-@loop:
-		LDA	$D72B
-		CMP	valQncTmp
-		BCS	@done
-
-		INC	valQncSpin
-		BNE	@loop
-		INC	valQncSpin + 1
-		BNE	@loop
-		INC	valQncSpin + 2
-		BNE	@loop
-
-		INC	valQncSpin + 3
-		LDA	valQncSpin + 3
-		CMP	#VAL_QNC_PTRMX
-		BCC	@loop
-
-		SEC
-		RTS
-
-@done:
-		CLC
-		RTS
-
-
-;-----------------------------------------------------------
-_quincyMeasCIA:
-;-----------------------------------------------------------
-;	Fcia, against the audio DMA.
-
-		JSR	_quincyStartDMA
-		JSR	_quincyStartCIA
-
-;	Let the walk get well clear of its start before timing
-		LDA	#VAL_QNC_MIDLO
-		JSR	_quincyWaitPtr
-		LBCS	@dead
-
-		JSR	_quincyReadCIA
-
-		__REN_MOV_MEM32_MEM32	valQncT0, valQncNow
-
-		LDA	#VAL_QNC_MIDHI
-		JSR	_quincyWaitPtr
-		LBCS	@dead
-
-		JSR	_quincyReadCIA
-		JSR	_quincyElapsed
-
-		__REN_MOV_MEM32_MEM32	valQncCTck, valQncTick
-
-;	Fcia is the high half of ticks * the 0.32 scale
-		__BEN_MATH_MEM32_MEM32	valQncCTck, valQncK
-
-		LDA	$D77C
-		STA	valQncFcia
-		LDA	$D77D
-		STA	valQncFcia + 1
-		LDA	$D77E
-		STA	valQncFcia + 2
-		LDA	$D77F
-		STA	valQncFcia + 3
-
-;	The channel has done its job
-		LDA	#$00
-		STA	$D720
-
-		RTS
-
-@dead:
-;	The pointer never arrived.  Zero says so on the report, and the
-;	raster reference below is unaffected - which is most of why it
-;	is there.
-		LDA	#$00
-		STA	$D720
-
-		STA	valQncFcia
-		STA	valQncFcia + 1
-		STA	valQncFcia + 2
-		STA	valQncFcia + 3
-
-		STA	valQncCTck
-		STA	valQncCTck + 1
-		STA	valQncCTck + 2
-		STA	valQncCTck + 3
-
-		RTS
-
-
-;-----------------------------------------------------------
 _quincyWaitFrame:
 ;-----------------------------------------------------------
 ;	One video frame, off the raster's bit 8.
@@ -458,11 +243,7 @@ _quincyWaitFrame:
 ;-----------------------------------------------------------
 _quincyMeasRaster:
 ;-----------------------------------------------------------
-;	CIA ticks per video frame.
-;
-;	The second reference, and the one with no bus arbitration in
-;	it at all.  If this and the audio DMA agree then the DMA is a
-;	clock; if they do not, this is the one to believe.
+;	CIA ticks per frame, and Fcia from it.
 
 		JSR	_quincyStartCIA
 
@@ -494,6 +275,7 @@ _quincyMeasRaster:
 		JSR	_quincyReadCIA
 		JSR	_quincyElapsed
 
+;	Ticks per frame - the number that assumes nothing
 		__BEN_DIV_MEM32_IMM32	valQncTick, VAL_QNC_FRAMES
 
 		LDA	$D76C
@@ -505,6 +287,28 @@ _quincyMeasRaster:
 		LDA	$D76F
 		STA	valQncFrTk + 3
 
+;	And Fcia, which assumes the frame rate
+		LDA	valQncNTSC
+		BEQ	@pal
+
+		__REN_MOV_MEM32_MEM32	valQncK, valQncKN
+		JMP	@scale
+
+@pal:
+		__REN_MOV_MEM32_MEM32	valQncK, valQncKP
+
+@scale:
+		__BEN_MATH_MEM32_MEM32	valQncTick, valQncK
+
+		LDA	$D77C
+		STA	valQncFcia
+		LDA	$D77D
+		STA	valQncFcia + 1
+		LDA	$D77E
+		STA	valQncFcia + 2
+		LDA	$D77F
+		STA	valQncFcia + 3
+
 		RTS
 
 
@@ -512,8 +316,8 @@ _quincyMeasRaster:
 _quincyOsc3Half:
 ;-----------------------------------------------------------
 ;	Spin until oscillator 3's readback crosses .A's side of the
-;	half way mark.  Carry set if it never did, which is what a
-;	chip without working readback looks like.
+;	half way mark.  Carry set if it never did, which is what a core
+;	without working readback looks like.
 ;
 ;	.A is $00 to wait for the bottom half, $80 for the top.
 
@@ -535,8 +339,6 @@ _quincyOsc3Half:
 		INC	valQncSpin + 1
 		BNE	@loop
 
-;	Only the top byte is worth testing - the two below it have
-;	already wrapped 65536 times to get here
 		INC	valQncSpin + 2
 		LDA	valQncSpin + 2
 		CMP	#VAL_QNC_SPINMX
@@ -554,9 +356,9 @@ _quincyOsc3Half:
 _quincyMeasSID:
 ;-----------------------------------------------------------
 ;	Fsid, by counting oscillator 3's accumulator wraps against the
-;	CIA we have just calibrated.
+;	CIA the raster has just calibrated.
 ;
-;	Voice 3 of SID 0 runs a sawtooth with the gate CLOSED - the
+;	Voice 3 of SID 0 runs a sawtooth with the gate SHUT - the
 ;	envelope never opens, so nothing is heard, but the oscillator
 ;	free runs and $D41B reports the top eight bits of it.
 
@@ -662,7 +464,7 @@ _quincyMeasSID:
 		PLX
 
 @dead:
-;	No readback.  valQncOsc3 stays zero, and the report says so
+;	No readback.  valQncOsc3 stays zero and the report says so
 ;	rather than printing a number that means nothing.
 		LDA	#$00
 		STA	valQncFsid
@@ -671,6 +473,94 @@ _quincyMeasSID:
 		STA	valQncFsid + 3
 
 		JMP	@quiet
+
+
+;-----------------------------------------------------------
+_quincyReadPtr:
+;-----------------------------------------------------------
+;	The audio DMA channel 0 play pointer into valQncTmp32.
+
+		LDA	$D72A
+		STA	valQncTmp32
+		LDA	$D72B
+		STA	valQncTmp32 + 1
+		LDA	$D72C
+		STA	valQncTmp32 + 2
+		LDA	#$00
+		STA	valQncTmp32 + 3
+
+		RTS
+
+
+;-----------------------------------------------------------
+_quincyProbeDMA:
+;-----------------------------------------------------------
+;	Not a measurement - a question.  Start a channel walking and
+;	report what its pointer reads and whether it moves.
+;
+;	This was the reference until hardware said otherwise: $D72B
+;	came back high enough that a wait for it fell straight through.
+;	Printing the raw value is how the next person finds that out in
+;	one run instead of three.
+
+		LDA	#$00
+		STA	$D720
+
+		LDA	#$00
+		STA	$D721
+		STA	$D722
+		LDA	#VAL_QNC_DMABANK
+		STA	$D723
+
+		LDA	#$F0
+		STA	$D727
+		LDA	#$FF
+		STA	$D728
+
+		LDA	#<(VAL_QNC_RATE24)
+		STA	$D724
+		LDA	#>(VAL_QNC_RATE24)
+		STA	$D725
+		LDA	#$00
+		STA	$D726
+
+;	Silent, both sides
+		LDA	#$00
+		STA	$D729
+		STA	$D71C
+
+		LDA	#(VAL_BEN_ADCTL_EN | VAL_BEN_ADCTL_8BIT)
+		STA	$D720
+
+		JSR	_quincyReadPtr
+
+		__REN_MOV_MEM32_MEM32	valQncDmaP, valQncTmp32
+
+		LDX	#VAL_QNC_DMAFRM
+@loop:
+		JSR	_quincyWaitFrame
+		DEX
+		BNE	@loop
+
+		JSR	_quincyReadPtr
+
+		SEC
+		LDA	valQncTmp32
+		SBC	valQncDmaP
+		STA	valQncDmaD
+		LDA	valQncTmp32 + 1
+		SBC	valQncDmaP + 1
+		STA	valQncDmaD + 1
+		LDA	valQncTmp32 + 2
+		SBC	valQncDmaP + 2
+		STA	valQncDmaD + 2
+		LDA	#$00
+		STA	valQncDmaD + 3
+
+		LDA	#$00
+		STA	$D720
+
+		RTS
 
 
 ;-----------------------------------------------------------
@@ -684,21 +574,65 @@ _quincyRelease:
 
 
 ;-----------------------------------------------------------
+_quincyRow:
+;-----------------------------------------------------------
+;	Label at ptrTemp0 on row .X, its value from valQncTmp32 at
+;	column 24.
+
+		PHX
+
+;	row * 80, which is row * 16 then doubled twice
+		TXA
+		ASL
+		ASL
+		ASL
+		ASL
+		STA	valQncTmp
+		LDA	#$00
+		ROL
+		STA	valQncTmp + 1
+
+		ASL	valQncTmp
+		ROL	valQncTmp + 1
+		ASL	valQncTmp
+		ROL	valQncTmp + 1
+
+		CLC
+		LDA	valQncTmp
+		ADC	#<(ADDR_SCREEN)
+		STA	ptrScreen
+		LDA	valQncTmp + 1
+		ADC	#>(ADDR_SCREEN)
+		STA	ptrScreen + 1
+
+		JSR	displayPString
+
+		CLC
+		LDA	ptrScreen
+		ADC	#24
+		STA	numConvHeapPtr
+		LDA	ptrScreen + 1
+		ADC	#$00
+		STA	numConvHeapPtr + 1
+
+		__REN_MOV_MEM32_MEM32	numConvVAL32, valQncTmp32
+
+		JSR	numConvPRT32
+
+		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
 _quincyReport:
 ;-----------------------------------------------------------
-;	Everything measured, plus the two lines to paste into
-;	benito.s.  The constants are printed, not the raw rates,
-;	because the constants are what anyone actually needs.
 
-;	Which standard this machine is in decides which pair of
-;	constants the numbers belong to, so it is latched here and the
-;	labels below name the constant outright.  Printing "CIA?CS" and
-;	leaving the reader to work out which half of the pair they are
-;	holding is exactly the sort of thing that gets pasted into the
-;	wrong line.
-		LDA	$D06F
-		AND	#$80
-		STA	valQncNTSC
+;	The banner says which standard, and the constant labels below
+;	name themselves from it - printing CIA?CS and leaving the
+;	reader to work out which half of the pair they are holding is
+;	how a number ends up pasted into the wrong line.
+		LDA	valQncNTSC
 		BEQ	@pal
 
 		LDA	#<strQncNTSC
@@ -722,34 +656,18 @@ _quincyReport:
 
 		JSR	displayPString
 
-;	CIA ticks over the measured span
-		LDA	#<(ADDR_SCREEN + (80 * 18))
-		STA	ptrScreen
-		LDA	#>(ADDR_SCREEN + (80 * 18))
-		STA	ptrScreen + 1
-
-		LDA	#<strQncTick
+;	Ticks per frame - the measurement that assumes nothing
+		LDA	#<strQncFrame
 		STA	ptrTemp0
-		LDA	#>strQncTick
+		LDA	#>strQncFrame
 		STA	ptrTemp0 + 1
 
-		JSR	displayPString
+		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFrTk
 
-		LDA	#<(ADDR_SCREEN + (80 * 18) + 24)
-		STA	numConvHeapPtr
-		LDA	#>(ADDR_SCREEN + (80 * 18) + 24)
-		STA	numConvHeapPtr + 1
-
-		__REN_MOV_MEM32_MEM32	numConvVAL32, valQncCTck
-
-		JSR	numConvPRT32
+		LDX	#18
+		JSR	_quincyRow
 
 ;	The CIA constant
-		LDA	#<(ADDR_SCREEN + (80 * 19))
-		STA	ptrScreen
-		LDA	#>(ADDR_SCREEN + (80 * 19))
-		STA	ptrScreen + 1
-
 		LDA	valQncNTSC
 		BEQ	@ciapal
 
@@ -767,71 +685,19 @@ _quincyReport:
 		STA	ptrTemp0 + 1
 
 @ciashow:
-		JSR	displayPString
+		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFcia
 
-		LDA	#<(ADDR_SCREEN + (80 * 19) + 24)
-		STA	numConvHeapPtr
-		LDA	#>(ADDR_SCREEN + (80 * 19) + 24)
-		STA	numConvHeapPtr + 1
+		LDX	#19
+		JSR	_quincyRow
 
-		__REN_MOV_MEM32_MEM32	numConvVAL32, valQncFciaA
+;	The SID constant, or a note that the readback is not there
+		LDA	valQncOsc3
+		BNE	@sidok
 
-		JSR	numConvPRT32
-
-;	The same measurement at eight times the traffic.  These two
-;	agreeing is what says the audio DMA is a clock and not just a
-;	consequence of getting the bus.
 		LDA	#<(ADDR_SCREEN + (80 * 20))
 		STA	ptrScreen
 		LDA	#>(ADDR_SCREEN + (80 * 20))
 		STA	ptrScreen + 1
-
-		LDA	#<strQncFast
-		STA	ptrTemp0
-		LDA	#>strQncFast
-		STA	ptrTemp0 + 1
-
-		JSR	displayPString
-
-		LDA	#<(ADDR_SCREEN + (80 * 20) + 24)
-		STA	numConvHeapPtr
-		LDA	#>(ADDR_SCREEN + (80 * 20) + 24)
-		STA	numConvHeapPtr + 1
-
-		__REN_MOV_MEM32_MEM32	numConvVAL32, valQncFciaB
-
-		JSR	numConvPRT32
-
-;	Ticks per frame - the reference with no bus arbitration in it
-		LDA	#<(ADDR_SCREEN + (80 * 21))
-		STA	ptrScreen
-		LDA	#>(ADDR_SCREEN + (80 * 21))
-		STA	ptrScreen + 1
-
-		LDA	#<strQncFrame
-		STA	ptrTemp0
-		LDA	#>strQncFrame
-		STA	ptrTemp0 + 1
-
-		JSR	displayPString
-
-		LDA	#<(ADDR_SCREEN + (80 * 21) + 24)
-		STA	numConvHeapPtr
-		LDA	#>(ADDR_SCREEN + (80 * 21) + 24)
-		STA	numConvHeapPtr + 1
-
-		__REN_MOV_MEM32_MEM32	numConvVAL32, valQncFrTk
-
-		JSR	numConvPRT32
-
-;	The SID constant, or a note that the readback is not there
-		LDA	#<(ADDR_SCREEN + (80 * 22))
-		STA	ptrScreen
-		LDA	#>(ADDR_SCREEN + (80 * 22))
-		STA	ptrScreen + 1
-
-		LDA	valQncOsc3
-		BNE	@sidok
 
 		LDA	#<strQncNoOs
 		STA	ptrTemp0
@@ -840,7 +706,7 @@ _quincyReport:
 
 		JSR	displayPString
 
-		RTS
+		JMP	@dma
 
 @sidok:
 		LDA	valQncNTSC
@@ -860,16 +726,33 @@ _quincyReport:
 		STA	ptrTemp0 + 1
 
 @sidshow:
-		JSR	displayPString
+		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFsid
 
-		LDA	#<(ADDR_SCREEN + (80 * 22) + 24)
-		STA	numConvHeapPtr
-		LDA	#>(ADDR_SCREEN + (80 * 22) + 24)
-		STA	numConvHeapPtr + 1
+		LDX	#20
+		JSR	_quincyRow
 
-		__REN_MOV_MEM32_MEM32	numConvVAL32, valQncFsid
+@dma:
+;	What the DMA pointer reads, and whether it moved.  Diagnosis,
+;	not measurement.
+		LDA	#<strQncPtr
+		STA	ptrTemp0
+		LDA	#>strQncPtr
+		STA	ptrTemp0 + 1
 
-		JSR	numConvPRT32
+		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncDmaP
+
+		LDX	#21
+		JSR	_quincyRow
+
+		LDA	#<strQncMoved
+		STA	ptrTemp0
+		LDA	#>strQncMoved
+		STA	ptrTemp0 + 1
+
+		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncDmaD
+
+		LDX	#22
+		JSR	_quincyRow
 
 		RTS
 
@@ -880,7 +763,7 @@ _quincyReport:
 ;graphics range and comes out as garbage, and so does underscore at
 ;$5F.  Hyphens instead, and everything shouted.
 strQncBusy:
-	.defPStr	"CLOCK: MEASURING, ABOUT 28 SECONDS. PLEASE WAIT."
+	.defPStr	"CLOCK: MEASURING, ABOUT 16 SECONDS. PLEASE WAIT."
 
 strQncPAL:
 	.defPStr	"CLOCK: MACHINE REPORTS PAL - USE THE PAL LINES. "
@@ -888,20 +771,14 @@ strQncPAL:
 strQncNTSC:
 	.defPStr	"CLOCK: MACHINE REPORTS NTSC - USE THE NTSC LINES"
 
-strQncTick:
-	.defPStr	"  CIA TICKS/SPAN"
+strQncFrame:
+	.defPStr	"  CIA TICKS/FRAME"
 
 strQncCIAP:
 	.defPStr	"  VAL-BEN-CIAPALCS"
 
 strQncCIAN:
 	.defPStr	"  VAL-BEN-CIANTSCS"
-
-strQncFast:
-	.defPStr	"  SAME AT 8X DMA RATE"
-
-strQncFrame:
-	.defPStr	"  CIA TICKS/FRAME"
 
 strQncSIDP:
 	.defPStr	"  VAL-BEN-SIDPALCS"
@@ -911,6 +788,12 @@ strQncSIDN:
 
 strQncNoOs:
 	.defPStr	"  SID CLOCK: NO OSC 3 READBACK ON THIS CORE"
+
+strQncPtr:
+	.defPStr	"  DMA PTR READS"
+
+strQncMoved:
+	.defPStr	"  DMA PTR MOVED"
 
 
 valQncNow:
@@ -922,54 +805,46 @@ valQncT0:
 valQncTick:
 	.dword		$00000000
 
-valQncCTck:
-	.dword		$00000000
-
 valQncFcia:
 	.dword		$00000000
 
-valQncFciaA:
-	.dword		$00000000
-
-valQncFciaB:
+valQncFsid:
 	.dword		$00000000
 
 valQncFrTk:
 	.dword		$00000000
 
-valQncK:
+valQncDmaP:
 	.dword		$00000000
 
-valQncKA:
-	.dword		VAL_QNC_KFCIA
-
-valQncKB:
-	.dword		VAL_QNC_KFCIAB
-
-valQncRate:
-	.word		$0000
-
-valQncFrCnt:
-	.word		$0000
-
-valQncFsid:
+valQncDmaD:
 	.dword		$00000000
 
 valQncTmp32:
 	.dword		$00000000
 
-;Four bytes, because the pointer wait legitimately runs for eight
-;seconds and has to be bounded above that
+valQncK:
+	.dword		$00000000
+
+valQncKP:
+	.dword		VAL_QNC_KFPAL
+
+valQncKN:
+	.dword		VAL_QNC_KFNTSC
+
 valQncSpin:
 	.dword		$00000000
 
 valQncTmp:
 	.word		$0000
 
+valQncFrCnt:
+	.word		$0000
+
 valQncOsc3:
 	.byte		$00
 
-;Zero for PAL, non zero for NTSC, latched when the report runs so
-;the constant labels can name themselves
+;Zero for PAL, non zero for NTSC, latched at the start so the scale
+;factor and the constant labels agree with each other
 valQncNTSC:
 	.byte		$00
