@@ -89,6 +89,25 @@ VAL_QNC_DMABANK		=	$03
 ;makes the constant come out whole.
 VAL_QNC_KFDMA		=	530296875
 
+;AND THE SAME SPAN AT EIGHT TIMES THE MEMORY TRAFFIC.
+;
+;The audio DMA is not unbound from the CPU: it takes the bus to
+;fetch, it blocks the CPU while it does, and it has its own
+;yielding rules.  So "the pointer advances at the rate register's
+;rate" is an ASSUMPTION - true if the rate accumulator is clocked,
+;false if it only advances when a fetch actually lands.
+;
+;13400 walks the same 32768 bytes in a single second instead of
+;eight, which is eight times the fetches and eight times the chance
+;to be delayed.  If the accumulator is gated the two runs disagree
+;and the DMA is not a timebase; if they agree it is.  One extra
+;second to settle it.
+;
+;	13400 * 40500000 / 128 = 4239843750, exactly, and still
+;	inside 32 bits - which is what caps the fast rate.
+VAL_QNC_RATEB		=	13400
+VAL_QNC_KFDMAB		=	4239843750
+
 ;The measured span, from play pointer mid-byte $40 to $C0.  Both
 ;ends are far from the start and the end of the walk, so nothing is
 ;timed while the channel is starting or stopping.
@@ -139,7 +158,39 @@ quincyCalibrate:
 		JSR	_quincyMeasRaster
 
 		JSR	_quincyMeasSID
+
+;	The DMA, twice, at rates eight times apart.  Agreement says its
+;	rate accumulator is clocked rather than gated on getting the
+;	bus, which is the one thing that could still make it a bad
+;	timebase.
+		LDA	#<(VAL_QNC_RATE24)
+		STA	valQncRate
+		LDA	#>(VAL_QNC_RATE24)
+		STA	valQncRate + 1
+
+		__REN_MOV_MEM32_MEM32	valQncK, valQncKDA
+
 		JSR	_quincyMeasDMA
+
+;	Stash it - the fast run below writes the same place
+		__REN_MOV_MEM32_MEM32	valQncFcD2, valQncFciaD
+
+		LDA	#<(VAL_QNC_RATEB)
+		STA	valQncRate
+		LDA	#>(VAL_QNC_RATEB)
+		STA	valQncRate + 1
+
+		__REN_MOV_MEM32_MEM32	valQncK, valQncKDB
+
+		JSR	_quincyMeasDMA
+
+		__REN_MOV_MEM32_MEM32	valQncFcD8, valQncFciaD
+
+;	Put the SLOW run back, because that is what the report shows as
+;	FCIA FROM DMA and what the frame rate is worked out from - a
+;	longer window and less to argue with
+		__REN_MOV_MEM32_MEM32	valQncFciaD, valQncFcD2
+
 		JSR	_quincyFrameRate
 
 		JSR	_quincyReport
@@ -593,9 +644,10 @@ _quincyMeasDMA:
 		LDA	#$FF
 		STA	$D728
 
-		LDA	#<(VAL_QNC_RATE24)
+;	Rate, whichever run this is
+		LDA	valQncRate
 		STA	$D724
-		LDA	#>(VAL_QNC_RATE24)
+		LDA	valQncRate + 1
 		STA	$D725
 		LDA	#$00
 		STA	$D726
@@ -625,7 +677,7 @@ _quincyMeasDMA:
 		JSR	_quincyReadCIA
 		JSR	_quincyElapsed
 
-		__BEN_MATH_MEM32_IMM32	valQncTick, VAL_QNC_KFDMA
+		__BEN_MATH_MEM32_MEM32	valQncTick, valQncK
 
 		LDA	$D77C
 		STA	valQncFciaD
@@ -952,6 +1004,16 @@ _quincyReport:
 		LDX	#$07
 		JSR	_quincyRow
 
+		LDA	#<strQncFcB
+		STA	ptrTemp0
+		LDA	#>strQncFcB
+		STA	ptrTemp0 + 1
+
+		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFcD8
+
+		LDX	#$08
+		JSR	_quincyRow
+
 		LDA	#<strQncFps
 		STA	ptrTemp0
 		LDA	#>strQncFps
@@ -959,7 +1021,7 @@ _quincyReport:
 
 		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFps
 
-		LDX	#$08
+		LDX	#$09
 		JSR	_quincyRow
 
 		RTS
@@ -971,13 +1033,13 @@ _quincyReport:
 ;graphics range and comes out as garbage, and so does underscore at
 ;$5F.  Hyphens instead, and everything shouted.
 strQncBusy:
-	.defPStr	"CLOCK TEST: MEASURING, ABOUT 25 SECONDS. PLEASE WAIT."
+	.defPStr	"CLOCK TEST: MEASURING, ABOUT 35 SECONDS. PLEASE WAIT."
 
 strQncPAL:
-	.defPStr	"CLOCK TEST - PAL.  REPORT ALL SEVEN NUMBERS.         "
+	.defPStr	"CLOCK TEST - PAL.  REPORT ALL EIGHT NUMBERS.         "
 
 strQncNTSC:
-	.defPStr	"CLOCK TEST - NTSC. REPORT ALL SEVEN NUMBERS.         "
+	.defPStr	"CLOCK TEST - NTSC. REPORT ALL EIGHT NUMBERS.         "
 
 strQncFrm1:
 	.defPStr	"  CIA TICKS/FRAME 1"
@@ -1006,6 +1068,9 @@ strQncNoOs:
 strQncFcD:
 	.defPStr	"  FCIA FROM DMA"
 
+strQncFcB:
+	.defPStr	"  FCIA DMA AT 8X"
+
 strQncFps:
 	.defPStr	"  FRAMES/SEC X1000"
 
@@ -1033,6 +1098,21 @@ valQncFrTk1:
 
 valQncFciaD:
 	.dword		$00000000
+
+valQncFcD2:
+	.dword		$00000000
+
+valQncFcD8:
+	.dword		$00000000
+
+valQncRate:
+	.word		$0000
+
+valQncKDA:
+	.dword		VAL_QNC_KFDMA
+
+valQncKDB:
+	.dword		VAL_QNC_KFDMAB
 
 valQncFps:
 	.dword		$00000000

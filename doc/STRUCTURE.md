@@ -77,7 +77,7 @@ the two note frequencies otherwise:
 
 `NF[]` is the existing `valBenNFL0`/`valBenNFH0` milliHz note table already used by
 `_benitoCalcSIDFreq`, so no new table was needed. `K = 2^24/40500000` is held as the
-0.32 constant `VAL_BEN_M65RATEK = floor(2^56/40500000) = 1779199853`.
+0.32 constant `VAL_BEN_M65RATEK = round(2^56/40500000) = 1779199853`.
 
 Unlike the SID note table this is **independent of PAL/NTSC** - the audio DMA is
 clocked from the fixed 40.5MHz system clock, not the CPU/CIA rate.

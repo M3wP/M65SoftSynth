@@ -92,11 +92,11 @@ the result there to be read or photographed. Loading or playing something redraw
 it.
 
 Anyone with a MEGA65 can run it, and the results are worth collecting across
-cores and board revisions. **Report all seven numbers**, plus which core and
+cores and board revisions. **Report all eight numbers**, plus which core and
 which video standard.
 
 ```
-CLOCK TEST - NTSC. REPORT ALL SEVEN NUMBERS.
+CLOCK TEST - NTSC. REPORT ALL EIGHT NUMBERS.
 
   CIA TICKS/FRAME 1       16569
   CIA TICKS/FRAME 2       16569
@@ -104,6 +104,7 @@ CLOCK TEST - NTSC. REPORT ALL SEVEN NUMBERS.
   VAL-BEN-SIDNTSCS       993146
   OSC 3 WRAPS               128
   FCIA FROM DMA          ??????
+  FCIA DMA AT 8X         ??????
   FRAMES/SEC X1000        ?????
 ```
 
@@ -132,6 +133,17 @@ timed against the audio DMA's play pointer, which runs off the fixed 40.5MHz
 system clock and therefore assumes **no frame rate at all**. It should agree with
 `VAL-BEN-CIA…CS`. A **0** means this core does not expose a usable play pointer,
 and the raster figure stands alone.
+
+**`FCIA DMA AT 8X`** is that same measurement over the same 32768 bytes at eight
+times the rate — one second instead of eight, and eight times the fetches. It
+answers the one remaining doubt about the DMA: it takes the bus, blocks the CPU
+and has its own yielding rules, so its pointer is only a timebase if the rate
+accumulator is **clocked** rather than advanced when a fetch lands.
+
+| | |
+|---|---|
+| **matches `FCIA FROM DMA`** | the accumulator is clocked; the pointer is a genuine stopwatch |
+| **differs** | it is gated on bus access, and the DMA figure should be discarded in favour of the raster |
 
 **`FRAMES/SEC X1000`** is the payoff: the DMA's `Fcia` divided by the raster's
 ticks/frame. That is the video frame rate **measured**, not assumed.
