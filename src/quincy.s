@@ -105,7 +105,16 @@ quincyCalibrate:
 		AND	#$80
 		STA	valQncNTSC
 
+;	Twice, because the first thing anyone asks of a measurement is
+;	whether it repeats.  Two ticks/frame figures side by side on the
+;	screen answer that without anyone having to write a number down
+;	and run it again.
 		JSR	_quincyMeasRaster
+
+		__REN_MOV_MEM32_MEM32	valQncFrTk1, valQncFrTk
+
+		JSR	_quincyMeasRaster
+
 		JSR	_quincyMeasSID
 		JSR	_quincyProbeDMA
 
@@ -649,17 +658,28 @@ _quincyReport:
 		STA	ptrTemp0 + 1
 
 @head:
-		LDA	#<(ADDR_SCREEN + (80 * 17))
+		LDA	#<(ADDR_SCREEN + (80 * 16))
 		STA	ptrScreen
-		LDA	#>(ADDR_SCREEN + (80 * 17))
+		LDA	#>(ADDR_SCREEN + (80 * 16))
 		STA	ptrScreen + 1
 
 		JSR	displayPString
 
-;	Ticks per frame - the measurement that assumes nothing
-		LDA	#<strQncFrame
+;	Ticks per frame, both runs.  These two agreeing is the whole
+;	claim that anything else on this screen is worth reading.
+		LDA	#<strQncFrm1
 		STA	ptrTemp0
-		LDA	#>strQncFrame
+		LDA	#>strQncFrm1
+		STA	ptrTemp0 + 1
+
+		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFrTk1
+
+		LDX	#17
+		JSR	_quincyRow
+
+		LDA	#<strQncFrm2
+		STA	ptrTemp0
+		LDA	#>strQncFrm2
 		STA	ptrTemp0 + 1
 
 		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFrTk
@@ -706,7 +726,7 @@ _quincyReport:
 
 		JSR	displayPString
 
-		JMP	@dma
+		JMP	@wraps
 
 @sidok:
 		LDA	valQncNTSC
@@ -731,6 +751,26 @@ _quincyReport:
 		LDX	#20
 		JSR	_quincyRow
 
+@wraps:
+;	The wrap count says outright whether the SID number above came
+;	from a real measurement.  128 is a pass; 0 means this core has
+;	no oscillator 3 readback and the SID clock needs the beat method
+;	instead.
+		LDA	#<strQncWrap
+		STA	ptrTemp0
+		LDA	#>strQncWrap
+		STA	ptrTemp0 + 1
+
+		LDA	valQncOsc3
+		STA	valQncTmp32
+		LDA	#$00
+		STA	valQncTmp32 + 1
+		STA	valQncTmp32 + 2
+		STA	valQncTmp32 + 3
+
+		LDX	#21
+		JSR	_quincyRow
+
 @dma:
 ;	What the DMA pointer reads, and whether it moved.  Diagnosis,
 ;	not measurement.
@@ -741,7 +781,7 @@ _quincyReport:
 
 		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncDmaP
 
-		LDX	#21
+		LDX	#22
 		JSR	_quincyRow
 
 		LDA	#<strQncMoved
@@ -751,7 +791,7 @@ _quincyReport:
 
 		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncDmaD
 
-		LDX	#22
+		LDX	#23
 		JSR	_quincyRow
 
 		RTS
@@ -763,16 +803,22 @@ _quincyReport:
 ;graphics range and comes out as garbage, and so does underscore at
 ;$5F.  Hyphens instead, and everything shouted.
 strQncBusy:
-	.defPStr	"CLOCK: MEASURING, ABOUT 16 SECONDS. PLEASE WAIT."
+	.defPStr	"CLOCK TEST: MEASURING, ABOUT 25 SECONDS. PLEASE WAIT."
 
 strQncPAL:
-	.defPStr	"CLOCK: MACHINE REPORTS PAL - USE THE PAL LINES. "
+	.defPStr	"CLOCK TEST - PAL.  REPORT ALL SEVEN NUMBERS.         "
 
 strQncNTSC:
-	.defPStr	"CLOCK: MACHINE REPORTS NTSC - USE THE NTSC LINES"
+	.defPStr	"CLOCK TEST - NTSC. REPORT ALL SEVEN NUMBERS.         "
 
-strQncFrame:
-	.defPStr	"  CIA TICKS/FRAME"
+strQncFrm1:
+	.defPStr	"  CIA TICKS/FRAME 1"
+
+strQncFrm2:
+	.defPStr	"  CIA TICKS/FRAME 2"
+
+strQncWrap:
+	.defPStr	"  OSC 3 WRAPS"
 
 strQncCIAP:
 	.defPStr	"  VAL-BEN-CIAPALCS"
@@ -812,6 +858,9 @@ valQncFsid:
 	.dword		$00000000
 
 valQncFrTk:
+	.dword		$00000000
+
+valQncFrTk1:
 	.dword		$00000000
 
 valQncDmaP:

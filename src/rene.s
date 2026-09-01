@@ -42,6 +42,10 @@ VEC_CPU_IRQ			=	$FFFE
 VEC_CPU_RESET		=	$FFFC
 VEC_CPU_NMI 		=	$FFFA
 
+;The HELP key, as $D610 reports it in ASCII mode.  The function keys
+;beside it come back as $F1 to $FD in the same scheme.
+VAL_REN_KEYHELP		=	$1F
+
 ;Default tempo of 120bpm in microseconds
 VAL_REN_DEFTEMPO	=	500000
 
@@ -488,13 +492,26 @@ main:
 		JMP	@updateSID
 
 @tstclock:
-;	'c' measures the CIA and SID clocks against the audio DMA and
-;	prints the two constants to paste into benito.s.  It borrows
-;	the player's timer for seventeen seconds, so it refuses while
-;	anything is playing rather than wrecking the performance.
+;	HELP runs the clock test - it measures the CIA tick rate and
+;	the SID oscillator clock against the video raster and prints
+;	the constants to paste into benito.s.  See doc/CLOCKS.md.
+;
+;	It borrows the player's timer for twenty five seconds, so it
+;	declines while anything is playing rather than wrecking the
+;	performance.
+;
+;	'c' does the same thing and is deliberately undocumented.  This
+;	is a test other people are asked to run and report back, and if
+;	HELP turns out to be a different code on some keyboard mapping
+;	then a second way in is the difference between a report and a
+;	shrug.
+		CMP	#VAL_REN_KEYHELP
+		BEQ	@doclock
+
 		CMP	#'c'
 		BNE	@next0
 
+@doclock:
 		LDA	flgRenPlay
 		BNE	@next0
 

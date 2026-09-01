@@ -77,41 +77,62 @@ underdetermined, and at least three stories fit everything observed:
 is worth an engineer's time, and no ear-fitted number can distinguish them.
 
 
-## Measuring it properly
+## Running the test
 
-`quincyCalibrate` — press **`c`** on the main screen with nothing playing. About
-28 seconds. It prints the constants to paste, not raw frequencies.
+**Press HELP on the main screen, with nothing playing.** About 25 seconds. It
+needs no file loaded and changes nothing — the player's timer is handed straight
+back afterwards.
 
-It reports **three** numbers for the CIA, and the reason is the audio DMA.
+(`c` does the same thing, as a fallback in case HELP reports a different code on
+some keyboard mapping. If HELP does nothing, try `c` and please say so.)
 
-### The audio DMA is a suspect reference
+Anyone with a MEGA65 can run it, and the results are worth collecting across
+cores and board revisions. **Report all seven numbers**, plus which core and
+which video standard.
 
-It is clocked from the fixed 40.5MHz system clock and is independent of PAL and
-NTSC, so its play pointer at `$D72A-$D72C` looks like a stopwatch. But the audio
-DMA is **not unbound from the CPU**: it takes the bus to fetch, it blocks the CPU
-while it does, and it has its own yielding rules. Whether the pointer advances on
-the clock or only when a fetch actually lands is an implementation question, and
-if it is the latter the pointer is not a timebase at all.
+```
+CLOCK TEST - NTSC. REPORT ALL SEVEN NUMBERS.
+  CIA TICKS/FRAME 1       16569
+  CIA TICKS/FRAME 2       16569
+  VAL-BEN-CIANTSCS       993146
+  VAL-BEN-SIDNTSCS       ??????
+  OSC 3 WRAPS               128
+  DMA PTR READS         ??????
+  DMA PTR MOVED         ??????
+```
 
-Bandwidth is not the worry — the slow run fetches about 4,046 bytes a second
-against a 40.5MHz memory system, roughly 0.01% of cycles. **Gating** is the
-worry.
+### Reading it
 
-So the DMA measurement runs **twice, at rates eight times apart** (1676 and
-13400). Eight times the fetches is eight times the chance to be delayed:
+**`CIA TICKS/FRAME 1` and `2`** are the measurement, run twice. **They should be
+identical, or differ by one.** That is the whole claim that anything else on the
+screen is worth reading — a diagnostic that does not repeat is measuring the
+wrong thing, and the tool this replaced never did repeat.
 
-- **The two agree** → the rate accumulator is clocked, the pointer is a
-  stopwatch, and the DMA figure stands.
-- **They disagree** → it is gated, and the entire DMA reference is thrown out.
+This number assumes nothing at all, which is why it is reported. Everything below
+it is derived.
 
-### The reference with no bus in it
+**`VAL-BEN-CIA…CS`** is ticks/frame times the frame rate, and is the line to
+paste into `src/benito.s`. The label names the constant outright so there is
+nothing to work out.
 
-The third number is **CIA ticks per video frame**, taken off the raster's bit 8,
-which rises exactly once per frame on both standards. Nothing in that path is
-arbitrated against memory — video timing is pinned by what a display will accept.
+**`VAL-BEN-SID…CS`** likewise, and **`OSC 3 WRAPS`** says whether to believe it:
 
-It is reported *per frame* rather than as a frequency so that it assumes nothing
-about the frame rate. And it separates every candidate on its own:
+| wraps | |
+|---|---|
+| **128** | the readback works and the SID figure is real |
+| **0** | this core has no oscillator 3 readback. The SID line is meaningless — use the beat method below |
+
+**`DMA PTR READS` and `DMA PTR MOVED`** are not a measurement, they are a
+question about the core. `MOVED` is how far `$D72A-$D72C` advanced over ten
+frames with a channel running at about 4,046 bytes a second, so **roughly 675**
+is a working pointer and **0** is a pointer that does not read back.
+
+On the NTSC hardware this was developed against, `READS` came back high enough
+that a wait for it fell through instantly — which is why the raster is the
+reference and the DMA is only probed. If someone's core reports a sensible
+`MOVED`, that is worth knowing.
+
+### What the numbers mean
 
 | `Fcia` | ticks/frame at PAL 50Hz | at NTSC 59.94Hz |
 |---|---|---|
@@ -121,19 +142,52 @@ about the frame rate. And it separates every candidate on its own:
 | 1,012,500 (40.5MHz/40) | 20250 | 16892 |
 | 1,022,727 (C64 NTSC) | 20455 | 17063 |
 
-Fifty ticks apart at the closest, against a measurement good to a tick or two.
+Fifty ticks apart at the closest, against a measurement good to a tick or two —
+so ticks/frame alone picks between the candidates.
 
-### The SID side
+**The measured NTSC figure was 16569**, which is none of them. At 59.94Hz that is
+`Fcia` ≈ 993,146.
 
-Oscillator 3 readback at `$D41B`: a sawtooth on voice 3 with the **gate shut**,
-so nothing is audible while the oscillator free-runs, and the accumulator's wraps
-are counted against the CIA. If the core does not implement the readback the wait
-times out and the harness says so rather than printing a number that means
-nothing.
+## The one assumption left
 
-The fallback if it does not is beat counting — a DAC tone at exactly 440Hz
-against a SID note computed for 440Hz, counting beats over a timed window. One
-beat in ten seconds is 0.023%.
+Converting ticks/frame to hertz needs the **frame rate**, and that is the only
+thing in here not measured. The constants assume the display standards, 50.000
+and 59.940.
+
+If a core runs C64 raster timing instead — 50.125 and 59.826 — then `Fcia` reads
+**high by 0.25% on PAL and 0.19% on NTSC**. Nobody needs to re-run anything to
+correct for that: ticks/frame is on the screen and `Fcia` is a plain multiply
+away from it.
+
+That is why ticks/frame is reported first and the derived figure second.
+
+## Why the audio DMA is not the reference
+
+It looked like the obvious one — clocked from the fixed 40.5MHz system clock,
+independent of PAL and NTSC — and it was, for two commits. Two objections killed
+it, in order of severity:
+
+1. **It is not unbound from the CPU.** It takes the bus to fetch, it blocks the
+   CPU while it does, and it has its own yielding rules. If its rate accumulator
+   advances on fetches rather than on the clock, the play pointer is not a
+   timebase. Bandwidth was never the worry — 4,046 bytes a second against a
+   40.5MHz memory system is about 0.01% of cycles. *Gating* was.
+2. **`$D72A-$D72C` does not read back as a play pointer.** On hardware `$D72B`
+   came back high enough that both threshold waits fell through in four
+   microseconds. The span measured 4 CIA ticks, `Fcia` computed to zero, and the
+   SID figure was zero only because it is derived from `Fcia`.
+
+The second one is decisive and cost a run to find, which is why the probe now
+prints what the pointer reads instead of quietly depending on it.
+
+The raster has neither problem: no bus arbitration anywhere in the path, and
+`$D011` bit 7 rises exactly once a frame on both standards.
+
+### If oscillator 3 readback is missing
+
+Fall back to beat counting — a DAC tone at exactly 440Hz against a SID note
+computed for 440Hz through the assumed `Fsid`, counting beats over a timed
+window. One beat in ten seconds is 0.023%. Not automated yet.
 
 
 ## Current values, and what they are
