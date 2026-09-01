@@ -218,12 +218,23 @@ except for a jump, and writes it **raw to the SID voice control register**:
 
 | value | meaning |
 |---|---|
-| `$00` | end of table |
-| `$01`-`$0F` | delay - **currently broken**, see below |
+| `$00` | no-op - advance one entry, changing nothing |
+| `$01`-`$0F` | delay - hold this entry for exactly that many pulses |
 | `$10`-`$DF` | waveform, written straight to the control register |
 | `$E0`-`$EF` | silence (writes `$00`) |
 | `$F0`-`$FE` | waveform, as `$10`-`$DF` |
 | `$FF` | jump; the second byte is the target index |
+
+**The table ends when the index runs past `wsiz`, not on `$00`.** This page
+said otherwise for a long time and the code never agreed with it: `$00` falls
+into `@donewav` and advances like any other command. A no-op is the more useful
+meaning and the existing behaviour was already it.
+
+A table is at most **254 bytes, so 127 entries** - `@valdata` rejects a non-zero
+length high byte and any odd length, and `wsiz` is a byte. The jump target is
+also a byte, so every entry is reachable. That is far more than a patch needs,
+because a patch is a *loop*, not a timeline: three entries and a jump run for as
+long as the note is held.
 
 Because the byte is the raw register value it **must carry bit 0, GATE**, or the note
 never gates and the voice stays silent. InsDesigner's wave-entry editor exposes the
@@ -243,12 +254,41 @@ sound correctly. Voice and sample patches are indexed separately -
 `_benitoPrgChange` masks `#$3F` into `idxBenVPc0` for channels 0-11 and `#$1F` into
 `idxBenSPc0` for 12-15 - so program 0 means different things on the two sides.
 
-### Known bug: the delay command
+### The delay command, and how it was broken
 
-For a value below `$10`, `_benitoProcPWav` does `SEC / SBC #$10`, so Delay 1 becomes
-a comparison against 241 and Delay 15 against 255. Every delay is 241-255 pulses
-regardless of what was asked for. The intended encoding is not recorded anywhere, so
-this needs a decision before it can be fixed. Avoid Delay entries until then.
+`_benitoProcPWav` used to `SEC / SBC #$10` before comparing - a leftover from an
+encoding where the delay band started at `$10` rather than `$01`. Below `$10` that
+wraps, so Delay 1 compared against 241 and Delay 15 against 255: every delay was
+241-255 pulses, about nine seconds at 100bpm, which reads as a frozen table rather
+than a slow one.
+
+Fixed by dropping the subtraction and counting up *before* the compare, so **Delay
+n costs exactly n pulses**. Testing first would have spent one pulse arriving at
+the entry and n more waiting on it.
+
+### How fast the tables actually step
+
+One step per **1/64 note**, which is `valBenPP64` pulses. That is tempo-locked on
+purpose - tracker-style patch stepping is part of the rhythm - and it is
+**independent of PPQN**, because `valBenPP64` is `PPQN / 16` and the pulse rate
+scales with PPQN by exactly the same factor:
+
+| PPQN | `valBenPP64` | step rate at 125bpm |
+|---|---|---|
+| 24 | 1 | 33 Hz |
+| 96 | 6 | 33 Hz |
+| 960 | 60 | 33 Hz |
+
+For reference a C64 raster player steps at 50 Hz, so 1/64 at 125bpm is about
+two thirds of that - the same ballpark for timbre, slightly slower for fast
+arpeggios. Matching 50 Hz exactly would want 187.5bpm, or a 1/128 step, which is
+one more `LSR` in `reneCalcTimer`.
+
+**`valBenPP64` has a floor of 1.** `PPQN / 16` truncates, so a file below 16 PPQN
+produced zero - and zero is not "every pulse", it is a countdown reload that
+decrements to `$FFFF` and stops the tables for 65535 pulses. The failure was
+silent: notes played, patches simply never modulated. `valRen32PQ` is clamped the
+same way, since it comes from the time signature meta event and is a divisor.
 
 ## InsDesigner
 
@@ -287,13 +327,20 @@ Right byte containing a hex letter was wrong. Replaced with `HexByte`.
 **New entries default to `$21`**, Saw + Gate - matching the synth's own fallback,
 since leaving GATE clear is the classic way to end up with a silent voice.
 
+**Deleting an entry now moves the jump targets with it.** They are absolute
+indices, so deleting an entry a jump landed above used to retarget it one entry
+late - in a looping patch, the loop drifted every time you edited. A jump that
+pointed *at* the deleted entry is left alone and so points at whatever moved up
+into the slot.
+
+**The Delay combo reads `(no change)`, `1` to `15`** rather than `0` to `F`. The
+value was always `ItemIndex`, so only the labels were wrong - but a count
+displayed as a hex digit invited Delay `A` meaning ten and looking like a letter.
+
 ### Still open
 
 - Deleting a wave entry does not adjust `$FF` jump targets, which are absolute
   indices into the table.
-- The Delay combo offers `'0'`-`'F'` mapping to `$00`-`$0F`, but `$00` is end-of-table
-  to the synth, so Delay 0 is not a delay. Related to the delay bug above; both need
-  the intended encoding settled first.
 - Banks still cannot be saved or reloaded - a bank exists only until the app closes,
   and `Attach to MID` is the only output.
 - `TPatch.Dirty` is never set, so the ` *` marker in the tree never appears.

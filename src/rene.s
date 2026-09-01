@@ -1503,6 +1503,27 @@ reneCalcTimer:
 
 		__REN_LSR_MEM16 valBenPP64
 
+;	Both of these are reload values for a countdown, so a zero is not
+;	"step every pulse" - it is decremented to $FFFF and the wave and
+;	pulse tables stop for 65535 pulses.  PPQN / 16 truncates, so any
+;	file below 16 PPQN lands there, and the failure is silent: the
+;	notes play, the patches simply never modulate.
+		LDA	valBenPP32
+		ORA	valBenPP32 + 1
+		BNE	@chk64
+
+		LDA	#$01
+		STA	valBenPP32
+
+@chk64:
+		LDA	valBenPP64
+		ORA	valBenPP64 + 1
+		BNE	@setit
+
+		LDA	#$01
+		STA	valBenPP64
+
+@setit:
 		JSR	reneSetTimer
 
 		RTS
@@ -2073,6 +2094,15 @@ readTimeSig:
 	.endif
 		BCS	@exit
 
+;	The time signature's "32nds per quarter note" byte, 8 in every
+;	sane file.  It is the divisor that makes valBenPP32, so a zero
+;	would divide by zero - take the default rather than the file.
+		CMP	#$00
+		BNE	@got32
+
+		LDA	#$08
+
+@got32:
 		STA	valRen32PQ
 
 		JSR	reneCalcTimer

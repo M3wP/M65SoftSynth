@@ -101,10 +101,14 @@
 > drums need no voice allocator, and the real cost is separating channel state
 > from voice state - which is the same work polyphony needs.
 >
-> Known unresolved, recorded in STRUCTURE.md: the wave table Delay command is
-> broken and needs its intended encoding settled; InsDesigner still cannot save
-> or reload a bank. The SID stereo question is answered - they are wired
-> R,R,L,L and panning them needs the mixer, which is a later job.
+> The wave table Delay command is FIXED and its encoding settled - `$01`-`$0F` is
+> a hold of exactly that many pulses, and `$00` is a no-op rather than the end of
+> the table, which is what the code always did. See STRUCTURE.md.
+>
+> InsDesigner writes the M65D chunk now, so a device map no longer needs
+> `doc/mkbank.py` - which is what was holding up an alpha. Still cannot save or
+> reload a bank. The SID stereo question is answered - they are wired R,R,L,L and
+> panning them needs the mixer, which is a later job.
 >
 > Build: `make` -> `obj/rene.prg`, `make tool` -> InsDesigner. Read
 > `STRUCTURE.md` first - it carries the hardware facts that were expensive to
@@ -373,5 +377,9 @@ Two notes from the code that bear on those:
   `1000000 / clock`, not `clock / 1000000` - see "The CIA is not clocked at the SID
   rate" in STRUCTURE.md before touching it. `valBenPP32`/`valBenPP64` still truncate, but they set wavetable step rate
   rather than tempo, so that was left alone.
-- Wavetable/pulse-table stepping is tied to `valBenPP64` (1/64th note), so patch modulation
-  speed follows tempo rather than running at a fixed rate — worth revisiting.
+- Wavetable/pulse-table stepping is tied to `valBenPP64` (1/64th note), so patch
+  modulation speed follows tempo. **That is deliberate and settled** - tracker-style
+  patch stepping is part of the rhythm, and STRUCTURE.md "The LFO must not be tempo
+  locked" says so explicitly. This line used to read "worth revisiting", which
+  contradicted it. It is independent of PPQN either way, and valBenPP64 has a floor
+  of 1 now because zero is a countdown reload that stops the tables dead.

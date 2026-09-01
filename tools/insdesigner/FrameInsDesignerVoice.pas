@@ -135,8 +135,13 @@ procedure TInsDesignerVoiceFrame.VirtualStringTree1DblClick(Sender: TObject);
         RefreshWaveTable;
     end;
 
-{	Delete the focused entry.  Note this does not adjust the targets of any
-    jump ($FF) entries, which are absolute indices. }
+{	Delete the focused entry, and move any jump that pointed past it.
+
+    Jump ($FF) targets are absolute indices, so deleting an entry above
+    which a jump lands silently retargets it one entry late - which in a
+    looping patch means the loop drifts every time you edit.  A jump that
+    pointed AT the deleted entry is left where it is, and so now points at
+    whatever moved up into that slot, which is the sane reading. }
 procedure TInsDesignerVoiceFrame.SpeedButton1Click(Sender: TObject);
     var
     i, j: Integer;
@@ -151,6 +156,11 @@ procedure TInsDesignerVoiceFrame.SpeedButton1Click(Sender: TObject);
         FVPatch.WaveTable[j]:= FVPatch.WaveTable[j + 1];
 
     SetLength(FVPatch.WaveTable, Length(FVPatch.WaveTable) - 1);
+
+    for j:= 0 to High(FVPatch.WaveTable) do
+        if  (FVPatch.WaveTable[j].Left = $FF)
+        and (FVPatch.WaveTable[j].Right > i) then
+            Dec(FVPatch.WaveTable[j].Right);
 
     RefreshWaveTable;
     end;

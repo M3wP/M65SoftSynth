@@ -2200,20 +2200,26 @@ _benitoProcPWav:
 		RTS
 
 @tstdly:
-;delay
+;delay - hold this entry for n pulses, n being the value itself
+;
+;	This used to SBC #$10 first, a leftover from an encoding where the
+;	delay band started at $10 rather than $01.  Below $10 that wraps,
+;	so Delay 1 compared against 241 and Delay 15 against 255 - every
+;	delay was nine seconds at 100bpm and the table read as frozen.
+;
+;	Counting up BEFORE the compare is what makes Delay n cost exactly
+;	n pulses.  Testing first would spend one pulse arriving at the
+;	entry and n more waiting on it.
 		CMP	#$10
 		BCS	@tstinaud
 
-		SEC
-		SBC	#$10
 		STA	valBenTmp0
 
+		INC	valBenVWtc0, X
 		LDA	valBenVWtc0, X
 
 		CMP	valBenTmp0
 		BCS	@donewav
-
-		INC	valBenVWtc0, X
 
 		JMP	@skipwav
 

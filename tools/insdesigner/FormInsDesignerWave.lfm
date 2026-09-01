@@ -173,7 +173,7 @@ object InsDesignerWaveForm: TInsDesignerWaveForm
     ItemHeight = 20
     ItemIndex = 1
     Items.Strings = (
-      '0'
+      '(no change)'
       '1'
       '2'
       '3'
@@ -183,12 +183,12 @@ object InsDesignerWaveForm: TInsDesignerWaveForm
       '7'
       '8'
       '9'
-      'A'
-      'B'
-      'C'
-      'D'
-      'E'
-      'F'
+      '10'
+      '11'
+      '12'
+      '13'
+      '14'
+      '15'
     )
     Style = csDropDownList
     TabOrder = 13
