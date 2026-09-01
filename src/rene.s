@@ -343,6 +343,11 @@ init:
 		JSR	initScreen
 		JSR	initAudio
 
+;	Measure the clock BEFORE benitoInit, which builds the note
+;	table from it.  Two seconds, and it is what makes a core change
+;	a non event - the clock moved 3% between two cores here.
+		JSR	quincyAutoCal
+
 		JSR	benitoInit
 
 		JSR	initIRQ
@@ -1606,16 +1611,8 @@ reneSetTimer:
 ;	not a rule, and it made every calibration ambiguous - see
 ;	doc/CLOCKS.md.
 
-;	Check if NTSC
-		LDA	$D06F
-		AND	#$80
-		BEQ	@pal
-
-		__BEN_DIV_IMM32_IMM32	VAL_BEN_CIANTSCS, 1000000
-		JMP	@cont0
-
-@pal:
-		__BEN_DIV_IMM32_IMM32	VAL_BEN_CIAPALCS, 1000000
+;	The measured clock, not an assembly time constant
+		__BEN_DIV_MEM32_IMM32	valBenCIACS, 1000000
 
 @cont0:
 ;	Take a 16.16 slice of the 32.32 quotient - the low half of the

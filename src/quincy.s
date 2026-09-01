@@ -150,6 +150,194 @@ VAL_QNC_MIDHI		=	$C0
 ;the screen and a hang.
 VAL_QNC_PTRMX		=	$08
 
+;How far apart the two startup passes may be before the measurement
+;is refused and the compiled constants stand.  1024 Hz on a
+;megahertz is 0.1%, about 1.7 cents - well inside anything audible,
+;and hundreds of times looser than the 17 parts per million the two
+;passes actually differed by on hardware.
+VAL_QNC_CALTOL		=	$04
+
+
+;-----------------------------------------------------------
+quincyAutoCal:
+;-----------------------------------------------------------
+;	Measure the clock at startup and USE it, so the constants in
+;	benito.s are only ever a fallback.
+;
+;	This exists because the clocks turned out to be per core.  Two
+;	MEGA65 cores measured 991258 and 1020785 for NTSC - 3% apart,
+;	which is half a semitone of tuning and three seconds a minute of
+;	drift.  Editing a source constant after every core update is not
+;	a workable answer; measuring at boot is.
+;
+;	Two seconds, both passes at the FAST rate.  The fast span was
+;	within 17 parts per million of the slow one on every core tried,
+;	which is a thirtieth of a cent - so the eight second run buys
+;	nothing here and only the agreement between two passes matters.
+;
+;	Fsid is set EQUAL to Fcia.  That is not a guess: it measured
+;	exactly equal on three of the four core-and-standard
+;	combinations, and on the fourth the oscillator 3 readback was
+;	demonstrably lying - the ear said the CIA figure was right.  The
+;	readback is not trustworthy enough to calibrate from, and there
+;	is nothing else that can measure the SID clock directly.
+
+		SEI
+
+;	The player's IRQ is not running yet at boot, but be explicit -
+;	this borrows the CIA
+		LDA	#%01111111
+		STA	$DC0D
+
+;	Seed the fallbacks for this standard first, so a failed
+;	measurement leaves something sensible behind
+		LDA	$D06F
+		AND	#$80
+		BEQ	@pal
+
+		__REN_MOV_MEM32_MEM32	valBenSIDCS, valQncDefSN
+		__REN_MOV_MEM32_MEM32	valBenCIACS, valQncDefCN
+
+		JMP	@meas
+
+@pal:
+		__REN_MOV_MEM32_MEM32	valBenSIDCS, valQncDefSP
+		__REN_MOV_MEM32_MEM32	valBenCIACS, valQncDefCP
+
+@meas:
+		LDA	#$00
+		STA	valBenCalOK
+
+;	Two seconds of nothing at boot is indistinguishable from a hang,
+;	so say what is going on before it starts
+		LDA	#<strQncCalW
+		STA	ptrTemp0
+		LDA	#>strQncCalW
+		STA	ptrTemp0 + 1
+
+		JSR	_quincyCalMsg
+
+		LDA	#<(VAL_QNC_RATEB)
+		STA	valQncRate
+		LDA	#>(VAL_QNC_RATEB)
+		STA	valQncRate + 1
+
+		__REN_MOV_MEM32_MEM32	valQncK, valQncKDB
+
+		JSR	_quincyMeasDMA
+
+		LDA	valQncFciaD
+		ORA	valQncFciaD + 1
+		ORA	valQncFciaD + 2
+		ORA	valQncFciaD + 3
+		LBEQ	@done
+
+		__REN_MOV_MEM32_MEM32	valQncFcD2, valQncFciaD
+
+		JSR	_quincyMeasDMA
+
+		LDA	valQncFciaD
+		ORA	valQncFciaD + 1
+		ORA	valQncFciaD + 2
+		ORA	valQncFciaD + 3
+		LBEQ	@done
+
+;	The two passes must agree.  Same rule as everywhere else here,
+;	and the only thing standing between a bad reading and a synth
+;	that is quietly out of tune.
+		SEC
+		LDA	valQncFcD2
+		SBC	valQncFciaD
+		STA	valQncTmp32
+		LDA	valQncFcD2 + 1
+		SBC	valQncFciaD + 1
+		STA	valQncTmp32 + 1
+		LDA	valQncFcD2 + 2
+		SBC	valQncFciaD + 2
+		STA	valQncTmp32 + 2
+		LDA	valQncFcD2 + 3
+		SBC	valQncFciaD + 3
+		STA	valQncTmp32 + 3
+
+		LDA	valQncTmp32 + 2
+		ORA	valQncTmp32 + 3
+		BNE	@negt
+
+		LDA	valQncTmp32 + 1
+		CMP	#VAL_QNC_CALTOL
+		LBCC	@take
+
+		JMP	@done
+
+@negt:
+		LDA	valQncTmp32 + 2
+		AND	valQncTmp32 + 3
+		CMP	#$FF
+		LBNE	@done
+
+		LDA	valQncTmp32 + 1
+		CMP	#($100 - VAL_QNC_CALTOL)
+		LBCC	@done
+
+@take:
+		__REN_MOV_MEM32_MEM32	valBenCIACS, valQncFciaD
+		__REN_MOV_MEM32_MEM32	valBenSIDCS, valQncFciaD
+
+		LDA	#$01
+		STA	valBenCalOK
+
+@done:
+		LDA	#$00
+		STA	$D720
+
+;	And say how it went.  MEASURED means the clock came off this
+;	machine; ASSUMED means the compiled fallback is running and the
+;	tuning is only as good as whichever core it was written for.
+		LDA	valBenCalOK
+		BEQ	@assumed
+
+		LDA	#<strQncCalM
+		STA	ptrTemp0
+		LDA	#>strQncCalM
+		STA	ptrTemp0 + 1
+
+		JMP	@show
+
+@assumed:
+		LDA	#<strQncCalA
+		STA	ptrTemp0
+		LDA	#>strQncCalA
+		STA	ptrTemp0 + 1
+
+@show:
+		JSR	_quincyCalMsg
+
+		__REN_MOV_MEM32_MEM32	numConvVAL32, valBenCIACS
+
+		LDA	#<(ADDR_SCREEN + (80 * 24) + 20)
+		STA	numConvHeapPtr
+		LDA	#>(ADDR_SCREEN + (80 * 24) + 20)
+		STA	numConvHeapPtr + 1
+
+		JSR	numConvPRT32
+
+		CLI
+
+		RTS
+
+
+;-----------------------------------------------------------
+_quincyCalMsg:
+;-----------------------------------------------------------
+;	The pascal string at ptrTemp0 along the bottom line.
+
+		LDA	#<(ADDR_SCREEN + (80 * 24))
+		STA	ptrScreen
+		LDA	#>(ADDR_SCREEN + (80 * 24))
+		STA	ptrScreen + 1
+
+		JMP	displayPString
+
 
 ;-----------------------------------------------------------
 quincyCalibrate:
@@ -1251,6 +1439,15 @@ _quincyReport:
 ;this program is written in capitals - lowercase $61-$7A lands in the
 ;graphics range and comes out as garbage, and so does underscore at
 ;$5F.  Hyphens instead, and everything shouted.
+strQncCalW:
+	.defPStr	"CLOCK: CALIBRATING...                    "
+
+strQncCalM:
+	.defPStr	"CLOCK: MEASURED                      HZ  "
+
+strQncCalA:
+	.defPStr	"CLOCK: ASSUMED - NOT MEASURED        HZ  "
+
 strQncBusy:
 	.defPStr	"CLOCK TEST: MEASURING, ABOUT 35 SECONDS. PLEASE WAIT."
 
@@ -1341,6 +1538,16 @@ valQncKDA:
 
 valQncKDB:
 	.dword		VAL_QNC_KFDMAB
+
+;The compiled fallbacks, as dwords so the startup seed can copy them
+valQncDefSP:
+	.dword		VAL_BEN_SIDPALCS
+valQncDefCP:
+	.dword		VAL_BEN_CIAPALCS
+valQncDefSN:
+	.dword		VAL_BEN_SIDNTSCS
+valQncDefCN:
+	.dword		VAL_BEN_CIANTSCS
 
 valQncFps:
 	.dword		$00000000

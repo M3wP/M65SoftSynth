@@ -178,6 +178,15 @@ VAL_BEN_SIZSFQGN	=	$01000000
 VAL_BEN_SIDPALCS	=	982795
 VAL_BEN_CIAPALCS	=	982795
 
+;These four are only the FALLBACK now.  quincyAutoCal measures the
+;clock at startup and overwrites the two runtime values below, so
+;the compiled figures are what runs when the measurement cannot be
+;made - an emulator with no readable audio DMA pointer, say.
+;
+;That is what makes a core change a non event instead of a source
+;edit: the clock moved 3% between two cores here, which is half a
+;semitone and three seconds a minute.
+
 ;NTSC, on the NEWER core: 1020785 Hz from the DMA and 1020802 at
 ;eight times the rate, 17 apart in a million.  The older core gave
 ;991258 - if you go back to it, these two go back to 991258.
@@ -194,6 +203,21 @@ VAL_BEN_CIAPALCS	=	982795
 ;meant the loop finished.
 VAL_BEN_SIDNTSCS	=	1020785
 VAL_BEN_CIANTSCS	=	1020785
+
+
+;The clocks actually in use, seeded from the constants above and
+;then replaced by measurement.  Everything reads THESE, not the
+;constants.
+valBenSIDCS:
+	.dword		VAL_BEN_SIDPALCS
+
+valBenCIACS:
+	.dword		VAL_BEN_CIAPALCS
+
+;Set when the startup measurement succeeded, so the display can say
+;whether the clocks are measured or assumed
+valBenCalOK:
+	.byte		$00
 
 VAL_BEN_DEFPPQNT	=	48
 
@@ -5276,15 +5300,44 @@ _benitoCalcSIDFreq:
 ;	Calcuate frequency factor
 
 ;	Check if NTSC
-		LDA	$D06F
-		AND	#$80
-		BEQ	@pal
+;	Fsid arrives in Hz and the note table is in milliHz, so the
+;	divisor is Fsid * 1000.  Two math unit passes rather than one
+;	assembly time constant, because the clock is measured now.
+		__BEN_MATH_MEM32_IMM32	valBenSIDCS, 1000
 
-		__BEN_DIV_IMM32_IMM32	VAL_BEN_SIZSFQGN, (VAL_BEN_SIDNTSCS * 1000)
-		JMP	@cont0
+;	Take the product ASIDE before feeding it back in - writing
+;	$D770 restarts the unit and would corrupt the very product
+;	being copied
+		LDA	$D778
+		STA	valBenTmp1
+		LDA	$D779
+		STA	valBenTmp1 + 1
+		LDA	$D77A
+		STA	valBenTmp1 + 2
+		LDA	$D77B
+		STA	valBenTmp1 + 3
 
-@pal:
-		__BEN_DIV_IMM32_IMM32	VAL_BEN_SIZSFQGN, (VAL_BEN_SIDPALCS * 1000)
+		LDA	#<(.loword(VAL_BEN_SIZSFQGN))
+		STA	$D770
+		LDA	#>(.loword(VAL_BEN_SIZSFQGN))
+		STA	$D771
+		LDA	#<(.hiword(VAL_BEN_SIZSFQGN))
+		STA	$D772
+		LDA	#>(.hiword(VAL_BEN_SIZSFQGN))
+		STA	$D773
+
+		LDA	valBenTmp1
+		STA	$D774
+		LDA	valBenTmp1 + 1
+		STA	$D775
+		LDA	valBenTmp1 + 2
+		STA	$D776
+		LDA	valBenTmp1 + 3
+		STA	$D777
+
+@waitsf:
+		BIT	$D70F
+		BMI	@waitsf
 
 @cont0:
 ;	Store fractional result (multiply by $FFFFFFFF effectively)
