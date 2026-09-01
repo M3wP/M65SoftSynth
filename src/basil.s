@@ -123,6 +123,125 @@ numConvPRTINT:
 
 		RTS
 
+;-----------------------------------------------------------
+numConvPRT32:
+;-----------------------------------------------------------
+;	numConvVAL32 as ten decimal digits at (numConvHeapPtr), Y,
+;	leading zeros blanked to spaces.  The value is CONSUMED.
+;
+;	numConvPRTINT beside this stays sixteen bit: the player's
+;	counters are all under 65536 and there is no reason to make
+;	them pay for a ten digit loop.  Clock frequencies are seven
+;	digits, which is what this is for.
+
+		PHA
+		PHX
+		PHY
+
+		LDY	#$00
+		LDX	#$09
+
+		LDA	#%10000000
+		STA	numConvLEAD0
+
+@digit:
+		LDA	#'0'
+		STA	numConvDIGIT
+
+@sub:
+;	Trial subtraction of the power of ten in .X, kept only when it
+;	does not borrow
+		SEC
+		LDA	numConvVAL32
+		SBC	numConvP10A, X
+		STA	numConvTmp32
+		LDA	numConvVAL32 + 1
+		SBC	numConvP10B, X
+		STA	numConvTmp32 + 1
+		LDA	numConvVAL32 + 2
+		SBC	numConvP10C, X
+		STA	numConvTmp32 + 2
+		LDA	numConvVAL32 + 3
+		SBC	numConvP10D, X
+		STA	numConvTmp32 + 3
+		BCC	@done
+
+		LDA	numConvTmp32
+		STA	numConvVAL32
+		LDA	numConvTmp32 + 1
+		STA	numConvVAL32 + 1
+		LDA	numConvTmp32 + 2
+		STA	numConvVAL32 + 2
+		LDA	numConvTmp32 + 3
+		STA	numConvVAL32 + 3
+
+		INC	numConvDIGIT
+		JMP	@sub
+
+@done:
+		LDA	numConvDIGIT
+
+;	The units digit always prints, even as a zero
+		CPX	#$00
+		BEQ	@put
+
+		CMP	#'0'
+		BNE	@put
+
+		BIT	numConvLEAD0
+		BMI	@space
+
+@put:
+;	Shifting a zero into bit 7 is what ends the leading run
+		CLC
+		ROR	numConvLEAD0
+
+		STA	(numConvHeapPtr), Y
+		INY
+
+		JMP	@next
+
+@space:
+		LDA	#' '
+		STA	(numConvHeapPtr), Y
+		INY
+
+@next:
+		DEX
+		BPL	@digit
+
+		PLY
+		PLX
+		PLA
+
+		RTS
+
+
+numConvP10A:
+	.byte		<1, <10, <100, <1000, <10000
+	.byte		<100000, <1000000, <10000000, <100000000, <1000000000
+
+numConvP10B:
+	.byte		>1, >10, >100, >1000, >10000
+	.byte		>100000, >1000000, >10000000, >100000000, >1000000000
+
+numConvP10C:
+	.byte		^1, ^10, ^100, ^1000, ^10000
+	.byte		^100000, ^1000000, ^10000000, ^100000000, ^1000000000
+
+numConvP10D:
+	.byte		<(1 >> 24), <(10 >> 24), <(100 >> 24), <(1000 >> 24)
+	.byte		<(10000 >> 24), <(100000 >> 24), <(1000000 >> 24)
+	.byte		<(10000000 >> 24), <(100000000 >> 24), <(1000000000 >> 24)
+
+
+numConvVAL32:
+	.dword		$00000000
+
+numConvTmp32:
+	.dword		$00000000
+
+
 numConvT10L:
 	.byte 		<1
 	.byte 		<10

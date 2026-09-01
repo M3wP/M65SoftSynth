@@ -468,12 +468,27 @@ main:
 
 @tstF13:
 		CMP	#$FD
-		BNE	@next0
+		BNE	@tstclock
 
 		LDA	valRenSIDM
 		EOR	#$01
 		STA	valRenSIDM
 		JMP	@updateSID
+
+@tstclock:
+;	'c' measures the CIA and SID clocks against the audio DMA and
+;	prints the two constants to paste into benito.s.  It borrows
+;	the player's timer for seventeen seconds, so it refuses while
+;	anything is playing rather than wrecking the performance.
+		CMP	#'c'
+		BNE	@next0
+
+		LDA	flgRenPlay
+		BNE	@next0
+
+		JSR	quincyCalibrate
+
+		JMP	@next0
 
 
 @updateSID:
@@ -2222,6 +2237,8 @@ handleSysEvent:
 
 
 	.include	"basil.s"
+
+	.include	"quincy.s"
 
 
 	.include	"munch.s"

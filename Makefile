@@ -19,6 +19,7 @@ SOURCES = \
 	$(SRCDIR)/rene.s \
 	$(SRCDIR)/benito.s \
 	$(SRCDIR)/basil.s \
+	$(SRCDIR)/quincy.s \
 	$(SRCDIR)/munch.s \
 	$(SRCDIR)/bigglesworth.s \
 	$(SRCDIR)/minime.s
