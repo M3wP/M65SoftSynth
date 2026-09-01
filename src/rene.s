@@ -296,6 +296,10 @@ init:
 		CLD
 		SEI
 
+    ;LDA $D06F
+    ;AND #$7F
+    ;STA $D06F
+
 ;	Setup Mega65 features and speed
 		JSR	initM65IOFast
 
@@ -1544,29 +1548,37 @@ reneSetTimer:
 
 
 ;	Calcuate frequency factor
-
-;	Check if NTSC.
 ;
-;	The CIA tick rate is NOT the SID clock.  Measured against a DAW,
-;	the factor the CIA wants is 1000000 / VAL_BEN_CNT..., which for
-;	NTSC is 0.980392 - so the CIAs run near 980kHz while the SIDs run
-;	at 1020000Hz.  One constant serves both, through reciprocal
-;	formulas.  Do not "correct" this to clock / 1000000.
+;	Ticks per pulse is microseconds per pulse times the CIA clock in
+;	MHz - Fcia / 1000000.  Dimensionally that is the only thing it
+;	can be: a counter ticking Fcia times a second covers Fcia / 1e6
+;	ticks in a microsecond.
+;
+;	This was 1000000 / VAL_BEN_CNT..., the reciprocal, with a comment
+;	saying not to correct it.  It measured right because the SID and
+;	CIA clocks on this hardware happen to multiply to within a
+;	fraction of a percent of 10^12, so the reciprocal of one is very
+;	nearly the other.  That is an accident of the divider choices,
+;	not a rule, and it made every calibration ambiguous - see
+;	doc/CLOCKS.md.
+
+;	Check if NTSC
 		LDA	$D06F
 		AND	#$80
 		BEQ	@pal
 
-		__BEN_DIV_IMM32_IMM32	1000000, VAL_BEN_CNTNTSCS
+		__BEN_DIV_IMM32_IMM32	VAL_BEN_CIANTSCS, 1000000
 		JMP	@cont0
 
 @pal:
-		__BEN_DIV_IMM32_IMM32	1000000, VAL_BEN_CNTPALCS
+		__BEN_DIV_IMM32_IMM32	VAL_BEN_CIAPALCS, 1000000
 
 @cont0:
 ;	Take a 16.16 slice of the 32.32 quotient - the low half of the
-;	whole part and the high half of the fraction.  The factor is
-;	above 1 on NTSC and below it on PAL, so the whole part matters
-;	and the fraction on its own will not do.
+;	whole part and the high half of the fraction.  The factor sits
+;	just under 1 now on both standards, but the whole part still has
+;	to be carried: a clock above 1MHz puts it back over 1, and the
+;	fraction on its own was the bug that made PAL 66x too fast.
 		LDA	$D76A
 		STA	valRenDummy1
 		LDA	$D76B

@@ -124,11 +124,29 @@ VAL_BEN_CHFLG_POLY	=	$80
 VAL_BEN_CHFLG_PKEY	=	$40
 VAL_BEN_CHFLG_WIDE	=	$20
 VAL_BEN_SIZSFQGN	=	$01000000
-;The MEGA65 "1MHz" clock, which tunes both the SID oscillators
-;and the CIAs.  These are MEGA65 values, NOT the C64 ones - the
-;NTSC rate in particular differs.  See doc/STRUCTURE.md.
-VAL_BEN_CNTPALCS	=	985248
-VAL_BEN_CNTNTSCS	=	1020000
+;The SID oscillator clock and the CIA tick rate.  TWO different
+;things, measured separately, and they must never be folded back
+;into one number - see doc/CLOCKS.md for why that hid a 3.5%
+;error in plain sight for months.
+;
+;The short version: _benitoCalcSIDFreq needs the SID clock as a
+;frequency, and reneSetTimer needs the CIA clock as a frequency.
+;One constant served both only because it was used MULTIPLIED in
+;one place and RECIPROCALLY in the other, which is self consistent
+;only when Fsid * Fcia = 10^12.  Nothing makes that true.
+;
+;These four are seeded to reproduce EXACTLY what the single
+;constant did, so the calibration they came from is preserved:
+;the SID values are the fitted constants themselves, and the CIA
+;values are 10^12 divided by them, which is what the old
+;reciprocal formula was really using.  They are a starting point,
+;not a measurement.  Run the clock harness - main screen, 'C' -
+;and replace them with what it reports.
+VAL_BEN_SIDPALCS	=	1019775
+VAL_BEN_SIDNTSCS	=	1010963
+
+VAL_BEN_CIAPALCS	=	980608
+VAL_BEN_CIANTSCS	=	989156
 
 VAL_BEN_DEFPPQNT	=	48
 
@@ -5215,11 +5233,11 @@ _benitoCalcSIDFreq:
 		AND	#$80
 		BEQ	@pal
 
-		__BEN_DIV_IMM32_IMM32	VAL_BEN_SIZSFQGN, (VAL_BEN_CNTNTSCS * 1000)
+		__BEN_DIV_IMM32_IMM32	VAL_BEN_SIZSFQGN, (VAL_BEN_SIDNTSCS * 1000)
 		JMP	@cont0
 
 @pal:
-		__BEN_DIV_IMM32_IMM32	VAL_BEN_SIZSFQGN, (VAL_BEN_CNTPALCS * 1000)
+		__BEN_DIV_IMM32_IMM32	VAL_BEN_SIZSFQGN, (VAL_BEN_SIDPALCS * 1000)
 
 @cont0:
 ;	Store fractional result (multiply by $FFFFFFFF effectively)
