@@ -135,18 +135,31 @@ VAL_BEN_SIZSFQGN	=	$01000000
 ;one place and RECIPROCALLY in the other, which is self consistent
 ;only when Fsid * Fcia = 10^12.  Nothing makes that true.
 ;
-;These four are seeded to reproduce EXACTLY what the single
-;constant did, so the calibration they came from is preserved:
-;the SID values are the fitted constants themselves, and the CIA
-;values are 10^12 divided by them, which is what the old
-;reciprocal formula was really using.  They are a starting point,
-;not a measurement.  Run the clock harness - main screen, 'C' -
-;and replace them with what it reports.
+;NTSC is MEASURED, on hardware, by the clock test - press HELP on
+;the main screen.  16569 CIA ticks per video frame, repeated
+;exactly, with oscillator 3 readback working, and Fsid came out
+;equal to Fcia to within 0.0015%.  The SIDs and the CIAs on this
+;board run off ONE rate near 993kHz, and it is none of the values
+;anyone had guessed - not the C64 rate on either standard, not an
+;exact megahertz, not 40.5MHz over 40 or 41.
+;
+;What that replaced is worth keeping in view.  The ear fitted
+;single constant was 1010963, and split into the pair it implied
+;that is Fsid 1010963 and Fcia 989156 - so the tempo was 0.40% out
+;and the tuning 1.76%, about 31 cents.  One knob was being turned
+;to satisfy tempo and the pitch was quietly paying for it.
+;
+;PAL is NOT measured yet.  These two are still the ear fitted pair
+;and are wrong in the same way NTSC's were.  Run the test on a PAL
+;core and replace them.  If the clock really does not track the
+;video standard then PAL should report about 19863 ticks per frame
+;and the same 993kHz - but that is a prediction, not a value to
+;paste.
 VAL_BEN_SIDPALCS	=	1019775
-VAL_BEN_SIDNTSCS	=	1010963
-
 VAL_BEN_CIAPALCS	=	980608
-VAL_BEN_CIANTSCS	=	989156
+
+VAL_BEN_SIDNTSCS	=	993146
+VAL_BEN_CIANTSCS	=	993146
 
 VAL_BEN_DEFPPQNT	=	48
 
