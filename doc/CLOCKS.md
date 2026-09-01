@@ -97,13 +97,14 @@ which video standard.
 
 ```
 CLOCK TEST - NTSC. REPORT ALL SEVEN NUMBERS.
+
   CIA TICKS/FRAME 1       16569
   CIA TICKS/FRAME 2       16569
   VAL-BEN-CIANTSCS       993146
-  VAL-BEN-SIDNTSCS       ??????
+  VAL-BEN-SIDNTSCS       993146
   OSC 3 WRAPS               128
-  DMA PTR READS         ??????
-  DMA PTR MOVED         ??????
+  FCIA FROM DMA          ??????
+  FRAMES/SEC X1000        ?????
 ```
 
 ### Reading it
@@ -113,8 +114,7 @@ identical, or differ by one.** That is the whole claim that anything else on the
 screen is worth reading — a diagnostic that does not repeat is measuring the
 wrong thing, and the tool this replaced never did repeat.
 
-This number assumes nothing at all, which is why it is reported. Everything below
-it is derived.
+This number assumes nothing at all. Everything else is derived from it.
 
 **`VAL-BEN-CIA…CS`** is ticks/frame times the frame rate, and is the line to
 paste into `src/benito.s`. The label names the constant outright so there is
@@ -127,15 +127,21 @@ nothing to work out.
 | **128** | the readback works and the SID figure is real |
 | **0** | this core has no oscillator 3 readback. The SID line is meaningless — use the beat method below |
 
-**`DMA PTR READS` and `DMA PTR MOVED`** are not a measurement, they are a
-question about the core. `MOVED` is how far `$D72A-$D72C` advanced over ten
-frames with a channel running at about 4,046 bytes a second, so **roughly 675**
-is a working pointer and **0** is a pointer that does not read back.
+**`FCIA FROM DMA`** is the same quantity measured a completely different way —
+timed against the audio DMA's play pointer, which runs off the fixed 40.5MHz
+system clock and therefore assumes **no frame rate at all**. It should agree with
+`VAL-BEN-CIA…CS`. A **0** means this core does not expose a usable play pointer,
+and the raster figure stands alone.
 
-On the NTSC hardware this was developed against, `READS` came back high enough
-that a wait for it fell through instantly — which is why the raster is the
-reference and the DMA is only probed. If someone's core reports a sensible
-`MOVED`, that is worth knowing.
+**`FRAMES/SEC X1000`** is the payoff: the DMA's `Fcia` divided by the raster's
+ticks/frame. That is the video frame rate **measured**, not assumed.
+
+| | |
+|---|---|
+| **50000** or **59940** | the display standards hold, and the constants above can be pasted as they are |
+| **50125** or **59826** | this core runs C64 raster timing; scale the `Fcia` line by this over the standard |
+| anything else | interesting, and worth reporting on its own |
+| **0** | the DMA pointer was unavailable, so this could not be worked out |
 
 ### What the numbers mean
 
@@ -150,21 +156,54 @@ reference and the DMA is only probed. If someone's core reports a sensible
 Fifty ticks apart at the closest, against a measurement good to a tick or two —
 so ticks/frame alone picks between the candidates.
 
-**The measured NTSC figure was 16569**, which is none of them. At 59.94Hz that is
-`Fcia` ≈ 993,146.
+## What NTSC hardware actually said
 
-## The one assumption left
+```
+  CIA TICKS/FRAME 1       16569
+  CIA TICKS/FRAME 2       16569
+  VAL-BEN-CIANTSCS       993146
+  VAL-BEN-SIDNTSCS       993146
+  OSC 3 WRAPS               128
+```
 
-Converting ticks/frame to hertz needs the **frame rate**, and that is the only
-thing in here not measured. The constants assume the display standards, 50.000
-and 59.940.
+Three things came out of that.
 
-If a core runs C64 raster timing instead — 50.125 and 59.826 — then `Fcia` reads
-**high by 0.25% on PAL and 0.19% on NTSC**. Nobody needs to re-run anything to
-correct for that: ticks/frame is on the screen and `Fcia` is a plain multiply
-away from it.
+**It repeats exactly.** 16569 twice.
 
-That is why ticks/frame is reported first and the derived figure second.
+**The oscillator 3 readback works** — 128 wraps — so the SID figure is a real
+measurement and not a fallback.
+
+**The two clocks are the same.** `Fsid / Fcia` came out 1.000000, which the 16.16
+arithmetic resolves to 0.0015%. The SIDs and the CIAs on this board run off one
+rate, near **993kHz** at the assumed frame rate.
+
+That is **none of the five candidates.** Not the C64 rate on either standard, not
+an exact megahertz, and not 40.5MHz over 40 or 41.
+
+It also explains the ear-fitted constants exactly. Read in the *tempo* sense the
+NTSC fit implied 989,156 — **0.40% from the measurement**, which is what you would
+expect of an ear judging drift across 1:26. Read in the *pitch* sense it implied
+1,010,963 — **1.76% out, about 31 cents**. The single knob was being turned to
+satisfy tempo and the tuning was quietly paying for it, which is precisely what
+splitting the constants was for.
+
+## The frame rate, and how it stopped being an assumption
+
+Converting ticks/frame to hertz needs the **frame rate**, and for a while that
+was the only thing in here not measured — the constants simply assumed the
+display standards, 50.000 and 59.940.
+
+It does not have to be assumed, because there is a second timebase on the board
+that owes nothing to the video: the audio DMA runs off the fixed 40.5MHz system
+clock. Time the same CIA against the DMA's play pointer and `Fcia` comes out with
+no frame rate in it at all; divide that by the raster's ticks/frame and the frame
+rate falls out as a **measurement**.
+
+That is what `FCIA FROM DMA` and `FRAMES/SEC X1000` are.
+
+If the DMA pointer is unavailable on some core both read 0, and the raster figure
+stands on the assumed rate — with ticks/frame printed beside it, so correcting it
+later is a multiply rather than a re-run.
 
 ## Why the audio DMA is not the reference
 
@@ -177,13 +216,21 @@ it, in order of severity:
    advances on fetches rather than on the clock, the play pointer is not a
    timebase. Bandwidth was never the worry — 4,046 bytes a second against a
    40.5MHz memory system is about 0.01% of cycles. *Gating* was.
-2. **`$D72A-$D72C` does not read back as a play pointer.** On hardware `$D72B`
-   came back high enough that both threshold waits fell through in four
-   microseconds. The span measured 4 CIA ticks, `Fcia` computed to zero, and the
-   SID figure was zero only because it is derived from `Fcia`.
+2. **The play pointer read `$05C295` when the channel had been pointed at
+   `$030000`.** `$D72B` came back as `$C2`, so both threshold waits fell through
+   in four microseconds, the span measured 4 CIA ticks, `Fcia` computed to zero,
+   and the SID figure was zero only because it is derived from `Fcia`.
 
-The second one is decisive and cost a run to find, which is why the probe now
-prints what the pointer reads instead of quietly depending on it.
+The second was **our own bug, not the core's**. `$D721-$D723` is the *restart*
+address — where a looping channel goes back to — and the play offset is
+`$D72A-$D72C`, which has to be written separately. `_benitoNoteOn` does exactly
+that; the harness did not, so the channel carried on from wherever the last
+sample had left it.
+
+With the play offset set, the pointer advances as it should and the DMA is back
+as the second reference. The first objection stands as a caution rather than a
+disqualification: if the DMA figure and the raster figure ever disagree, the DMA
+is the one to suspect, because the raster has no bus in its path.
 
 The raster has neither problem: no bus arbitration anywhere in the path, and
 `$D011` bit 7 rises exactly once a frame on both standards.

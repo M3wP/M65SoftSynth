@@ -79,10 +79,27 @@ VAL_QNC_SPINMX		=	$0F
 VAL_QNC_RATE24		=	1676
 VAL_QNC_DMABANK		=	$03
 
-;Frames to let the DMA run before looking at its pointer again.  At
-;the rate above that is about 675 bytes, so a working pointer shows
-;a clearly non zero move and a dead one shows zero.
-VAL_QNC_DMAFRM		=	10
+;Fcia = ticks * RATE24 * 40500000 / 2^39 over a 32768 byte span, and
+;that factor pre-multiplied by 2^32 is a 0.32 constant:
+;
+;	1676 * 40500000 / 128 = 530296875, exactly
+;
+;so Fcia is the high 32 bits of ticks * this.  1676 walks the span
+;in about eight seconds, and is divisible by four, which is what
+;makes the constant come out whole.
+VAL_QNC_KFDMA		=	530296875
+
+;The measured span, from play pointer mid-byte $40 to $C0.  Both
+;ends are far from the start and the end of the walk, so nothing is
+;timed while the channel is starting or stopping.
+VAL_QNC_MIDLO		=	$40
+VAL_QNC_MIDHI		=	$C0
+
+;How long to wait for the pointer before giving up, in units of 16
+;million polls.  The honest wait is about eight seconds; this is
+;several times that, and it is the difference between a nought on
+;the screen and a hang.
+VAL_QNC_PTRMX		=	$08
 
 
 ;-----------------------------------------------------------
@@ -122,7 +139,8 @@ quincyCalibrate:
 		JSR	_quincyMeasRaster
 
 		JSR	_quincyMeasSID
-		JSR	_quincyProbeDMA
+		JSR	_quincyMeasDMA
+		JSR	_quincyFrameRate
 
 		JSR	_quincyReport
 
@@ -491,41 +509,84 @@ _quincyMeasSID:
 
 
 ;-----------------------------------------------------------
-_quincyReadPtr:
+_quincyWaitPtr:
 ;-----------------------------------------------------------
-;	The audio DMA channel 0 play pointer into valQncTmp32.
+;	Spin until the play pointer's middle byte reaches .A.  Carry
+;	set if it never got there.
+;
+;	Middle byte alone is enough: the pointer only climbs and it
+;	starts at zero in a bank of its own.  One byte of granularity
+;	is 247us against an eight second span.
+;
+;	Bounded, because this runs with interrupts off.
 
-		LDA	$D72A
-		STA	valQncTmp32
-		LDA	$D72B
-		STA	valQncTmp32 + 1
-		LDA	$D72C
-		STA	valQncTmp32 + 2
+		STA	valQncTmp
+
 		LDA	#$00
-		STA	valQncTmp32 + 3
+		STA	valQncSpin
+		STA	valQncSpin + 1
+		STA	valQncSpin + 2
+		STA	valQncSpin + 3
 
+@loop:
+		LDA	$D72B
+		CMP	valQncTmp
+		BCS	@done
+
+		INC	valQncSpin
+		BNE	@loop
+		INC	valQncSpin + 1
+		BNE	@loop
+		INC	valQncSpin + 2
+		BNE	@loop
+
+		INC	valQncSpin + 3
+		LDA	valQncSpin + 3
+		CMP	#VAL_QNC_PTRMX
+		BCC	@loop
+
+		SEC
+		RTS
+
+@done:
+		CLC
 		RTS
 
 
 ;-----------------------------------------------------------
-_quincyProbeDMA:
+_quincyMeasDMA:
 ;-----------------------------------------------------------
-;	Not a measurement - a question.  Start a channel walking and
-;	report what its pointer reads and whether it moves.
+;	Fcia again, timed against the audio DMA instead of the raster.
 ;
-;	This was the reference until hardware said otherwise: $D72B
-;	came back high enough that a wait for it fell straight through.
-;	Printing the raw value is how the next person finds that out in
-;	one run instead of three.
+;	This matters because the DMA runs off the fixed 40.5MHz system
+;	clock, so it needs NO assumption about the frame rate.  Agreeing
+;	with the raster figure is what turns the assumed frame rate into
+;	a measured one - see _quincyFrameRate below.
+;
+;	It failed the first time round for a reason worth recording:
+;	$D721-$D723 is the RESTART address, not the play position.  The
+;	play offset is $D72A-$D72C and has to be written separately -
+;	benitoNoteOn does exactly that.  Without it the channel carried
+;	on from wherever the last sample left it, the pointer read
+;	$05C295, and a wait for its middle byte to reach $C0 fell
+;	straight through.
 
 		LDA	#$00
 		STA	$D720
 
+;	Restart address, and the play offset that actually decides
+;	where the channel is NOW
 		LDA	#$00
 		STA	$D721
 		STA	$D722
 		LDA	#VAL_QNC_DMABANK
 		STA	$D723
+
+		LDA	#$00
+		STA	$D72A
+		STA	$D72B
+		LDA	#VAL_QNC_DMABANK
+		STA	$D72C
 
 		LDA	#$F0
 		STA	$D727
@@ -547,33 +608,110 @@ _quincyProbeDMA:
 		LDA	#(VAL_BEN_ADCTL_EN | VAL_BEN_ADCTL_8BIT)
 		STA	$D720
 
-		JSR	_quincyReadPtr
+		JSR	_quincyStartCIA
 
-		__REN_MOV_MEM32_MEM32	valQncDmaP, valQncTmp32
+		LDA	#VAL_QNC_MIDLO
+		JSR	_quincyWaitPtr
+		LBCS	@dead
 
-		LDX	#VAL_QNC_DMAFRM
-@loop:
-		JSR	_quincyWaitFrame
-		DEX
-		BNE	@loop
+		JSR	_quincyReadCIA
 
-		JSR	_quincyReadPtr
+		__REN_MOV_MEM32_MEM32	valQncT0, valQncNow
 
-		SEC
-		LDA	valQncTmp32
-		SBC	valQncDmaP
-		STA	valQncDmaD
-		LDA	valQncTmp32 + 1
-		SBC	valQncDmaP + 1
-		STA	valQncDmaD + 1
-		LDA	valQncTmp32 + 2
-		SBC	valQncDmaP + 2
-		STA	valQncDmaD + 2
-		LDA	#$00
-		STA	valQncDmaD + 3
+		LDA	#VAL_QNC_MIDHI
+		JSR	_quincyWaitPtr
+		LBCS	@dead
+
+		JSR	_quincyReadCIA
+		JSR	_quincyElapsed
+
+		__BEN_MATH_MEM32_IMM32	valQncTick, VAL_QNC_KFDMA
+
+		LDA	$D77C
+		STA	valQncFciaD
+		LDA	$D77D
+		STA	valQncFciaD + 1
+		LDA	$D77E
+		STA	valQncFciaD + 2
+		LDA	$D77F
+		STA	valQncFciaD + 3
 
 		LDA	#$00
 		STA	$D720
+
+		RTS
+
+@dead:
+		LDA	#$00
+		STA	$D720
+
+		STA	valQncFciaD
+		STA	valQncFciaD + 1
+		STA	valQncFciaD + 2
+		STA	valQncFciaD + 3
+
+		RTS
+
+
+;-----------------------------------------------------------
+_quincyFrameRate:
+;-----------------------------------------------------------
+;	Frames per second times 1000, from the DMA's Fcia divided by
+;	the raster's ticks per frame.
+;
+;	Nothing here assumes a frame rate - it MEASURES one.  50000 or
+;	59940 says the display standards are right and the constants
+;	above can be trusted as they stand; anything else says they
+;	cannot, and this is the number to scale them by.
+
+		LDA	valQncFciaD
+		ORA	valQncFciaD + 1
+		ORA	valQncFciaD + 2
+		ORA	valQncFciaD + 3
+		BEQ	@none
+
+		__BEN_MATH_MEM32_IMM32	valQncFciaD, 1000
+
+;	The low 32 bits of the product are the dividend
+		LDA	$D778
+		STA	$D770
+		LDA	$D779
+		STA	$D771
+		LDA	$D77A
+		STA	$D772
+		LDA	$D77B
+		STA	$D773
+
+		LDA	valQncFrTk
+		STA	$D774
+		LDA	valQncFrTk + 1
+		STA	$D775
+		LDA	valQncFrTk + 2
+		STA	$D776
+		LDA	valQncFrTk + 3
+		STA	$D777
+
+@wait:
+		BIT	$D70F
+		BMI	@wait
+
+		LDA	$D76C
+		STA	valQncFps
+		LDA	$D76D
+		STA	valQncFps + 1
+		LDA	$D76E
+		STA	valQncFps + 2
+		LDA	$D76F
+		STA	valQncFps + 3
+
+		RTS
+
+@none:
+		LDA	#$00
+		STA	valQncFps
+		STA	valQncFps + 1
+		STA	valQncFps + 2
+		STA	valQncFps + 3
 
 		RTS
 
@@ -804,22 +942,22 @@ _quincyReport:
 @dma:
 ;	What the DMA pointer reads, and whether it moved.  Diagnosis,
 ;	not measurement.
-		LDA	#<strQncPtr
+		LDA	#<strQncFcD
 		STA	ptrTemp0
-		LDA	#>strQncPtr
+		LDA	#>strQncFcD
 		STA	ptrTemp0 + 1
 
-		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncDmaP
+		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFciaD
 
 		LDX	#$07
 		JSR	_quincyRow
 
-		LDA	#<strQncMoved
+		LDA	#<strQncFps
 		STA	ptrTemp0
-		LDA	#>strQncMoved
+		LDA	#>strQncFps
 		STA	ptrTemp0 + 1
 
-		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncDmaD
+		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFps
 
 		LDX	#$08
 		JSR	_quincyRow
@@ -865,11 +1003,11 @@ strQncSIDN:
 strQncNoOs:
 	.defPStr	"  SID CLOCK: NO OSC 3 READBACK ON THIS CORE"
 
-strQncPtr:
-	.defPStr	"  DMA PTR READS"
+strQncFcD:
+	.defPStr	"  FCIA FROM DMA"
 
-strQncMoved:
-	.defPStr	"  DMA PTR MOVED"
+strQncFps:
+	.defPStr	"  FRAMES/SEC X1000"
 
 
 valQncNow:
@@ -893,10 +1031,10 @@ valQncFrTk:
 valQncFrTk1:
 	.dword		$00000000
 
-valQncDmaP:
+valQncFciaD:
 	.dword		$00000000
 
-valQncDmaD:
+valQncFps:
 	.dword		$00000000
 
 valQncTmp32:
