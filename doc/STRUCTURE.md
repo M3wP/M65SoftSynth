@@ -230,11 +230,19 @@ said otherwise for a long time and the code never agreed with it: `$00` falls
 into `@donewav` and advances like any other command. A no-op is the more useful
 meaning and the existing behaviour was already it.
 
-A table is at most **254 bytes, so 127 entries** - `@valdata` rejects a non-zero
-length high byte and any odd length, and `wsiz` is a byte. The jump target is
-also a byte, so every entry is reachable. That is far more than a patch needs,
-because a patch is a *loop*, not a timeline: three entries and a jump run for as
-long as the note is held.
+A table is at most **510 bytes, so 255 entries** - the ceiling on both sides,
+since `wsiz` and the index that walks it are both bytes. The jump target is also a
+byte, so every entry is reachable.
+
+It was 127 for a while, and the reason was not the size fields at all: the walk
+did `ASL / TAZ` to turn an entry number into a byte offset, and **`.Z` is eight
+bits**, so `n * 2` wrapped past entry 128. `_benitoTblSeek` puts the doubled index
+into the pointer instead and leaves `.Z` doing what it should, which is picking
+the two bytes of one entry. `@valdata` now accepts a length high byte of 1, and
+`@acceptdata` halves the length as a sixteen bit shift.
+
+Note that most patches want nothing like 255, because a patch is a *loop*, not a
+timeline: three entries and a jump run for as long as the note is held.
 
 Because the byte is the raw register value it **must carry bit 0, GATE**, or the note
 never gates and the voice stays silent. InsDesigner's wave-entry editor exposes the
@@ -268,27 +276,75 @@ the entry and n more waiting on it.
 
 ### How fast the tables actually step
 
-One step per **1/64 note**, which is `valBenPP64` pulses. That is tempo-locked on
-purpose - tracker-style patch stepping is part of the rhythm - and it is
-**independent of PPQN**, because `valBenPP64` is `PPQN / 16` and the pulse rate
+One step per **1/128 note**, which is `valBenPP128` pulses. That is tempo-locked
+on purpose - tracker-style patch stepping is part of the rhythm - and it is
+**independent of PPQN**, because `valBenPP128` is `PPQN / 32` and the pulse rate
 scales with PPQN by exactly the same factor:
 
-| PPQN | `valBenPP64` | step rate at 125bpm |
+| PPQN | `valBenPP128` | step rate at 125bpm |
 |---|---|---|
-| 24 | 1 | 33 Hz |
-| 96 | 6 | 33 Hz |
-| 960 | 60 | 33 Hz |
+| 96 | 3 | 66 Hz |
+| 192 | 6 | 66 Hz |
+| 480 | 15 | 66 Hz |
+| 960 | 30 | 66 Hz |
 
-For reference a C64 raster player steps at 50 Hz, so 1/64 at 125bpm is about
-two thirds of that - the same ballpark for timbre, slightly slower for fast
-arpeggios. Matching 50 Hz exactly would want 187.5bpm, or a 1/128 step, which is
-one more `LSR` in `reneCalcTimer`.
+**Lowering PPQN toward tracker values does not speed the tables up.** It is the
+single most natural wrong guess about this, and it is wrong in both directions:
+the divisor falls by exactly as much as the pulse rate does, and below 32 PPQN
+the truncation starts making it *inaccurate* rather than faster.
 
-**`valBenPP64` has a floor of 1.** `PPQN / 16` truncates, so a file below 16 PPQN
+It was 1/64 first, which is 33 Hz at 125bpm - below the 50 Hz a C64 raster player
+runs at, and this is meant to beat its heritage rather than trail it. Two `LSR`s
+instead of one gives 66 Hz. **1/256 is where it stops being worth it**: the
+divisor would be `PPQN / 64`, and 96 PPQN - the commonest there is - truncates to
+1 and runs 50% fast. `PPQN / 32` is exact at 96, 192, 480 and 960.
+
+**`valBenPP128` has a floor of 1.** The divide truncates, so a low enough PPQN
 produced zero - and zero is not "every pulse", it is a countdown reload that
 decrements to `$FFFF` and stops the tables for 65535 pulses. The failure was
 silent: notes played, patches simply never modulated. `valRen32PQ` is clamped the
 same way, since it comes from the time signature meta event and is a divisor.
+
+## Pulse tables
+
+The same shape as a wave table - two byte entries, `psiz` and `ptbl` beside `wsiz`
+and `wtbl` in `BEN_VPCH_REF`, subtype `$02` in the bank - stepped by
+`_benitoProcPPls` on the same 1/128 tick.
+
+| value | meaning |
+|---|---|
+| `$00` | no-op - advance, changing nothing |
+| `$01`-`$0F` | delay - hold this entry for that many pulses |
+| `$10`-`$1F` | **set**: width := `((cmd & $0F) << 8) | data`, twelve bits |
+| `$20`-`$2F` | **sweep**: width += `data` every pulse, `data` **signed** |
+| `$FF` | jump; the second byte is the target index |
+
+Everything else is reserved and advances like a no-op.
+
+**The sweep is applied before the table steps**, so a `set` landing on this pulse
+is not immediately dragged off the value it just asked for. A sweep keeps running
+through the delays after it - that is what makes a slow drift three entries rather
+than sixty - and through the end of the table, since it is voice state and not a
+table position.
+
+The width **saturates** at `$000` and `$FFF` rather than wrapping. A wrap would
+jump the width from one extreme to the other and click. The rate is left alone
+when it saturates; `sweep 0` is how a sweep is meant to stop.
+
+### The width had never been written at all
+
+`$D402`/`$D403` were never touched. The ghost carried a `width` field, `$003F` was
+stored into it at note on, and every read of it was commented out - so the SID kept
+whatever `_benitoInitSIDs` left, which is zero, and **PULSE was silent**. That is
+why `PULSE` was missing from the waveform lists in both `mkbank.py` and
+InsDesigner.
+
+A patch with no pulse table now seats **`$800`**, a square, and `_benitoPWWrite`
+puts it on the chip. `PULSE` is a real waveform from here.
+
+`test/pulse1` is the test: a plain square, a static narrow `$100`, a PWM sweep up
+and back about once every two seconds, and a one way drift that ends pinned wide
+open - the saturation being the point of the last one.
 
 ## InsDesigner
 

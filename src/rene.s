@@ -1496,12 +1496,16 @@ reneCalcTimer:
 
 		LDA	$D76C
 		STA	valBenPP32
-		STA	valBenPP64
+		STA	valBenPP128
 		LDA	$D76D
 		STA	valBenPP32 + 1
-		STA	valBenPP64 + 1
+		STA	valBenPP128 + 1
 
-		__REN_LSR_MEM16 valBenPP64
+;	32nds to 128ths is two halvings.  It was one, giving 1/64 and 33
+;	steps a second at 125bpm - below the 50 a C64 raster player runs
+;	at, which is the wrong side of the machine this is meant to beat.
+		__REN_LSR_MEM16 valBenPP128
+		__REN_LSR_MEM16 valBenPP128
 
 ;	Both of these are reload values for a countdown, so a zero is not
 ;	"step every pulse" - it is decremented to $FFFF and the wave and
@@ -1516,12 +1520,12 @@ reneCalcTimer:
 		STA	valBenPP32
 
 @chk64:
-		LDA	valBenPP64
-		ORA	valBenPP64 + 1
+		LDA	valBenPP128
+		ORA	valBenPP128 + 1
 		BNE	@setit
 
 		LDA	#$01
-		STA	valBenPP64
+		STA	valBenPP128
 
 @setit:
 		JSR	reneSetTimer

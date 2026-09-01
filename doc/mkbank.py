@@ -35,6 +35,10 @@ The waveform field is a whole wave table when it needs to be - entries
 separated by /, with Dn for a delay of n pulses and Jn to loop:
 
     --voice 2=TRI/D8/SAW/D8/J0,0,6,10,6,Buzz
+
+A PULSE patch wants a pulse table beside it, or it plays a plain square:
+
+    --voice 3=PULSE,0,0,15,8,PWM  --pulse 3=S100/W100/D15/W-100/D15/J1
 """
 import argparse
 import math
@@ -140,11 +144,7 @@ def sample_patch(idx, name, data, key=60, rate=RATE, signed=True,
 # SID control bytes, GATE already in them.  The wave table hands its
 # entry straight to the control register, so the gate bit has to be
 # part of the value or the note never sounds.
-#
-# PULSE is left out on purpose: the pulse width is still hardcoded to
-# $003F in the synth, which is a sliver of a duty cycle and barely
-# audible.  It goes in when the pulse table does.
-WAVES = {'TRI': 0x11, 'SAW': 0x21, 'NOISE': 0x81}
+WAVES = {'TRI': 0x11, 'SAW': 0x21, 'PULSE': 0x41, 'NOISE': 0x81}
 
 
 def voice_patch(idx, name, table, atk, dcy, sus, rel):
@@ -159,7 +159,7 @@ def voice_patch(idx, name, table, atk, dcy, sus, rel):
     head = meta8(name) + bytes([atk & 0x0F, dcy & 0x0F,
                                 sus & 0x0F, rel & 0x0F, 0, 0])
     assert len(head) == 14, len(head)
-    assert 0 < len(table) <= 127, 'wave table is 1 to 127 entries'
+    assert 0 < len(table) <= 255, 'wave table is 1 to 255 entries'
     body = b''.join(bytes(e) for e in table)
     return (rec(VAL_VTYP, idx, 0, head) +
             rec(VAL_VTYP, idx, 1, body))
@@ -204,8 +204,8 @@ def wave_entry(tok):
 
     if t.startswith('J') and t[1:].isdigit():
         n = int(t[1:])
-        if not 0 <= n <= 126:
-            raise SystemExit('wave entry %r: a jump target is 0 to 126'
+        if not 0 <= n <= 254:
+            raise SystemExit('wave entry %r: a jump target is 0 to 254'
                              % tok)
         return (0xFF, n)
 
@@ -232,6 +232,113 @@ def wave_entry(tok):
 def wave_table(spec):
     """A whole table - entries separated by /."""
     return [wave_entry(t) for t in spec.split('/')]
+
+
+def pulse_entry(tok):
+    """One pulse table entry, as its two bytes.
+
+        Sxxx    set the width outright, xxx being 000 to FFF
+        Wn      sweep: add n to the width every pulse, -128 to 127.
+                It keeps running through the delays after it, which is
+                what makes a slow drift three entries and not sixty
+        Dn      delay: hold this entry for n pulses, 1 to 15
+        Jn      jump to entry n
+        NOP     advance, changing nothing
+    """
+    t = tok.strip().upper()
+
+    if t == 'NOP':
+        return (0x00, 0x00)
+
+    if t.startswith('S'):
+        try:
+            v = int(t[1:], 16)
+        except ValueError:
+            raise SystemExit('pulse entry %r: Sxxx wants three hex digits'
+                             % tok)
+        if not 0 <= v <= 0xFFF:
+            raise SystemExit('pulse entry %r: a width is $000 to $FFF'
+                             % tok)
+        return (0x10 | (v >> 8), v & 0xFF)
+
+    if t.startswith('W'):
+        try:
+            v = int(t[1:], 10)
+        except ValueError:
+            raise SystemExit('pulse entry %r: Wn wants a signed rate'
+                             % tok)
+        if not -128 <= v <= 127:
+            raise SystemExit('pulse entry %r: a sweep rate is -128 to 127'
+                             % tok)
+        return (0x20, v & 0xFF)
+
+    if t.startswith('D') and t[1:].isdigit():
+        n = int(t[1:])
+        if not 1 <= n <= 15:
+            raise SystemExit('pulse entry %r: a delay is 1 to 15 pulses'
+                             % tok)
+        return (n, 0x00)
+
+    if t.startswith('J') and t[1:].isdigit():
+        n = int(t[1:])
+        if not 0 <= n <= 254:
+            raise SystemExit('pulse entry %r: a jump target is 0 to 254'
+                             % tok)
+        return (0xFF, n)
+
+    raise SystemExit('pulse entry %r: expected Sxxx, Wn, Dn, Jn or NOP'
+                     % tok)
+
+
+def pulse_table(spec):
+    return [pulse_entry(t) for t in spec.split('/')]
+
+
+def ptable_text(table):
+    out = []
+    for lo, hi in table:
+        if lo == 0x00:
+            out.append('NOP')
+        elif lo <= 0x0F:
+            out.append('D%d' % lo)
+        elif lo <= 0x1F:
+            out.append('S%03X' % (((lo & 0x0F) << 8) | hi))
+        elif lo <= 0x2F:
+            out.append('W%d' % (hi - 256 if hi > 127 else hi))
+        elif lo == 0xFF:
+            out.append('J%d' % hi)
+        else:
+            out.append('$%02X%02X' % (lo, hi))
+    return '/'.join(out)
+
+
+def parse_pulse(spec):
+    """IDX=TABLE - "2=S100/W100/D15/W-100/D15/J1"."""
+    idx, _, rest = spec.partition('=')
+    if not rest:
+        raise SystemExit('--pulse wants IDX=TABLE, got %r' % spec)
+    idx = int(idx, 0)
+    if not 0 <= idx <= 63:
+        raise SystemExit('--pulse %r: patch number is 0 to 63' % spec)
+    return idx, pulse_table(rest)
+
+
+def pulses_from_args(a):
+    """The pulse table records --pulse describes.
+
+    Emitted AFTER the voice records on purpose: the loader zeroes the
+    table pointers when it takes a patch's core, so a pulse page that
+    arrived first would be thrown away by its own patch header.
+    """
+    body = b''
+    lines = []
+    for spec in a.pulse or []:
+        idx, table = parse_pulse(spec)
+        assert 0 < len(table) <= 255, 'pulse table is 1 to 255 entries'
+        body += rec(VAL_VTYP, idx, 2, b''.join(bytes(e) for e in table))
+        lines.append('  pulse table for patch %-2d  %s'
+                     % (idx, ptable_text(table)))
+    return body, lines
 
 
 def table_text(table):
@@ -303,7 +410,10 @@ def voices_from_args(a):
         lines.append('  voice patch %-2d %-8s A%d D%d S%d R%d  %s'
                      % (idx, name, adsr[0], adsr[1], adsr[2], adsr[3],
                         table_text(table)))
-    return body, lines
+
+    pb, pl = pulses_from_args(a)
+
+    return body + pb, lines + pl
 
 
 DEV_NONE, DEV_SID, DEV_DAC, DEV_OPL = 0x00, 0x10, 0x20, 0x30
@@ -573,6 +683,12 @@ def main():
                          'wave entry or several separated by /.  '
                          'e.g. 0=TRI,0,6,10,6,Bass  '
                          '1=TRI/D8/SAW/D8/J0,0,6,10,6,Buzz')
+    ap.add_argument('--pulse', action='append',
+                    metavar='IDX=TABLE',
+                    help='give a voice patch a pulse table, repeatable.  '
+                         'Sxxx sets the width, Wn sweeps it by n a pulse, '
+                         'Dn delays, Jn loops.  '
+                         'e.g. 2=S100/W100/D15/W-100/D15/J1')
     ap.add_argument('--keep-bank', action='store_true',
                     help='drums: keep the M65B records already on --mid '
                          'and add the samples to them, which is how a '

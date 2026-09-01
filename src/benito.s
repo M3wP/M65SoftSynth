@@ -339,8 +339,18 @@ valBenPPQN:
 ;Pulses per "32nd note"
 valBenPP32:
 	.word		VAL_BEN_DEFPPQNT / 8
-valBenPP64:
-	.word		VAL_BEN_DEFPPQNT / 16
+
+;Pulses per "128th note" - the rate the wave and pulse tables step at.
+;
+;At 125bpm that is 15ms, so 66 steps a second, against the 50 a C64
+;raster player gets.  1/64 was the original choice and sat at 33, which
+;is BELOW the machine this is meant to outdo.
+;
+;1/256 would be 133 and is where it stops being worth it: the divisor
+;is PPQN / 64, so a 96 PPQN file - the commonest there is - truncates
+;to 1 and runs 50% fast.  PPQN / 32 is exact at 96, 192, 480 and 960.
+valBenPP128:
+	.word		VAL_BEN_DEFPPQNT / 32
 
 valBenTmp0:
 	.dword		$00000000
@@ -981,6 +991,28 @@ valBenVPlc0:
 	.byte		$00
 	.endrepeat
 
+;The running pulse width, twelve bits in a byte pair, and the signed
+;rate a SWEEP entry is adding to it every pulse.
+;
+;$800 is a square, and it is the default because a patch with no pulse
+;table still has to sound like something if it asks for the PULSE
+;waveform.  It used to get $3F - a sliver of a duty cycle, barely
+;audible - which is why PULSE was not offered as a waveform anywhere.
+valBenVPwL0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
+valBenVPwH0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$08
+	.endrepeat
+
+valBenVPsw0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
 valBenVBfqL0:
 	.repeat	VAL_BEN_NUMSVCE
 	.byte		$00
@@ -1208,9 +1240,9 @@ benitoPulse:
 
 		BNE	@next0
 
-		LDA	valBenPP64
+		LDA	valBenPP128
 		STA	valBenVCrpL0, X
-		LDA	valBenPP64 + 1
+		LDA	valBenPP128 + 1
 		STA	valBenVCrpH0, X
 
 		PHX
@@ -1249,12 +1281,12 @@ benitoPulse:
 
 		LDY	#BEN_VPCH_REF::wsiz
 		LDA	(ptrBenitoA32 + 2), Y
-		BEQ	@next0
+		BEQ	@pulse0
 
 		JSR	_benitoProcPWav
 
 		LDA	recBenSIDG + BEN_SIDC_GHOST::wmsk
-		BEQ	@next0
+		BEQ	@pulse0
 
 ;	Keep the shadow in step with the wavetable
 		LDA	recBenSIDG + BEN_SIDC_GHOST::wav
@@ -1270,6 +1302,15 @@ benitoPulse:
 		STA	(ptrBenitoA32), Y
 
 		STA	valBenDbg0
+
+@pulse0:
+;	The pulse table is stepped whether or not there is a wave table -
+;	a patch may well modulate its width and leave its waveform alone.
+		LDY	#BEN_VPCH_REF::psiz
+		LDA	(ptrBenitoA32 + 2), Y
+		BEQ	@next0
+
+		JSR	_benitoProcPPls
 
 @next0:
 		INX
@@ -1566,9 +1607,13 @@ benitoAcceptPBPage:
 		LDZ	#BEN_VPCH_REF::psiz
 
 @valdata:
+;	Up to 510 bytes, which is 255 entries - the ceiling on both sides,
+;	since wsiz and the index that walks it are both bytes.  An odd
+;	length is not a table of pairs at all.
 		LDY	#BEN_PBHD_DESC::sizeBE
 		LDA	(ptrBenitoPBDes16), Y
-		LBNE	@fail
+		CMP	#$02
+		LBCS	@fail
 
 		INY
 		LDA	(ptrBenitoPBDes16), Y
@@ -1619,8 +1664,15 @@ benitoAcceptPBPage:
 		JMP	@accept
 
 @acceptdata:
+;	The entry count is the byte length halved.  The length reaches 510
+;	now, so this is a sixteen bit shift and the answer is its low
+;	byte.  .Y arrives on the LOW length byte.
+		DEY
 		LDA	(ptrBenitoPBDes16), Y
 		LSR
+		INY
+		LDA	(ptrBenitoPBDes16), Y
+		ROR
 		STA	(ptrBenitoA32), Z
 		INZ
 		LDA	ptrBenitoPBDat32
@@ -2152,6 +2204,42 @@ _benitoGetSIDBase:
 
 
 ;-----------------------------------------------------------
+_benitoTblSeek:
+;-----------------------------------------------------------
+;	Advance ptrBenitoB32 to entry .A of the table it points at.
+;
+;	Entry n lives at base + n * 2, and this used to be ASL / TAZ - but
+;	.Z is eight bits, so n * 2 wrapped the moment a table passed 128
+;	entries.  THAT was the 127 entry ceiling, not the size fields:
+;	wsiz and the index are bytes and always held 255.
+;
+;	Putting the doubled index into the pointer instead leaves .Z doing
+;	what it should, which is picking the two bytes of one entry.
+
+		ASL
+		STA	valBenTmp1
+		LDA	#$00
+		ROL
+		STA	valBenTmp2
+
+		CLC
+		LDA	ptrBenitoB32
+		ADC	valBenTmp1
+		STA	ptrBenitoB32
+		LDA	ptrBenitoB32 + 1
+		ADC	valBenTmp2
+		STA	ptrBenitoB32 + 1
+		LDA	ptrBenitoB32 + 2
+		ADC	#$00
+		STA	ptrBenitoB32 + 2
+		LDA	ptrBenitoB32 + 3
+		ADC	#$00
+		STA	ptrBenitoB32 + 3
+
+		RTS
+
+
+;-----------------------------------------------------------
 _benitoProcPWav:
 ;-----------------------------------------------------------
 ;@halt:
@@ -2181,9 +2269,9 @@ _benitoProcPWav:
 		CMP	valBenTmp0
 		BCS	@skipwav
 
-		ASL
-		TAZ
+		JSR	_benitoTblSeek
 
+		LDZ	#$00
 		NOP
 		LDA	(ptrBenitoB32), Z
 
@@ -2260,6 +2348,201 @@ _benitoProcPWav:
 		STA	recBenSIDG + BEN_SIDC_GHOST::wmsk
 
 		JMP	@donewav
+
+
+;-----------------------------------------------------------
+_benitoPWWrite:
+;-----------------------------------------------------------
+;	Put the running pulse width of voice .X into that voice's $D402
+;	and $D403 - the low eight bits, then the top four.
+;
+;	The SID has twelve bits of pulse width and the high register holds
+;	only a nibble; the other four bits read back as whatever the chip
+;	feels like, which is one more reason everything is shadowed.
+
+		TXA
+		ASL
+		TAY
+
+		LDA	valBenSBA0, Y
+		STA	ptrBenitoB32
+		LDA	valBenSBA0 + 1, Y
+		STA	ptrBenitoB32 + 1
+
+		LDY	#$02
+		LDA	valBenVPwL0, X
+		STA	(ptrBenitoB32), Y
+
+		INY
+		LDA	valBenVPwH0, X
+		AND	#$0F
+		STA	(ptrBenitoB32), Y
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoProcPPls:
+;-----------------------------------------------------------
+;	One step of the pulse table for voice .X, with the patch at
+;	ptrBenitoA32 + 2.  Runs on the same 1/64 note tick as the wave
+;	table, and for the same reason - tracker style patch stepping is
+;	part of the rhythm.
+;
+;		$00        no-op, advance
+;		$01-$0F    delay: hold this entry for that many pulses
+;		$10-$1F    SET   width := ((cmd & $0F) << 8) | data
+;		$20-$2F    SWEEP width += data every pulse, data SIGNED
+;		$FF        jump; data is the target index
+;
+;	Everything else is reserved and advances like a no-op.
+;
+;	The SWEEP is applied BEFORE the table steps, so a SET landing on
+;	this pulse is not immediately dragged off the value it just asked
+;	for.  A sweep also survives the delays after it, which is what
+;	makes a slow drift three entries instead of sixty.
+
+		LDA	valBenVPsw0, X
+		BEQ	@table
+
+		CLC
+		ADC	valBenVPwL0, X
+		STA	valBenTmp0
+
+;	Sign extend the rate into the high byte - a negative rate carries
+;	$FF, not $00
+		LDA	valBenVPsw0, X
+		BMI	@negs
+
+		LDA	#$00
+		ADC	valBenVPwH0, X
+		STA	valBenTmp1
+
+;	Saturate rather than wrap.  A wrapped width jumps from one extreme
+;	to the other and clicks; the rate is left alone, since SWEEP 0 is
+;	how a sweep is meant to stop.
+		CMP	#$10
+		BCC	@store
+
+		LDA	#$FF
+		STA	valBenTmp0
+		LDA	#$0F
+		STA	valBenTmp1
+
+		JMP	@store
+
+@negs:
+		LDA	#$FF
+		ADC	valBenVPwH0, X
+		STA	valBenTmp1
+
+		CMP	#$80
+		BCC	@store
+
+		LDA	#$00
+		STA	valBenTmp0
+		STA	valBenTmp1
+
+@store:
+		LDA	valBenTmp0
+		STA	valBenVPwL0, X
+		LDA	valBenTmp1
+		STA	valBenVPwH0, X
+
+@table:
+		LDY	#BEN_VPCH_REF::ptbl
+		LDA	(ptrBenitoA32 + 2), Y
+		STA	ptrBenitoB32
+		INY
+		LDA	(ptrBenitoA32 + 2), Y
+		STA	ptrBenitoB32 + 1
+		INY
+		LDA	(ptrBenitoA32 + 2), Y
+		STA	ptrBenitoB32 + 2
+		LDA	#$00
+		STA	ptrBenitoB32 + 3
+
+		LDA	valBenVPli0, X
+		PHA
+		LDY	#BEN_VPCH_REF::psiz
+		LDA	(ptrBenitoA32 + 2), Y
+		STA	valBenTmp0
+		PLA
+		CMP	valBenTmp0
+		BCS	@write
+
+		JSR	_benitoTblSeek
+
+		LDZ	#$00
+		NOP
+		LDA	(ptrBenitoB32), Z
+
+;	no-op
+		BNE	@tstdly
+
+@donepls:
+		INC	valBenVPli0, X
+
+		LDA	#$00
+		STA	valBenVPlc0, X
+
+		JMP	@write
+
+@tstdly:
+		CMP	#$10
+		BCS	@tstset
+
+;	Count up before the compare, so Delay n is exactly n pulses -
+;	the same shape as the wave table's
+		STA	valBenTmp0
+
+		INC	valBenVPlc0, X
+		LDA	valBenVPlc0, X
+
+		CMP	valBenTmp0
+		BCS	@donepls
+
+		JMP	@write
+
+@tstset:
+		CMP	#$20
+		BCS	@tstswp
+
+		AND	#$0F
+		STA	valBenVPwH0, X
+
+		INZ
+		NOP
+		LDA	(ptrBenitoB32), Z
+		STA	valBenVPwL0, X
+
+		JMP	@donepls
+
+@tstswp:
+		CMP	#$30
+		BCS	@tstjmp
+
+		INZ
+		NOP
+		LDA	(ptrBenitoB32), Z
+		STA	valBenVPsw0, X
+
+		JMP	@donepls
+
+@tstjmp:
+		CMP	#$FF
+		BNE	@donepls
+
+		INZ
+		NOP
+		LDA	(ptrBenitoB32), Z
+		STA	valBenVPli0, X
+
+		LDA	#$00
+		STA	valBenVPlc0, X
+
+@write:
+		JMP	_benitoPWWrite
 
 
 ;-----------------------------------------------------------
@@ -2689,9 +2972,9 @@ _benitoNoteOn:
 		LDA	recBenSIDG + BEN_SIDC_GHOST::key
 		STA	valBenVKey0, X
 
-		LDA	valBenPP64
+		LDA	valBenPP128
 		STA	valBenVCrpL0, X
-		LDA	valBenPP64 + 1
+		LDA	valBenPP128 + 1
 		STA	valBenVCrpH0, X
 
 		LDA	#VAL_BEN_DEV_SID
@@ -2715,12 +2998,19 @@ _benitoNoteOn:
 		LDA	#$FF
 		STA	recBenSIDG + BEN_SIDC_GHOST::wmsk
 
-;		LDA	#$3F
-;		STA	recBenSIDG + BEN_SIDC_GHOST::width
-;		LDA	#$00
-;		STA	recBenSIDG + BEN_SIDC_GHOST::width + 1
+;	No patch at all still wants a width seated, or a default patch
+;	asking for PULSE would play whatever the last note left behind
+		LDX	valBenCurVc
 
-		JMP	@updatesid
+		LDA	#$00
+		STA	valBenVPli0, X
+		STA	valBenVPlc0, X
+		STA	valBenVPsw0, X
+		STA	valBenVPwL0, X
+		LDA	#$08
+		STA	valBenVPwH0, X
+
+		JMP	@nopulse
 
 @readpatch:
 		LDY	#BEN_VPCH_REF::type
@@ -2769,11 +3059,31 @@ _benitoNoteOn:
 		JSR	_benitoProcPWav
 
 @tstpulse:
-;		LDY	#BEN_VPCH_REF::psiz
-		LDA	#$3F
-		STA	recBenSIDG + BEN_SIDC_GHOST::width
+;	A new note starts the pulse table at the beginning, with nothing
+;	sweeping and a square seated under it - so a table whose first
+;	entry is a SWEEP rather than a SET starts somewhere sensible.
+		LDX	valBenCurVc
+
 		LDA	#$00
-		STA	recBenSIDG + BEN_SIDC_GHOST::width + 1
+		STA	valBenVPli0, X
+		STA	valBenVPlc0, X
+		STA	valBenVPsw0, X
+		STA	valBenVPwL0, X
+		LDA	#$08
+		STA	valBenVPwH0, X
+
+		LDY	#BEN_VPCH_REF::psiz
+		LDA	(ptrBenitoA32 + 2), Y
+		BEQ	@nopulse
+
+;	Run it once now so the table's first entry lands AT note on,
+;	exactly as the wave table does
+		JSR	_benitoProcPPls
+
+		JMP	@updatesid
+
+@nopulse:
+		JSR	_benitoPWWrite
 
 @updatesid:
 ;	Shadow the waveform byte - SID registers are write only, so note
@@ -2847,12 +3157,10 @@ _benitoNoteOn:
 		INY
 		LDA	recBenSIDG + BEN_SIDC_GHOST::freq + 1
 		STA	(ptrBenitoA32), Y
-;		INY
-;		LDA	recBenSIDG + BEN_SIDC_GHOST::width
-;		STA	(ptrBenitoA32), Y
-;		INY
-;		LDA	recBenSIDG + BEN_SIDC_GHOST::width + 1
-;		STA	(ptrBenitoA32), Y
+
+;	The pulse width at $D402/$D403 is NOT written here - _benitoPWWrite
+;	has already done it from the per voice shadow, which is the only
+;	thing that knows where a sweep has got to.
 
 		LDY	#$06
 
@@ -3453,6 +3761,15 @@ _benitoInitSIDs:
 ;	Match the control register value @loop1 writes below
 		LDA	#$20
 		STA	valBenVGat0, X
+
+;	Nothing is sweeping, and every width is a square
+		LDA	#$00
+		STA	valBenVPli0, X
+		STA	valBenVPlc0, X
+		STA	valBenVPsw0, X
+		STA	valBenVPwL0, X
+		LDA	#$08
+		STA	valBenVPwH0, X
 
 ;	Nothing is sounding, so nothing is bent, sustaining or held.
 ;	The owning channel is NOT cleared - that comes from the channel

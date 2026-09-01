@@ -384,20 +384,51 @@ def wave1():
     changes:
 
         0  plain triangle - the reference, nothing moving at all
-        1  TRI/SAW/J0, no delay - a step every 1/64 note, which at
-           125bpm is 33 a second and reads as a TIMBRE rather than as
+        1  TRI/SAW/J0, no delay - a step every 1/128 note, which at
+           125bpm is 66 a second and reads as a TIMBRE rather than as
            two waveforms taking turns
-        2  the same with Delay 8 - about a quarter second each, plainly
-           an alternation
-        3  Delay 15 - about half a second each, slow enough to count
+        2  Delay 15 - about 225ms each, plainly an alternation
+        3  three Delay 15s a side - about 675ms, slow enough to count
 
     Before the fix, parts 2 and 3 were indistinguishable from a single
-    waveform: SBC #$10 wrapped, so Delay 8 held for 248 pulses - seven
-    and a half seconds, longer than the note it was modulating.
+    waveform: SBC #$10 wrapped, so every delay ran 241-255 pulses,
+    longer than the note it was meant to be modulating.
 
-    125bpm is chosen so a 1/64 note is 30ms, which is the closest round
-    tempo to a C64 raster player's 50Hz and makes the arithmetic above
-    checkable by ear.
+    125bpm is chosen so a 1/128 note is 15ms, which makes the numbers
+    above checkable by ear against a C64 raster player's 50Hz.
+    """
+    s = Score()
+    s.tempo(125)
+
+    keys = [48, 55, 60, 52]
+
+    for part in range(4):
+        t = part * BAR * 4
+        s.prog(t, 0, part)
+
+        for i, k in enumerate(keys):
+            s.note(t + i * BAR, 0, k, BAR)
+
+    return s
+
+
+def pulse1():
+    """The pulse table, and the pulse width working at all.
+
+    Four parts, the same four held notes on channel 0 each time, all on
+    the PULSE waveform - which until now was unusable, because the width
+    was never written to the SID and the chip powered up at zero.
+
+        0  no pulse table - the default $800, a plain square
+        1  a static $100 - a narrow pulse, thin and nasal beside it
+        2  the classic PWM sweep, $100 up and back about once every two
+           seconds, which is the sound the table exists for
+        3  a one way drift from $000 upward, ending pinned wide open -
+           the saturation is the point, it should not click round
+
+    125bpm again, so a 1/128 note is 15ms and a sweep rate of 50 moves
+    the width by about 3300 a second - a full sweep in a little over a
+    second.
     """
     s = Score()
     s.tempo(125)
@@ -415,7 +446,7 @@ def wave1():
 
 
 TESTS = {'ring1': ring1, 'sync1': sync1, 'sync2': sync2, 'demo1': demo1,
-         'wave1': wave1}
+         'wave1': wave1, 'pulse1': pulse1}
 
 
 def main():

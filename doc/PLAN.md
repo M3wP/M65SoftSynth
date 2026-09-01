@@ -103,7 +103,14 @@
 >
 > The wave table Delay command is FIXED and its encoding settled - `$01`-`$0F` is
 > a hold of exactly that many pulses, and `$00` is a no-op rather than the end of
-> the table, which is what the code always did. See STRUCTURE.md.
+> the table, which is what the code always did. Tables reach 255 entries now; the
+> old 127 cap was `ASL / TAZ` overflowing an eight bit `.Z`, not the size fields.
+>
+> The PULSE TABLE is built - set, sweep, delay and jump, on the same 1/128 tick.
+> With it the pulse width reaches `$D402`/`$D403` for the first time, so the PULSE
+> waveform is usable at all: it was silent before, which is why neither tool
+> offered it. See STRUCTURE.md "Pulse tables". `test/pulse1` and `test/wave1` are
+> the tests, both UNHEARD on hardware so far.
 >
 > InsDesigner writes the M65D chunk now, so a device map no longer needs
 > `doc/mkbank.py` - which is what was holding up an alpha. Still cannot save or
@@ -377,9 +384,10 @@ Two notes from the code that bear on those:
   `1000000 / clock`, not `clock / 1000000` - see "The CIA is not clocked at the SID
   rate" in STRUCTURE.md before touching it. `valBenPP32`/`valBenPP64` still truncate, but they set wavetable step rate
   rather than tempo, so that was left alone.
-- Wavetable/pulse-table stepping is tied to `valBenPP64` (1/64th note), so patch
+- Wavetable/pulse-table stepping is tied to `valBenPP128` (1/128th note), so patch
   modulation speed follows tempo. **That is deliberate and settled** - tracker-style
   patch stepping is part of the rhythm, and STRUCTURE.md "The LFO must not be tempo
-  locked" says so explicitly. This line used to read "worth revisiting", which
-  contradicted it. It is independent of PPQN either way, and valBenPP64 has a floor
-  of 1 now because zero is a countdown reload that stops the tables dead.
+  locked" says so explicitly. It is independent of PPQN either way, and
+  `valBenPP128` has a floor of 1 because zero is a countdown reload that stops the
+  tables dead. It was 1/64 - 33 Hz at 125bpm, BELOW a C64 raster player's 50 - and
+  is now 66 Hz, which is the point: this should beat its heritage, not trail it.
