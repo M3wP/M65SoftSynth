@@ -97,6 +97,12 @@ quincyCalibrate:
 		LDA	#%01111111
 		STA	$DC0D
 
+;	Eight lines of report will not fit politely beside the player's
+;	display on a 25 row screen, so the test takes the screen.  What
+;	it leaves is the report, which is the point - nothing redraws
+;	over it until the next thing that sets flgRenDirty.
+		JSR	initScreen
+
 		JSR	_quincyBanner
 
 ;	Latch the standard once.  Everything below needs it - the scale
@@ -137,9 +143,9 @@ quincyCalibrate:
 ;-----------------------------------------------------------
 _quincyBanner:
 ;-----------------------------------------------------------
-		LDA	#<(ADDR_SCREEN + (80 * 17))
+		LDA	#<(ADDR_SCREEN)
 		STA	ptrScreen
-		LDA	#>(ADDR_SCREEN + (80 * 17))
+		LDA	#>(ADDR_SCREEN)
 		STA	ptrScreen + 1
 
 		LDA	#<strQncBusy
@@ -590,21 +596,45 @@ _quincyRow:
 
 		PHX
 
-;	row * 80, which is row * 16 then doubled twice
+;	row * 80 is row * 64 PLUS row * 16.  This read "row * 16 then
+;	doubled twice", which is row * 64 - so every line landed a fifth
+;	of the way up the screen from where it belonged, at a column
+;	that slid 16 further left each row, and the report wrote over
+;	itself and over the player's own display.
 		TXA
-		ASL
-		ASL
-		ASL
-		ASL
 		STA	valQncTmp
 		LDA	#$00
-		ROL
 		STA	valQncTmp + 1
 
+;	row * 16
 		ASL	valQncTmp
 		ROL	valQncTmp + 1
 		ASL	valQncTmp
 		ROL	valQncTmp + 1
+		ASL	valQncTmp
+		ROL	valQncTmp + 1
+		ASL	valQncTmp
+		ROL	valQncTmp + 1
+
+		LDA	valQncTmp
+		STA	valQncTmp2
+		LDA	valQncTmp + 1
+		STA	valQncTmp2 + 1
+
+;	twice more, so row * 64
+		ASL	valQncTmp
+		ROL	valQncTmp + 1
+		ASL	valQncTmp
+		ROL	valQncTmp + 1
+
+;	and the row * 16 back on top
+		CLC
+		LDA	valQncTmp
+		ADC	valQncTmp2
+		STA	valQncTmp
+		LDA	valQncTmp + 1
+		ADC	valQncTmp2 + 1
+		STA	valQncTmp + 1
 
 		CLC
 		LDA	valQncTmp
@@ -658,9 +688,9 @@ _quincyReport:
 		STA	ptrTemp0 + 1
 
 @head:
-		LDA	#<(ADDR_SCREEN + (80 * 16))
+		LDA	#<(ADDR_SCREEN)
 		STA	ptrScreen
-		LDA	#>(ADDR_SCREEN + (80 * 16))
+		LDA	#>(ADDR_SCREEN)
 		STA	ptrScreen + 1
 
 		JSR	displayPString
@@ -674,7 +704,7 @@ _quincyReport:
 
 		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFrTk1
 
-		LDX	#17
+		LDX	#$02
 		JSR	_quincyRow
 
 		LDA	#<strQncFrm2
@@ -684,7 +714,7 @@ _quincyReport:
 
 		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFrTk
 
-		LDX	#18
+		LDX	#$03
 		JSR	_quincyRow
 
 ;	The CIA constant
@@ -707,16 +737,16 @@ _quincyReport:
 @ciashow:
 		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFcia
 
-		LDX	#19
+		LDX	#$04
 		JSR	_quincyRow
 
 ;	The SID constant, or a note that the readback is not there
 		LDA	valQncOsc3
 		BNE	@sidok
 
-		LDA	#<(ADDR_SCREEN + (80 * 20))
+		LDA	#<(ADDR_SCREEN + (80 * 5))
 		STA	ptrScreen
-		LDA	#>(ADDR_SCREEN + (80 * 20))
+		LDA	#>(ADDR_SCREEN + (80 * 5))
 		STA	ptrScreen + 1
 
 		LDA	#<strQncNoOs
@@ -748,7 +778,7 @@ _quincyReport:
 @sidshow:
 		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFsid
 
-		LDX	#20
+		LDX	#$05
 		JSR	_quincyRow
 
 @wraps:
@@ -768,7 +798,7 @@ _quincyReport:
 		STA	valQncTmp32 + 2
 		STA	valQncTmp32 + 3
 
-		LDX	#21
+		LDX	#$06
 		JSR	_quincyRow
 
 @dma:
@@ -781,7 +811,7 @@ _quincyReport:
 
 		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncDmaP
 
-		LDX	#22
+		LDX	#$07
 		JSR	_quincyRow
 
 		LDA	#<strQncMoved
@@ -791,7 +821,7 @@ _quincyReport:
 
 		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncDmaD
 
-		LDX	#23
+		LDX	#$08
 		JSR	_quincyRow
 
 		RTS
@@ -885,6 +915,9 @@ valQncSpin:
 	.dword		$00000000
 
 valQncTmp:
+	.word		$0000
+
+valQncTmp2:
 	.word		$0000
 
 valQncFrCnt:

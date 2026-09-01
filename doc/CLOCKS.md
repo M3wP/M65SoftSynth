@@ -86,6 +86,11 @@ back afterwards.
 (`c` does the same thing, as a fallback in case HELP reports a different code on
 some keyboard mapping. If HELP does nothing, try `c` and please say so.)
 
+**It clears the screen and keeps it.** Eight lines of report do not fit politely
+beside the player's display on 25 rows, so the test takes the screen and leaves
+the result there to be read or photographed. Loading or playing something redraws
+it.
+
 Anyone with a MEGA65 can run it, and the results are worth collecting across
 cores and board revisions. **Report all seven numbers**, plus which core and
 which video standard.
