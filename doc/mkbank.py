@@ -27,10 +27,14 @@ InsDesigner has already put a bank into.
                                 --chan 0=SID0:0,POLY \\
                                 --chan 1=SID2:0
 
-Both modes will build plain SID voice patches as well, which is enough
-for a test that only wants a waveform and an envelope:
+Both modes will build SID voice patches as well:
 
     --voice 0=TRI,0,6,10,6,Bass  --voice 1=SAW,2,8,12,6,Accomp
+
+The waveform field is a whole wave table when it needs to be - entries
+separated by /, with Dn for a delay of n pulses and Jn to loop:
+
+    --voice 2=TRI/D8/SAW/D8/J0,0,6,10,6,Buzz
 """
 import argparse
 import math
@@ -143,31 +147,131 @@ def sample_patch(idx, name, data, key=60, rate=RATE, signed=True,
 WAVES = {'TRI': 0x11, 'SAW': 0x21, 'NOISE': 0x81}
 
 
-def voice_patch(idx, name, wave, atk, dcy, sus, rel):
-    """A one entry wave table and an envelope, which is a whole patch.
+def voice_patch(idx, name, table, atk, dcy, sus, rel):
+    """A wave table and an envelope, which is a whole patch.
 
     The waveform lives in the wave table, not in the header - a voice
     patch with no table plays the default sawtooth whatever else it
     says.  One entry sets the waveform at note on and then runs out,
-    which is a plain unmodulated instrument.
+    which is a plain unmodulated instrument; more than one is a patch
+    that moves.
     """
     head = meta8(name) + bytes([atk & 0x0F, dcy & 0x0F,
                                 sus & 0x0F, rel & 0x0F, 0, 0])
     assert len(head) == 14, len(head)
+    assert 0 < len(table) <= 127, 'wave table is 1 to 127 entries'
+    body = b''.join(bytes(e) for e in table)
     return (rec(VAL_VTYP, idx, 0, head) +
-            rec(VAL_VTYP, idx, 1, bytes([wave, 0x00])))
+            rec(VAL_VTYP, idx, 1, body))
+
+
+MODS = {'SYNC': 0x02, 'RING': 0x04, 'TEST': 0x08}
+
+
+def wave_entry(tok):
+    """One wave table entry, as the two bytes the synth reads.
+
+    The first byte goes STRAIGHT to the SID control register, so the
+    mnemonics carry GATE with them - leaving it clear is the classic way
+    to end up with a silent voice.
+
+        TRI SAW NOISE      a waveform, gated
+        TRI+SYNC           and the modulation bits, any order
+        Dn                 delay: hold this entry for n pulses, 1 to 15
+        OFF                inaudible - control register zero, but the
+                           oscillator keeps running, which is what a
+                           sync or ring modulator wants
+        Jn                 jump to entry n
+        NOP                advance, changing nothing
+        $xx                a raw control byte
+
+    A table ends when it runs out; Jn is how a patch loops instead.
+    """
+    t = tok.strip().upper()
+
+    if t == 'NOP':
+        return (0x00, 0x00)
+
+    if t == 'OFF':
+        return (0xE0, 0x00)
+
+    if t.startswith('D') and t[1:].isdigit():
+        n = int(t[1:])
+        if not 1 <= n <= 15:
+            raise SystemExit('wave entry %r: a delay is 1 to 15 pulses'
+                             % tok)
+        return (n, 0x00)
+
+    if t.startswith('J') and t[1:].isdigit():
+        n = int(t[1:])
+        if not 0 <= n <= 126:
+            raise SystemExit('wave entry %r: a jump target is 0 to 126'
+                             % tok)
+        return (0xFF, n)
+
+    if t.startswith('$'):
+        return (int(t[1:], 16) & 0xFF, 0x00)
+
+    parts = t.split('+')
+    if parts[0] in WAVES:
+        v = WAVES[parts[0]]
+        for m in parts[1:]:
+            if m not in MODS:
+                raise SystemExit('wave entry %r: modifier is one of %s'
+                                 % (tok, ', '.join(sorted(MODS))))
+            v |= MODS[m]
+        return (v, 0x00)
+
+    try:
+        return (int(t, 16) & 0xFF, 0x00)
+    except ValueError:
+        raise SystemExit('wave entry %r: expected %s, Dn, Jn, OFF, NOP '
+                         'or $xx' % (tok, ', '.join(sorted(WAVES))))
+
+
+def wave_table(spec):
+    """A whole table - entries separated by /."""
+    return [wave_entry(t) for t in spec.split('/')]
+
+
+def table_text(table):
+    """The table written back out the way it was asked for."""
+    out = []
+    for lo, hi in table:
+        if lo == 0x00:
+            out.append('NOP')
+        elif lo <= 0x0F:
+            out.append('D%d' % lo)
+        elif lo == 0xFF:
+            out.append('J%d' % hi)
+        elif 0xE0 <= lo <= 0xEF:
+            out.append('OFF')
+        else:
+            base = lo & 0xF1
+            name = ([k for k, v in WAVES.items() if v == base]
+                    or ['$%02X' % lo])[0]
+            for m, b in sorted(MODS.items()):
+                if lo & b:
+                    name += '+' + m
+            out.append(name)
+    return '/'.join(out)
 
 
 def parse_voice(spec):
-    """IDX=WAVE,A,D,S,R[,NAME] - "0=TRI,0,6,10,6,Bass".
+    """IDX=TABLE,A,D,S,R[,NAME] - "0=TRI,0,6,10,6,Bass".
 
     A D S R are the SID nibbles, 0 to 15, exactly as the chip takes
     them.  Velocity scales the sustain down from there at note on, so
     write the patch as it should sound at full velocity.
+
+    TABLE is one wave entry or several separated by /, so the simple
+    case stays one word and a patch that moves is still one argument:
+
+        0=TRI/D8/SAW/D8/J0,0,6,10,6,Buzz
     """
     idx, _, rest = spec.partition('=')
     if not rest:
-        raise SystemExit('--voice wants IDX=WAVE,A,D,S,R[,NAME], got %r'
+        raise SystemExit('--voice wants IDX=TABLE,A,D,S,R[,NAME], got %r'
                          % spec)
     idx = int(idx, 0)
     if not 0 <= idx <= 63:
@@ -175,19 +279,10 @@ def parse_voice(spec):
 
     p = rest.split(',')
     if len(p) < 5:
-        raise SystemExit('--voice %r: wants WAVE,A,D,S,R and an optional '
+        raise SystemExit('--voice %r: wants TABLE,A,D,S,R and an optional '
                          'name' % spec)
 
-    w = p[0].upper()
-    if w in WAVES:
-        wave = WAVES[w]
-    else:
-        try:
-            wave = int(w, 16)
-        except ValueError:
-            raise SystemExit('--voice %r: waveform is %s or a hex SID '
-                             'control byte'
-                             % (spec, ', '.join(sorted(WAVES))))
+    table = wave_table(p[0])
 
     adsr = [int(v, 0) for v in p[1:5]]
     for v in adsr:
@@ -195,7 +290,7 @@ def parse_voice(spec):
             raise SystemExit('--voice %r: A D S R are 0 to 15' % spec)
 
     name = p[5] if len(p) > 5 else 'Patch%d' % idx
-    return idx, name, wave, adsr
+    return idx, name, table, adsr
 
 
 def voices_from_args(a):
@@ -203,13 +298,11 @@ def voices_from_args(a):
     body = b''
     lines = []
     for spec in a.voice or []:
-        idx, name, wave, adsr = parse_voice(spec)
-        body += voice_patch(idx, name, wave, *adsr)
-        wname = ([k for k, v in WAVES.items() if v == wave] or
-                 ['$%02X' % wave])[0]
-        lines.append('  voice patch %-2d %-8s %-5s  A%d D%d S%d R%d'
-                     % (idx, name, wname, adsr[0], adsr[1], adsr[2],
-                        adsr[3]))
+        idx, name, table, adsr = parse_voice(spec)
+        body += voice_patch(idx, name, table, *adsr)
+        lines.append('  voice patch %-2d %-8s A%d D%d S%d R%d  %s'
+                     % (idx, name, adsr[0], adsr[1], adsr[2], adsr[3],
+                        table_text(table)))
     return body, lines
 
 
@@ -475,9 +568,11 @@ def main():
                     help='normalise supplied samples to this peak, 0 to '
                          'leave them alone')
     ap.add_argument('--voice', action='append',
-                    metavar='IDX=WAVE,A,D,S,R[,NAME]',
-                    help='build a plain voice patch, repeatable.  '
-                         'e.g. 0=TRI,0,6,10,6,Bass  1=SAW,2,8,12,6,Accomp')
+                    metavar='IDX=TABLE,A,D,S,R[,NAME]',
+                    help='build a voice patch, repeatable.  TABLE is one '
+                         'wave entry or several separated by /.  '
+                         'e.g. 0=TRI,0,6,10,6,Bass  '
+                         '1=TRI/D8/SAW/D8/J0,0,6,10,6,Buzz')
     ap.add_argument('--keep-bank', action='store_true',
                     help='drums: keep the M65B records already on --mid '
                          'and add the samples to them, which is how a '

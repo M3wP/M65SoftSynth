@@ -377,7 +377,45 @@ def demo1():
     return s
 
 
-TESTS = {'ring1': ring1, 'sync1': sync1, 'sync2': sync2, 'demo1': demo1}
+def wave1():
+    """The wave table Delay command, at four speeds.
+
+    Every part is the same four held notes on channel 0.  Only the patch
+    changes:
+
+        0  plain triangle - the reference, nothing moving at all
+        1  TRI/SAW/J0, no delay - a step every 1/64 note, which at
+           125bpm is 33 a second and reads as a TIMBRE rather than as
+           two waveforms taking turns
+        2  the same with Delay 8 - about a quarter second each, plainly
+           an alternation
+        3  Delay 15 - about half a second each, slow enough to count
+
+    Before the fix, parts 2 and 3 were indistinguishable from a single
+    waveform: SBC #$10 wrapped, so Delay 8 held for 248 pulses - seven
+    and a half seconds, longer than the note it was modulating.
+
+    125bpm is chosen so a 1/64 note is 30ms, which is the closest round
+    tempo to a C64 raster player's 50Hz and makes the arithmetic above
+    checkable by ear.
+    """
+    s = Score()
+    s.tempo(125)
+
+    keys = [48, 55, 60, 52]
+
+    for part in range(4):
+        t = part * BAR * 4
+        s.prog(t, 0, part)
+
+        for i, k in enumerate(keys):
+            s.note(t + i * BAR, 0, k, BAR)
+
+    return s
+
+
+TESTS = {'ring1': ring1, 'sync1': sync1, 'sync2': sync2, 'demo1': demo1,
+         'wave1': wave1}
 
 
 def main():
