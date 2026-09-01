@@ -840,20 +840,32 @@ Measured against the ideal: within 0.05% at 120bpm on both PAL and NTSC, worst c
 
 ### The CIA is not clocked at the SID rate
 
-This is the confusing part, and it cost a wrong "fix" before it was measured
-properly. Both of these are true at once:
+They are two different rates, and as of 2026-09-01 they are **two different
+constants** - `VAL_BEN_SID*CS` and `VAL_BEN_CIA*CS`. See **doc/CLOCKS.md**, which
+is now the authority on this and carries the whole story.
 
-- **1020000 is correct as the SID clock.** `_benitoCalcSIDFreq` uses it as a
-  frequency in Hz, and a SID voice beaten against a DAC sample confirms it - were it
-  really 980392, every SID note would sit 68.6 cents flat.
-- **The CIA wants the reciprocal.** The factor that measures correct for the timer
-  is `1000000 / VAL_BEN_CNT...`, which on NTSC is 0.980392. So the CIAs tick near
-  **980kHz** while the SIDs run at **1020000Hz**. They are different rates.
+This section used to say something else, and it was wrong in a way worth
+recording. It claimed the CIA "wants the reciprocal", that the CIAs tick near
+980kHz while the SIDs run at 1020000Hz, and that the timer must **not** be
+corrected to `clock / 1000000`.
 
-One constant serves both, through reciprocal formulas. **Do not "correct" the timer
-to `clock / 1000000`** - that reads like the obviously right conversion for a counter
-that ticks in cycles, and it is wrong. Doing so ran 3.9% slow, which measured as a
-full beat adrift by bar 7 of `simple2` against the DAW.
+The 980kHz was never measured. `10^12 / 1020000 = 980392.16` - it is the
+reciprocal of the SID figure restated, and the circularity got written down as
+evidence. One constant used multiplied in one place and reciprocally in the other
+is self consistent only when `Fsid x Fcia = 10^12`, which is a coincidence of this
+board's dividers rather than a rule. It holds closely enough that the arrangement
+appeared to work while making every calibration ambiguous: raising the constant
+flattens pitch and speeds tempo together, so one knob seems to fix both symptoms
+and can never say which it actually fixed.
+
+`reneSetTimer` now multiplies by `Fcia / 1000000`, which is the only thing
+ticks-per-microsecond can dimensionally be. The earlier attempt at that
+correction ran 3.9% slow because it kept using the SID figure as the CIA clock -
+the sense was right and the constant was wrong.
+
+Press **`c`** on the main screen, with nothing playing, to measure both against
+the audio DMA and the video raster - see CLOCKS.md "Measuring it properly", and
+note why there are two references rather than one.
 
 ### Fixed 2026-08-31
 
