@@ -173,6 +173,8 @@ quincyCalibrate:
 ;	and on NTSC that assumption turned out to be 0.19% wrong.
 		__REN_MOV_MEM32_MEM32	valQncFcR, valQncFcia
 
+		JSR	_quincyCheckRas
+
 ;	The DMA, twice, at rates eight times apart.  Agreement says its
 ;	rate accumulator is clocked rather than gated on getting the
 ;	bus, which is the one thing that could still make it a bad
@@ -424,6 +426,88 @@ _quincyMeasRaster:
 		STA	valQncFcia + 2
 		LDA	$D77F
 		STA	valQncFcia + 3
+
+		RTS
+
+
+;-----------------------------------------------------------
+_quincyCheckRas:
+;-----------------------------------------------------------
+;	Decide whether the raster measurement is worth anything, and
+;	throw it away if it is not.
+;
+;	Two runs that disagree are not a measurement.  A newer core
+;	returned 17226 and then 23 - twenty three CIA ticks across four
+;	hundred frames, which is every frame wait falling straight
+;	through in a couple of microseconds, so $D011 bit 7 was not
+;	behaving as raster bit 8.  The trouble was not that it failed;
+;	it was that the failure went on to produce an Fcia of 1387 and a
+;	frame rate of 44381956, both of which LOOK like numbers.
+;
+;	So: the two runs must agree within two ticks, and a frame must
+;	be at least 256 ticks long.  Otherwise everything derived from
+;	the raster reads zero, which the report already means as "not
+;	available" - and the DMA, which needs none of it, carries on.
+
+		LDA	#$00
+		STA	valQncRasOK
+
+;	A frame of under 256 ticks is not a frame
+		LDA	valQncFrTk + 1
+		ORA	valQncFrTk + 2
+		ORA	valQncFrTk + 3
+		BEQ	@bad
+
+		SEC
+		LDA	valQncFrTk1
+		SBC	valQncFrTk
+		STA	valQncTmp32
+		LDA	valQncFrTk1 + 1
+		SBC	valQncFrTk + 1
+		STA	valQncTmp32 + 1
+		LDA	valQncFrTk1 + 2
+		SBC	valQncFrTk + 2
+		STA	valQncTmp32 + 2
+		LDA	valQncFrTk1 + 3
+		SBC	valQncFrTk + 3
+		STA	valQncTmp32 + 3
+
+;	Within +2?
+		LDA	valQncTmp32 + 1
+		ORA	valQncTmp32 + 2
+		ORA	valQncTmp32 + 3
+		BNE	@negtest
+
+		LDA	valQncTmp32
+		CMP	#$03
+		BCC	@good
+
+		JMP	@bad
+
+@negtest:
+;	Or within -2, which is $FFFFFFFE or $FFFFFFFF
+		LDA	valQncTmp32 + 1
+		AND	valQncTmp32 + 2
+		AND	valQncTmp32 + 3
+		CMP	#$FF
+		BNE	@bad
+
+		LDA	valQncTmp32
+		CMP	#$FE
+		BCC	@bad
+
+@good:
+		LDA	#$01
+		STA	valQncRasOK
+
+		RTS
+
+@bad:
+		LDA	#$00
+		STA	valQncFcR
+		STA	valQncFcR + 1
+		STA	valQncFcR + 2
+		STA	valQncFcR + 3
 
 		RTS
 
@@ -747,6 +831,11 @@ _quincyFrameRate:
 ;	59940 says the display standards are right and the constants
 ;	above can be trusted as they stand; anything else says they
 ;	cannot, and this is the number to scale them by.
+
+;	Both halves have to be real.  Dividing a good Fcia by a bad
+;	ticks per frame is how 44381956 frames a second happened.
+		LDA	valQncRasOK
+		LBEQ	@none
 
 		LDA	valQncFciaD
 		ORA	valQncFciaD + 1
@@ -1187,6 +1276,12 @@ valQncFrCnt:
 	.word		$0000
 
 valQncOsc3:
+	.byte		$00
+
+;Set only when the two raster runs agreed and the frames were a
+;plausible length.  Zero means the raster reference is unusable on
+;this core and everything derived from it reads zero.
+valQncRasOK:
 	.byte		$00
 
 ;Zero for PAL, non zero for NTSC, latched at the start so the scale

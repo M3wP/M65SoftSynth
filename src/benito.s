@@ -165,13 +165,33 @@ VAL_BEN_SIZSFQGN	=	$01000000
 ;oscillator 3 working, and Fsid equal to Fcia again.
 ;
 ;So the clock DOES track the video standard - the two differ by
-;0.86% - and PAL sits within 0.25% of the C64 rate while NTSC is
-;out by 3.08%.  Only NTSC is wrong.
+;0.86% - and on that core PAL sat within 0.25% of the C64 rate
+;while NTSC was out by 3.08%.
+;
+;THESE ARE PER CORE.  A newer core measured NTSC at 1020785, which
+;is 0.19% off the C64 rate instead of 3.08% - the short raster line
+;is fixed in it.  So the numbers below belong to a particular core
+;version, and anyone changing cores should press HELP and re-read
+;them rather than assume.  See doc/CLOCKS.md.
 VAL_BEN_SIDPALCS	=	982795
 VAL_BEN_CIAPALCS	=	982795
 
-VAL_BEN_SIDNTSCS	=	991258
-VAL_BEN_CIANTSCS	=	991258
+;NTSC, on the NEWER core: 1020785 Hz from the DMA and 1020802 at
+;eight times the rate, 17 apart in a million.  The older core gave
+;991258 - if you go back to it, these two go back to 991258.
+;
+;The SID value here is NOT the one the test printed.  Oscillator 3
+;readback reported 1244377, a ratio of 1.219 against the CIA, which
+;is three and a half semitones and nothing like the exact 1.000000
+;the older core gave.  Either the SID really does run a fifth
+;faster than the CIA on this core, or $D41B behaves differently on
+;it and the reading is worthless.
+;
+;Setting it equal to the CIA is the hypothesis that held everywhere
+;else, and it is self testing: if it is wrong the notes are three
+;and a half semitones out and nobody could miss it.
+VAL_BEN_SIDNTSCS	=	1020785
+VAL_BEN_CIANTSCS	=	1020785
 
 VAL_BEN_DEFPPQNT	=	48
 

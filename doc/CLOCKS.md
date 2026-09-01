@@ -363,21 +363,68 @@ knob was being turned until the drift sounded right, and the pitch was silently
 absorbing the rest — which is exactly what a single constant used two ways
 forces, and exactly what splitting them was for.
 
+## The core version matters, and it is already fixed
+
+Everything above was measured on one core. A **newer core** was then tried, and
+NTSC came back different:
+
+| NTSC | older core | newer core | real C64 NTSC |
+|---|---|---|---|
+| phi2 | 991,258 (−3.08%) | **1,020,785 (−0.19%)** | 1,022,727 |
+
+**The short raster line is fixed in the newer core.** The 63-cycle line that made
+NTSC phi2 exactly 63/65 of the C64 rate is gone, and NTSC now lands within 0.19%
+— the same order as PAL.
+
+So the finding is real but **historical**, and that changes what is worth saying
+to anyone: not "NTSC is broken" but "NTSC phi2 was 3.08% low on core *X* and is
+correct on core *Y*". If it is worth reporting at all it is as a confirmation,
+with the 63/65 factor as the diagnosis of what the old behaviour was.
+
+**The practical consequence is bigger than the historical one: these constants
+are per core.** Changing core changes the clock by up to 3%, which is half a
+semitone of tuning and three seconds a minute of drift. Press HELP after a core
+update and re-read them.
+
+### Two things broke on the newer core
+
+**The raster reference failed.** Two runs returned 17226 and then **23** — twenty
+three CIA ticks across four hundred frames, which is every frame wait falling
+through in microseconds. `$D011` bit 7 is not behaving as raster bit 8 on that
+core.
+
+The failure itself was fair enough. What was not is that it went on to produce an
+`Fcia` of 1387 and a frame rate of 44,381,956, both of which *look* like numbers.
+The harness now requires the two raster runs to agree within two ticks and a
+frame to be at least 256 ticks long; failing that, everything derived from the
+raster reads **0**, and the DMA — which needs none of it — carries on unaffected.
+
+**And the SID readback disagrees.** Oscillator 3 reported `Fsid` = 1,244,377
+against a CIA of 1,020,785 — a ratio of **1.219**, three and a half semitones,
+where every other measurement gave exactly 1.000000.
+
+That is not a small discrepancy and it is not settled. Either the SID really does
+run a fifth faster than the CIA on that core, or `$D41B` behaves differently on it
+and the reading is worthless. `VAL_BEN_SIDNTSCS` is set equal to the CIA figure,
+which is the hypothesis that held everywhere else — and it is self-testing,
+because if it is wrong the notes are three and a half semitones out and nobody
+could possibly miss it.
+
 ## What to report to the MEGA65 team
 
-**NTSC phi2 is 3.08% low, and the factor is 63/65.**
+Only if it is still useful, and as history rather than a bug report:
+
+**On the older core, NTSC phi2 was 3.08% low, and the factor was 63/65.**
 
     measured NTSC phi2   991,258
     real C64 NTSC        1,022,727
     ratio                0.969230
     63 / 65              0.969231
 
-The NTSC frame rate is exactly right at 59.826Hz and the line count is exactly
-right at 263, but the raster line is **63 cycles instead of 65** — PAL's line
-length. PAL, where 63 is correct, comes out within 0.25%.
-
-Anything depending on NTSC phi2 runs 3.08% slow: CIA timers, SID pitch, and C64
-NTSC software generally.
+The NTSC frame rate was exactly right at 59.826Hz and the line count exactly
+right at 263, but the raster line was **63 cycles instead of 65** — PAL's line
+length. PAL, where 63 is correct, came out within 0.25%. **A newer core measures
+1,020,785, so this is already fixed.**
 
 How it was measured, in case it is questioned:
 
@@ -386,19 +433,16 @@ How it was measured, in case it is questioned:
   the video.
 - Each repeated, and repeating exactly: 16569 twice on NTSC, 19624 twice on PAL.
 - The DMA run repeated at eight times the rate to rule out bus-contention
-  gating: 1 apart in a million on NTSC, 6 on PAL.
+  gating: 1 apart in a million on NTSC, 6 on PAL, 17 on the newer core.
 - The frame rate derived rather than assumed, landing on 59.826Hz — the C64 NTSC
-  rate on the nose, which also corroborates the 40.5MHz figure the DMA depends
-  on.
+  rate on the nose, which also corroborates the 40.5MHz figure the DMA rests on.
 
-**The earlier figures should be disregarded.** PAL 1019775 and NTSC 1010963 came
-from a formula that forces `Fsid × Fcia = 10¹²`, so they could not distinguish a
-hardware fault from the arithmetic that produced them. They are what prompted the
-concern, and they were not evidence of anything.
+**The figures that started this should be disregarded.** PAL 1019775 and NTSC
+1010963 came from a formula that forces `Fsid × Fcia = 10¹²`, so they could not
+distinguish a hardware fault from the arithmetic that produced them.
 
-The unexplained residual is the **0.16% on PAL** — consistent across runs, a
-fifth of the NTSC error, and not accounted for by the line-length story. Worth
-mentioning; not worth guessing about.
+Two things remain unexplained and are recorded rather than guessed at: a
+consistent **0.16% on PAL**, and the newer core's **1.219 SID-to-CIA ratio**.
 
 ## The one rule
 
