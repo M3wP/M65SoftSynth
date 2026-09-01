@@ -720,18 +720,26 @@ _quincyFrameRate:
 		ORA	valQncFciaD + 1
 		ORA	valQncFciaD + 2
 		ORA	valQncFciaD + 3
-		BEQ	@none
+		LBEQ	@none
 
 		__BEN_MATH_MEM32_IMM32	valQncFciaD, 1000
 
-;	The low 32 bits of the product are the dividend
-		LDA	$D778
+;	Take the product SOMEWHERE ELSE before feeding it back in.
+;
+;	Writing $D770 restarts the unit, so copying $D778 straight into
+;	$D770 corrupts the very product being copied: the first byte is
+;	from the old result and the rest are from a new one started with
+;	a half written input.  That is what put 109725 on the screen
+;	where 59826 belonged.
+		__REN_MOV_MEM32_MEM32	valQncTmp32, $D778
+
+		LDA	valQncTmp32
 		STA	$D770
-		LDA	$D779
+		LDA	valQncTmp32 + 1
 		STA	$D771
-		LDA	$D77A
+		LDA	valQncTmp32 + 2
 		STA	$D772
-		LDA	$D77B
+		LDA	valQncTmp32 + 3
 		STA	$D773
 
 		LDA	valQncFrTk

@@ -173,12 +173,12 @@ so ticks/frame alone picks between the candidates.
 ```
   CIA TICKS/FRAME 1       16569
   CIA TICKS/FRAME 2       16569
-  VAL-BEN-CIANTSCS       993146
+  VAL-BEN-CIANTSCS       993146      (raster, assuming 59.94Hz)
   VAL-BEN-SIDNTSCS       993146
   OSC 3 WRAPS               128
+  FCIA FROM DMA          991258
+  FCIA DMA AT 8X         991258
 ```
-
-Three things came out of that.
 
 **It repeats exactly.** 16569 twice.
 
@@ -187,17 +187,60 @@ measurement and not a fallback.
 
 **The two clocks are the same.** `Fsid / Fcia` came out 1.000000, which the 16.16
 arithmetic resolves to 0.0015%. The SIDs and the CIAs on this board run off one
-rate, near **993kHz** at the assumed frame rate.
+rate.
 
-That is **none of the five candidates.** Not the C64 rate on either standard, not
-an exact megahertz, and not 40.5MHz over 40 or 41.
+**The audio DMA is not gated.** Both DMA runs returned 991258, identical, at
+rates eight times apart. Its rate accumulator is clocked, so the play pointer is
+a genuine stopwatch and the figure owes nothing to the video timing. That
+retires the original objection to using it.
 
-It also explains the ear-fitted constants exactly. Read in the *tempo* sense the
-NTSC fit implied 989,156 — **0.40% from the measurement**, which is what you would
-expect of an ear judging drift across 1:26. Read in the *pitch* sense it implied
-1,010,963 — **1.76% out, about 31 cents**. The single knob was being turned to
-satisfy tempo and the tuning was quietly paying for it, which is precisely what
-splitting the constants was for.
+### And the two references disagreed by exactly the frame rate
+
+The DMA said 991258. The raster said 993146 — but only because it was told to
+assume 59.94Hz. The ratio is **1.001905**, and 59.94 / 59.826 is **1.001906**.
+
+So the frame rate is not 59.94. It is the **C64 NTSC rate, 59.826Hz**, and the
+DMA figure is the right one because it never assumed anything:
+
+    991258 / 16569 = 59.8261 Hz
+
+**`VAL_BEN_CIANTSCS` and `VAL_BEN_SIDNTSCS` are 991258.**
+
+## The finding worth reporting
+
+16569 cycles per frame factorises exactly one way:
+
+    16569 = 63 x 263
+
+Sixty-three cycles per raster line, and 263 lines. **A real NTSC C64 is 65 x 263
+= 17095 cycles a frame at 1,022,727Hz.** Sixty-three is the *PAL* line length.
+
+This core appears to use PAL's 63 cycles per line on both standards. Holding the
+correct NTSC frame rate with a short line forces the master clock down:
+
+| | cycles/line | lines | cycles/frame | frame rate | phi2 |
+|---|---|---|---|---|---|
+| real C64 NTSC | 65 | 263 | 17095 | 59.826Hz | 1,022,727 |
+| **this core, NTSC** | **63** | **263** | **16569** | **59.826Hz** | **991,258** |
+
+**NTSC phi2 is 3.08% low.** That is not a rounding error and it is not something
+an ear-fitted constant could ever have isolated — it took two independent
+references and a frame rate that had stopped being an assumption.
+
+### The PAL prediction
+
+If the core really does use 63 cycles a line on both standards, then PAL should
+report:
+
+    63 x 312 = 19656 ticks/frame
+    19656 x 50.125Hz = 985,257 Hz
+
+and 985,248 is the **correct** C64 PAL rate. So **PAL would be right and only
+NTSC wrong** — which is exactly the shape you would expect if one line-length
+constant were being used for both.
+
+That is a prediction, not a result. Running the test on a PAL core settles it,
+and it is the single most useful thing anyone can contribute to this question.
 
 ## The frame rate, and how it stopped being an assumption
 

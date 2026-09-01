@@ -136,30 +136,42 @@ VAL_BEN_SIZSFQGN	=	$01000000
 ;only when Fsid * Fcia = 10^12.  Nothing makes that true.
 ;
 ;NTSC is MEASURED, on hardware, by the clock test - press HELP on
-;the main screen.  16569 CIA ticks per video frame, repeated
-;exactly, with oscillator 3 readback working, and Fsid came out
-;equal to Fcia to within 0.0015%.  The SIDs and the CIAs on this
-;board run off ONE rate near 993kHz, and it is none of the values
-;anyone had guessed - not the C64 rate on either standard, not an
-;exact megahertz, not 40.5MHz over 40 or 41.
+;the main screen.  Two independent references agree on it:
+;
+;	16569 CIA ticks per video frame, repeated exactly
+;	991258 Hz timed against the audio DMA, which owes nothing
+;	  to the video timing - and identical at eight times the
+;	  DMA rate, so its pointer really is clocked
+;
+;Oscillator 3 readback works, and Fsid came out equal to Fcia to
+;within 0.0015%.  The SIDs and the CIAs on this board run off ONE
+;rate, and it is none of the values anyone had guessed - not the
+;C64 rate on either standard, not an exact megahertz, not 40.5MHz
+;over 40 or 41.
+;
+;It is 63 * 263 cycles a frame at the C64 NTSC frame rate.  A real
+;NTSC C64 is 65 * 263 at 1022727 Hz, so this core is 3.08% slow -
+;see doc/CLOCKS.md, which is the thing worth taking to the MEGA65
+;team rather than any of the earlier figures.
 ;
 ;What that replaced is worth keeping in view.  The ear fitted
 ;single constant was 1010963, and split into the pair it implied
-;that is Fsid 1010963 and Fcia 989156 - so the tempo was 0.40% out
-;and the tuning 1.76%, about 31 cents.  One knob was being turned
+;that is Fsid 1010963 and Fcia 989156 - so the tempo was 0.21% out
+;and the tuning 1.95%, about 34 cents.  One knob was being turned
 ;to satisfy tempo and the pitch was quietly paying for it.
 ;
 ;PAL is NOT measured yet.  These two are still the ear fitted pair
 ;and are wrong in the same way NTSC's were.  Run the test on a PAL
-;core and replace them.  If the clock really does not track the
-;video standard then PAL should report about 19863 ticks per frame
-;and the same 993kHz - but that is a prediction, not a value to
-;paste.
+;core and replace them.  The prediction, if this core uses 63
+;cycles a line on both standards, is 63 * 312 = 19656 ticks per
+;frame and 985248 Hz - which is the CORRECT C64 PAL rate.  That
+;would mean PAL is right and only NTSC is wrong, and it is a
+;prediction to check rather than a value to paste.
 VAL_BEN_SIDPALCS	=	1019775
 VAL_BEN_CIAPALCS	=	980608
 
-VAL_BEN_SIDNTSCS	=	993146
-VAL_BEN_CIANTSCS	=	993146
+VAL_BEN_SIDNTSCS	=	991258
+VAL_BEN_CIANTSCS	=	991258
 
 VAL_BEN_DEFPPQNT	=	48
 
