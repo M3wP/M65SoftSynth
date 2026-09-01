@@ -9,7 +9,8 @@ uses
     Interfaces, // this includes the LCL widgetset
     Forms, FormInsDesignerMain, DModInsDesignerMain, FormInsDesignerWave,
     FormInsDesignerAbsNote, FormInsDesignerRelNote, FrameInsDesignerPatch,
-    FrameInsDesignerSample, InsDesignerTypes, FrameInsDesignerVoice;
+    FrameInsDesignerSample, InsDesignerTypes, FrameInsDesignerVoice,
+    FrameInsDesignerDevice, FormInsDesignerDrums;
 
 {$R *.res}
 

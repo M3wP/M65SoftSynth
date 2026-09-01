@@ -8,6 +8,7 @@ object InsDesignerMainForm: TInsDesignerMainForm
   ClientWidth = 907
   DesignTimePPI = 120
   Menu = InsDesignerMainDMod.MainMenu1
+  OnCreate = FormCreate
   LCLVersion = '2.0.10.0'
   object TreeView1: TTreeView
     Left = 8
@@ -23,11 +24,6 @@ object InsDesignerMainForm: TInsDesignerMainForm
     TabOrder = 0
     Options = [tvoAutoItemHeight, tvoHideSelection, tvoKeepCollapsedNodes, tvoReadOnly, tvoShowButtons, tvoShowLines, tvoShowRoot, tvoToolTips, tvoThemedDraw]
     OnSelectionChanged = TreeView1SelectionChanged
-    Items.Data = {
-      F9FFFFFF0200020000000400000004000000FFFFFFFFFFFFFFFF000000000000
-      00000005000000566F6963650400000004000000FFFFFFFFFFFFFFFF00000000
-      00000000000600000053616D706C65
-    }
   end
   object ToolBar1: TToolBar
     Left = 0

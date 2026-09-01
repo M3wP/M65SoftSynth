@@ -1,0 +1,383 @@
+unit FrameInsDesignerDevice;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+    Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls, Grids,
+    InsDesignerTypes, FrameInsDesignerPatch;
+
+type
+    TSidOwners = array[0..VAL_DEV_NUMSVCE - 1] of Integer;
+    TDacOwners = array[0..VAL_DEV_NUMDVCE - 1] of Integer;
+
+    { TInsDesignerDeviceFrame }
+
+    TInsDesignerDeviceFrame = class(TInsDesignerPatchFrame)
+        Button1: TButton;
+        Button2: TButton;
+        Label1: TLabel;
+        Label2: TLabel;
+        StringGrid1: TStringGrid;
+        procedure Button1Click(Sender: TObject);
+        procedure Button2Click(Sender: TObject);
+        procedure StringGrid1CheckboxToggled(Sender: TObject; aCol,
+            aRow: Integer; aState: TCheckboxState);
+        procedure StringGrid1EditingDone(Sender: TObject);
+    private
+        FChanging: Boolean;
+        FDMap: TDeviceMap;
+
+        procedure MapToGrid;
+        procedure GridToMap;
+        procedure RefreshOwners;
+
+        function  PerKeyOn(const AClass: TDeviceClass): Boolean;
+    public
+        procedure Bind(out ASid: TSidOwners; out ADac: TDacOwners);
+
+        procedure Unprepare; override;
+        procedure Initialise; override;
+    end;
+
+implementation
+
+{$R *.lfm}
+
+uses
+    DModInsDesignerMain, FormInsDesignerDrums;
+
+const
+{   Column order in StringGrid1.  The grid has no fixed column, so these
+    are Cells[] indices directly. }
+    COL_CHAN   = 0;
+    COL_DEV    = 1;
+    COL_VOICE  = 2;
+    COL_POLY   = 3;
+    COL_WIDE   = 4;
+    COL_PKEY   = 5;
+    COL_OWNED  = 6;
+
+{   The Device pick list, in the order it appears in the .lfm.  Index 0 is
+    "none - the channel is ignored entirely". }
+    LIT_DEVNAMES: array[0..5] of string =
+            ('-', 'SID 0', 'SID 1', 'SID 2', 'SID 3', 'DAC');
+
+{ TInsDesignerDeviceFrame }
+
+{   What _benitoBindVoices makes of the map: which channel, if any, owns
+    each hardware voice.  Kept deliberately in step with the synth - being
+    able to see which voices a POLY channel actually ends up with, before
+    the file goes near the machine, is most of the value of editing the
+    map in a tool at all. }
+procedure TInsDesignerDeviceFrame.Bind(out ASid: TSidOwners;
+        out ADac: TDacOwners);
+    var
+    ch, v, e: Integer;
+
+    begin
+    for v:= 0 to High(ASid) do
+        ASid[v]:= -1;
+
+    for v:= 0 to High(ADac) do
+        ADac[v]:= -1;
+
+    if  not Assigned(FDMap) then
+        Exit;
+
+{   Pass one - every channel claims the single voice it names, in channel
+    order, so a later channel wins a collision. }
+    for ch:= 0 to VAL_DEV_NUMCHAN - 1 do
+        begin
+        v:= FDMap.Channels[ch].Voice;
+
+        case FDMap.Channels[ch].DevClass of
+            mdcSID:
+                begin
+                v:= v + FDMap.Channels[ch].Instance * 3;
+
+                if  v <= High(ASid) then
+                    ASid[v]:= ch;
+                end;
+
+            mdcDAC:
+                if  v <= High(ADac) then
+                    ADac[v]:= ch;
+            end;
+        end;
+
+{   Pass two - a POLY channel then takes the voices after its own, up to
+    the end of its own SID chip unless WIDE, stopping at the first one
+    another channel already holds.  That is where the voice count comes
+    from: there is none in the map, only whatever is left lying next to
+    the channel. }
+    for ch:= 0 to VAL_DEV_NUMCHAN - 1 do
+        begin
+        if  (not FDMap.Channels[ch].Poly)
+        or  (FDMap.Channels[ch].DevClass <> mdcSID) then
+            Continue;
+
+        v:= FDMap.Channels[ch].Voice + FDMap.Channels[ch].Instance * 3;
+
+        if  v > High(ASid) then
+            Continue;
+
+        if  FDMap.Channels[ch].Wide then
+            e:= High(ASid)
+        else
+            e:= v - (v mod 3) + 2;
+
+        while v < e do
+            begin
+            Inc(v);
+
+            if  ASid[v] >= 0 then
+                Break;
+
+            ASid[v]:= ch;
+            end;
+        end;
+    end;
+
+procedure TInsDesignerDeviceFrame.MapToGrid;
+    var
+    ch, i: Integer;
+    e: TChannelEntry;
+
+    begin
+    FChanging:= True;
+    try
+        for ch:= 0 to VAL_DEV_NUMCHAN - 1 do
+            begin
+            e:= FDMap.Channels[ch];
+
+            StringGrid1.Cells[COL_CHAN, ch + 1]:= IntToStr(ch);
+
+            case e.DevClass of
+                mdcSID: i:= 1 + e.Instance;
+                mdcDAC: i:= 5;
+                else    i:= 0;
+                end;
+
+            if  i > High(LIT_DEVNAMES) then
+                i:= 0;
+
+            StringGrid1.Cells[COL_DEV, ch + 1]:= LIT_DEVNAMES[i];
+            StringGrid1.Cells[COL_VOICE, ch + 1]:= IntToStr(e.Voice);
+
+            if  e.Poly then
+                StringGrid1.Cells[COL_POLY, ch + 1]:= '1'
+            else
+                StringGrid1.Cells[COL_POLY, ch + 1]:= '0';
+
+            if  e.Wide then
+                StringGrid1.Cells[COL_WIDE, ch + 1]:= '1'
+            else
+                StringGrid1.Cells[COL_WIDE, ch + 1]:= '0';
+
+            if  e.PerKey then
+                StringGrid1.Cells[COL_PKEY, ch + 1]:= '1'
+            else
+                StringGrid1.Cells[COL_PKEY, ch + 1]:= '0';
+            end;
+
+        finally
+        FChanging:= False;
+        end;
+
+    RefreshOwners;
+    end;
+
+procedure TInsDesignerDeviceFrame.GridToMap;
+    var
+    ch, i: Integer;
+
+    begin
+    if  FChanging
+    or  (not Assigned(FDMap)) then
+        Exit;
+
+    for ch:= 0 to VAL_DEV_NUMCHAN - 1 do
+        begin
+        i:= 0;
+
+        while (i <= High(LIT_DEVNAMES))
+        and   (LIT_DEVNAMES[i] <> StringGrid1.Cells[COL_DEV, ch + 1]) do
+            Inc(i);
+
+        if  i > High(LIT_DEVNAMES) then
+            i:= 0;
+
+        FDMap.Channels[ch].Instance:= 0;
+
+        case i of
+            0:  FDMap.Channels[ch].DevClass:= mdcNone;
+
+            5:  FDMap.Channels[ch].DevClass:= mdcDAC;
+
+            else
+                begin
+                FDMap.Channels[ch].DevClass:= mdcSID;
+                FDMap.Channels[ch].Instance:= i - 1;
+                end;
+            end;
+
+        FDMap.Channels[ch].Voice:=
+                StrToIntDef(StringGrid1.Cells[COL_VOICE, ch + 1], 0) and $0F;
+
+        FDMap.Channels[ch].Poly:= StringGrid1.Cells[COL_POLY, ch + 1] = '1';
+        FDMap.Channels[ch].Wide:= StringGrid1.Cells[COL_WIDE, ch + 1] = '1';
+        FDMap.Channels[ch].PerKey:= StringGrid1.Cells[COL_PKEY, ch + 1] = '1';
+        end;
+
+    FDMap.Dirty:= True;
+    end;
+
+{   The last column, and the reason the grid is worth having: what each
+    channel actually ends up owning once the POLY spread and the
+    collisions have been resolved. }
+procedure TInsDesignerDeviceFrame.RefreshOwners;
+    var
+    sid: TSidOwners;
+    dac: TDacOwners;
+    ch, v: Integer;
+    s: string;
+    n: Integer;
+
+    begin
+    Bind(sid, dac);
+
+    for ch:= 0 to VAL_DEV_NUMCHAN - 1 do
+        begin
+        s:= '';
+        n:= 0;
+
+        case FDMap.Channels[ch].DevClass of
+            mdcSID:
+                for v:= 0 to High(sid) do
+                    if  sid[v] = ch then
+                        begin
+                        if  n > 0 then
+                            s:= s + ',';
+
+                        s:= s + IntToStr(v);
+                        Inc(n);
+                        end;
+
+            mdcDAC:
+                for v:= 0 to High(dac) do
+                    if  dac[v] = ch then
+                        begin
+                        if  n > 0 then
+                            s:= s + ',';
+
+                        s:= s + IntToStr(v);
+                        Inc(n);
+                        end;
+            end;
+
+        if  FDMap.Channels[ch].DevClass = mdcNone then
+            s:= 'ignored'
+        else if n = 0 then
+            s:= 'NOTHING - the map has it taken'
+        else if n = 1 then
+            s:= 'voice ' + s
+        else
+            s:= 'voices ' + s;
+
+        if  (n > 0)
+        and (FDMap.Channels[ch].PerKey)
+        and (Length(FDMap.Drums) = 0) then
+            s:= s + '  (PERKEY, drum map is empty)';
+
+        StringGrid1.Cells[COL_OWNED, ch + 1]:= s;
+        end;
+    end;
+
+function TInsDesignerDeviceFrame.PerKeyOn(const AClass: TDeviceClass): Boolean;
+    var
+    ch: Integer;
+
+    begin
+    Result:= False;
+
+    for ch:= 0 to VAL_DEV_NUMCHAN - 1 do
+        if  (FDMap.Channels[ch].PerKey)
+        and (FDMap.Channels[ch].DevClass = AClass) then
+            begin
+            Result:= True;
+            Exit;
+            end;
+    end;
+
+procedure TInsDesignerDeviceFrame.StringGrid1EditingDone(Sender: TObject);
+    begin
+    GridToMap;
+    RefreshOwners;
+    end;
+
+procedure TInsDesignerDeviceFrame.StringGrid1CheckboxToggled(Sender: TObject;
+        aCol, aRow: Integer; aState: TCheckboxState);
+    begin
+    GridToMap;
+    RefreshOwners;
+    end;
+
+{   The drum map, reached from the channel map rather than sitting beside
+    it, because that is the actual relationship: it is read only by a
+    channel this grid marks PERKEY, and which patch table an entry indexes
+    is decided by that channel's device. }
+procedure TInsDesignerDeviceFrame.Button1Click(Sender: TObject);
+    begin
+    if  not Assigned(InsDesignerDrumsForm) then
+        Application.CreateForm(TInsDesignerDrumsForm, InsDesignerDrumsForm);
+
+    InsDesignerDrumsForm.LoadMap(FDMap, PerKeyOn(mdcSID), PerKeyOn(mdcDAC));
+
+    if  InsDesignerDrumsForm.ShowModal = mrOk then
+        begin
+        InsDesignerDrumsForm.SaveMap(FDMap);
+        FDMap.Dirty:= True;
+
+        RefreshOwners;
+        end;
+    end;
+
+{   Back to the arrangement the synth powers up with.  Both maps at once -
+    a channel marked PERKEY reads the drum map, so resetting one without
+    the other leaves a map that contradicts itself. }
+procedure TInsDesignerDeviceFrame.Button2Click(Sender: TObject);
+    begin
+    if  MessageDlg('Reset mapping',
+            'Put the channel map back to the default arrangement and empty '
+            + 'the drum map?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+        Exit;
+
+    FDMap.Reset;
+    FDMap.Dirty:= True;
+
+    MapToGrid;
+    end;
+
+procedure TInsDesignerDeviceFrame.Unprepare;
+    begin
+    GridToMap;
+    end;
+
+procedure TInsDesignerDeviceFrame.Initialise;
+    begin
+    if  not (FPatch is TDeviceMap) then
+        begin
+        FDMap:= nil;
+        Exit;
+        end;
+
+    FDMap:= FPatch as TDeviceMap;
+
+    StringGrid1.RowCount:= VAL_DEV_NUMCHAN + 1;
+
+    MapToGrid;
+    end;
+
+end.

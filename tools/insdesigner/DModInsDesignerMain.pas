@@ -37,6 +37,7 @@ type
     private
     	FVoiceBank: TPatchBank;
     	FSampleBank: TPatchBank;
+        FDeviceMap: TDeviceMap;
         FActiveFrame: TInsDesignerPatchFrame;
         FActivePatch: TPatch;
 
@@ -47,8 +48,15 @@ type
         procedure CreateNewVoicePatch;
         procedure CreateNewSamplePatch;
 
+        procedure WriteChunk(const AFile: TStream; const ATag: AnsiString;
+                const ABody: TStream);
+
     public
         procedure OpenPatch(const APatch: TPatch);
+
+        property  DeviceMap: TDeviceMap read FDeviceMap;
+        property  VoiceBank: TPatchBank read FVoiceBank;
+        property  SampleBank: TPatchBank read FSampleBank;
 
     end;
 
@@ -60,11 +68,13 @@ implementation
 {$R *.lfm}
 
 uses
-   	Forms, FrameInsDesignerVoice, FrameInsDesignerSample, FormInsDesignerMain;
+   	Forms, FrameInsDesignerVoice, FrameInsDesignerSample,
+    FrameInsDesignerDevice, FormInsDesignerMain;
 
 
 const
   	LIT_TOK_M65B_ID: AnsiString = 'M65B';
+  	LIT_TOK_M65D_ID: AnsiString = 'M65D';
 
 { TInsDesignerMainDMod }
 
@@ -72,7 +82,30 @@ procedure TInsDesignerMainDMod.DataModuleCreate(Sender: TObject);
 	begin
     FVoiceBank:= TPatchBank.Create;
     FSampleBank:= TPatchBank.Create;
+
+{   There is exactly one device map per file, so it exists from the start
+    rather than being created on demand.  The data module is built before
+    the main form, so this must not touch the tree - the form asks for it
+    in its own FormCreate. }
+    FDeviceMap:= TDeviceMap.Create;
 	end;
+
+{	A chunk is a four byte tag, a four byte big endian length, then the
+    body.  Both M65D and M65B are written this way. }
+procedure TInsDesignerMainDMod.WriteChunk(const AFile: TStream;
+    	const ATag: AnsiString; const ABody: TStream);
+    begin
+    ABody.Position:= 0;
+
+    AFile.Write(ATag[1], 4);
+
+    AFile.WriteByte((ABody.Size and $FF000000) shr 24);
+    AFile.WriteByte((ABody.Size and $FF0000) shr 16);
+    AFile.WriteByte((ABody.Size and $FF00) shr 8);
+    AFile.WriteByte(ABody.Size and $FF);
+
+    AFile.CopyFrom(ABody, ABody.Size);
+    end;
 
 procedure TInsDesignerMainDMod.ReleaseActiveFrame;
 	begin
@@ -103,6 +136,8 @@ procedure TInsDesignerMainDMod.OpenPatch(const APatch: TPatch);
     	Application.CreateForm(TInsDesignerVoiceFrame, FActiveFrame)
     else if APatch is TSamplePatch then
     	Application.CreateForm(TInsDesignerSampleFrame, FActiveFrame)
+    else if APatch is TDeviceMap then
+    	Application.CreateForm(TInsDesignerDeviceFrame, FActiveFrame)
     else
         Exit;
 
@@ -163,6 +198,11 @@ procedure TInsDesignerMainDMod.ActEditSampleNewExecute(Sender: TObject);
     CreateNewSamplePatch;
 	end;
 
+{	Append the two chunks to a copy of the MIDI file.
+
+    M65D MUST come before M65B.  loadPatches in src/rene.s reads records
+    until the FILE runs out rather than until its own chunk does, so
+    anything after M65B is swallowed as if it were patch data. }
 procedure TInsDesignerMainDMod.ActFileAttchMIDExecute(Sender: TObject);
     var
     i: Integer;
@@ -179,22 +219,23 @@ procedure TInsDesignerMainDMod.ActFileAttchMIDExecute(Sender: TObject);
 
             s:= TMemoryStream.Create;
             try
+                FDeviceMap.WriteDataAdd(s);
+
+                WriteChunk(f, LIT_TOK_M65D_ID, s);
+
+             	finally
+                s.Free;
+                end;
+
+            s:= TMemoryStream.Create;
+            try
                 for i:= 0 to FVoiceBank.Count - 1 do
                 	FVoiceBank[i].WriteDataAdd(s);
 
                 for i:= 0 to FSampleBank.Count - 1 do
                 	FSampleBank[i].WriteDataAdd(s);
 
-                s.Position:= 0;
-
-                f.Write(LIT_TOK_M65B_ID[1], 4);
-
-                f.WriteByte((s.Size and $FF000000) shr 24);
-                f.WriteByte((s.Size and $FF0000) shr 16);
-                f.WriteByte((s.Size and $FF00) shr 8);
-                f.WriteByte(s.Size and $FF);
-
-                f.CopyFrom(s, s.Size);
+                WriteChunk(f, LIT_TOK_M65B_ID, s);
 
              	finally
                 s.Free;
@@ -208,9 +249,11 @@ procedure TInsDesignerMainDMod.ActFileAttchMIDExecute(Sender: TObject);
         end;
     end;
 
+{	Always available now - there is always a device map to write, even
+    when no patch has been created. }
 procedure TInsDesignerMainDMod.ActFileAttchMIDUpdate(Sender: TObject);
 	begin
-    ActFileAttchMID.Enabled:= (FVoiceBank.Count > 0) or (FSampleBank.Count > 0);
+    ActFileAttchMID.Enabled:= True;
 	end;
 
 end.

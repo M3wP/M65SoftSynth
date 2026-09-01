@@ -9,6 +9,15 @@ uses
     Classes, SysUtils, InsDesignerTypes, Forms, Controls, Graphics, Dialogs,
     ComCtrls, Menus, ExtCtrls;
 
+const
+{   The three tree roots, built in FormCreate rather than carried in the
+    .lfm's Items.Data blob.  Named because TopLvlItems[1] meaning "the
+    sample root" is exactly the kind of positional assumption that put
+    sample patches under a voice patch the first time round. }
+    IDX_ROOT_VOICES  = 0;
+    IDX_ROOT_SAMPLES = 1;
+    IDX_ROOT_DEVICES = 2;
+
 type
 
     { TInsDesignerMainForm }
@@ -20,6 +29,7 @@ type
         ToolButton1: TToolButton;
         ToolButton2: TToolButton;
         TreeView1: TTreeView;
+        procedure FormCreate(Sender: TObject);
         procedure TreeView1SelectionChanged(Sender: TObject);
     private
         function  FindPatchNode(const APatch: TPatch): TTreeNode;
@@ -30,6 +40,8 @@ type
 
         procedure InitialiseSampleBank(const ABank: TPatchBank);
         procedure AddSamplePatch(const APatch: TPatch);
+
+        procedure AddDeviceMap(const APatch: TPatch);
 
         procedure SelectPatch(const APatch: TPatch);
 
@@ -47,6 +59,36 @@ uses
 
 { TInsDesignerMainForm }
 
+{	The roots, and the one child that is not a patch bank entry.
+
+    Devices holds a single Mapping node because the channel map and the
+    drum map are one thing: the drum map is read only by a channel the
+    channel map marks PERKEY, and which patch table an entry indexes is
+    decided by that channel's device.  Two nodes could be defaulted
+    apart; one cannot. }
+procedure TInsDesignerMainForm.FormCreate(Sender: TObject);
+    begin
+    TreeView1.Items.Clear;
+
+    TreeView1.Items.Add(nil, 'Voices');
+    TreeView1.Items.Add(nil, 'Samples');
+    TreeView1.Items.Add(nil, 'Devices');
+
+    AddDeviceMap(InsDesignerMainDMod.DeviceMap);
+    end;
+
+procedure TInsDesignerMainForm.AddDeviceMap(const APatch: TPatch);
+    var
+    tn: TTreeNode;
+
+    begin
+    tn:= TreeView1.Items.AddChild(
+            TreeView1.Items.TopLvlItems[IDX_ROOT_DEVICES], APatch.Meta);
+    tn.Data:= APatch;
+
+    TreeView1.Items.TopLvlItems[IDX_ROOT_DEVICES].Expand(True);
+    end;
+
 procedure TInsDesignerMainForm.InitialiseVoiceBank(const ABank: TPatchBank);
     var
     i: Integer;
@@ -54,7 +96,7 @@ procedure TInsDesignerMainForm.InitialiseVoiceBank(const ABank: TPatchBank);
 	begin
     TreeView1.BeginUpdate;
     try
-    	TreeView1.Items.TopLvlItems[0].DeleteChildren;
+    	TreeView1.Items.TopLvlItems[IDX_ROOT_VOICES].DeleteChildren;
 
         for i:= 0 to ABank.Count - 1 do
         	AddVoicePatch(ABank[i]);
@@ -75,12 +117,13 @@ procedure TInsDesignerMainForm.AddVoicePatch(const APatch: TPatch);
     else
       	s:= APatch.Meta;
 
-    tn:= TreeView1.Items.AddChild(TreeView1.Items.TopLvlItems[0], s);
+    tn:= TreeView1.Items.AddChild(
+            TreeView1.Items.TopLvlItems[IDX_ROOT_VOICES], s);
     tn.ImageIndex:= 2;
     tn.SelectedIndex:= 2;
     tn.Data:= APatch;
 
-    TreeView1.Items.TopLvlItems[0].Expand(True);
+    TreeView1.Items.TopLvlItems[IDX_ROOT_VOICES].Expand(True);
 	end;
 
 procedure TInsDesignerMainForm.InitialiseSampleBank(const ABank: TPatchBank);
@@ -90,7 +133,7 @@ procedure TInsDesignerMainForm.InitialiseSampleBank(const ABank: TPatchBank);
 	begin
     TreeView1.BeginUpdate;
     try
-    	TreeView1.Items.TopLvlItems[1].DeleteChildren;
+    	TreeView1.Items.TopLvlItems[IDX_ROOT_SAMPLES].DeleteChildren;
 
         for i:= 0 to ABank.Count - 1 do
         	AddSamplePatch(ABank[i]);
@@ -111,12 +154,13 @@ procedure TInsDesignerMainForm.AddSamplePatch(const APatch: TPatch);
     else
       	s:= APatch.Meta;
 
-    tn:= TreeView1.Items.AddChild(TreeView1.Items.TopLvlItems[1], s);
+    tn:= TreeView1.Items.AddChild(
+            TreeView1.Items.TopLvlItems[IDX_ROOT_SAMPLES], s);
     tn.ImageIndex:= 5;
     tn.SelectedIndex:= 5;
     tn.Data:= APatch;
 
-    TreeView1.Items.TopLvlItems[1].Expand(True);
+    TreeView1.Items.TopLvlItems[IDX_ROOT_SAMPLES].Expand(True);
 	end;
 
 {	Selecting a patch in the tree is what opens it for editing.  The

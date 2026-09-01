@@ -1,0 +1,93 @@
+object InsDesignerDrumsForm: TInsDesignerDrumsForm
+  Left = 725
+  Height = 460
+  Top = 275
+  Width = 564
+  Caption = 'Drum Map'
+  ClientHeight = 460
+  ClientWidth = 564
+  DesignTimePPI = 120
+  LCLVersion = '2.0.10.0'
+  object Label1: TLabel
+    Left = 8
+    Height = 20
+    Top = 8
+    Width = 353
+    Caption = 'Each key picks its own patch.  Unlisted keys are ignored.'
+    ParentColor = False
+  end
+  object StringGrid1: TStringGrid
+    Left = 8
+    Height = 320
+    Top = 36
+    Width = 548
+    Anchors = [akTop, akLeft, akRight, akBottom]
+    ColCount = 4
+    Columns = <
+      item
+        Title.Caption = 'Note'
+        Width = 60
+      end
+      item
+        ReadOnly = True
+        Title.Caption = 'Key'
+        Width = 60
+      end
+      item
+        Title.Caption = 'Patch'
+        Width = 60
+      end
+      item
+        ReadOnly = True
+        Title.Caption = 'Selects'
+        Width = 340
+      end>
+    FixedCols = 0
+    RowCount = 1
+    TabOrder = 0
+    OnEditingDone = StringGrid1EditingDone
+    Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goEditing, goSmoothScroll]
+  end
+  object Button3: TButton
+    Left = 8
+    Height = 31
+    Top = 368
+    Width = 94
+    Anchors = [akLeft, akBottom]
+    Caption = 'Add'
+    OnClick = Button3Click
+    TabOrder = 1
+  end
+  object Button4: TButton
+    Left = 110
+    Height = 31
+    Top = 368
+    Width = 94
+    Anchors = [akLeft, akBottom]
+    Caption = 'Remove'
+    OnClick = Button4Click
+    TabOrder = 2
+  end
+  object Button1: TButton
+    Left = 462
+    Height = 31
+    Top = 416
+    Width = 94
+    Anchors = [akRight, akBottom]
+    Cancel = True
+    Caption = 'Cancel'
+    ModalResult = 2
+    TabOrder = 4
+  end
+  object Button2: TButton
+    Left = 356
+    Height = 31
+    Top = 416
+    Width = 94
+    Anchors = [akRight, akBottom]
+    Caption = 'OK'
+    Default = True
+    ModalResult = 1
+    TabOrder = 3
+  end
+end

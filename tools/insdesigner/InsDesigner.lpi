@@ -34,7 +34,7 @@
         <PackageName Value="LCL"/>
       </Item2>
     </RequiredPackages>
-    <Units Count="10">
+    <Units Count="12">
       <Unit0>
         <Filename Value="InsDesigner.lpr"/>
         <IsPartOfProject Value="True"/>
@@ -99,6 +99,20 @@
         <HasResources Value="True"/>
         <ResourceBaseClass Value="Frame"/>
       </Unit9>
+      <Unit10>
+        <Filename Value="FrameInsDesignerDevice.pas"/>
+        <IsPartOfProject Value="True"/>
+        <ComponentName Value="InsDesignerDeviceFrame"/>
+        <HasResources Value="True"/>
+        <ResourceBaseClass Value="Frame"/>
+      </Unit10>
+      <Unit11>
+        <Filename Value="FormInsDesignerDrums.pas"/>
+        <IsPartOfProject Value="True"/>
+        <ComponentName Value="InsDesignerDrumsForm"/>
+        <HasResources Value="True"/>
+        <ResourceBaseClass Value="Form"/>
+      </Unit11>
     </Units>
   </ProjectOptions>
   <CompilerOptions>
