@@ -177,8 +177,14 @@ so ticks/frame alone picks between the candidates.
   VAL-BEN-SIDNTSCS       993146
   OSC 3 WRAPS               128
   FCIA FROM DMA          991258
-  FCIA DMA AT 8X         991258
+  FCIA DMA AT 8X         991259
+  FRAMES/SEC X1000        59826
 ```
+
+The report has since been rearranged so that the paste line carries the DMA
+figure and the raster figure is labelled as the cross-check it is. On that run
+the two top lines still showed 993146, which was the one number on screen known
+to be wrong.
 
 **It repeats exactly.** 16569 twice.
 
@@ -189,10 +195,16 @@ measurement and not a fallback.
 arithmetic resolves to 0.0015%. The SIDs and the CIAs on this board run off one
 rate.
 
-**The audio DMA is not gated.** Both DMA runs returned 991258, identical, at
-rates eight times apart. Its rate accumulator is clocked, so the play pointer is
-a genuine stopwatch and the figure owes nothing to the video timing. That
-retires the original objection to using it.
+**The audio DMA is not gated.** The two DMA runs returned **991258 and 991259**
+at rates eight times apart — one apart in a million, 0.0001%. Its rate
+accumulator is clocked, so the play pointer is a genuine stopwatch and the figure
+owes nothing to the video timing. That retires the original objection to using
+it, and it is why the DMA is now the reference and the raster the cross-check.
+
+**And the frame rate measured 59826**, which is 59.826Hz — the C64 NTSC rate
+exactly. That also corroborates the DMA itself: if the 40.5MHz system clock
+assumption were off by any amount, this figure would be off by the same amount
+and would not have landed on a real number.
 
 ### And the two references disagreed by exactly the frame rate
 

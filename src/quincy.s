@@ -12,28 +12,37 @@
 ;compromise and could never say which half it had got right.
 ;See doc/CLOCKS.md.
 ;
-;THE REFERENCE IS THE VIDEO RASTER.
+;THE REFERENCE IS THE AUDIO DMA.  The raster is the cross check.
 ;
-;It was going to be the audio DMA - fixed 40.5MHz, independent of
-;PAL and NTSC - until two objections landed on it.  The first was
-;that the DMA is not unbound from the CPU: it takes the bus, blocks
-;the CPU while it does, and has its own yielding rules, so its play
-;pointer might advance on fetches rather than on the clock.  The
-;second was worse and settled it: $D72A-$D72C does not read back as
-;a play pointer at all.  On hardware $D72B came back high enough
-;that both waits fell through in four microseconds.
+;That is the opposite of what this file said for a while, and the
+;reversal is worth recording because both objections to the DMA
+;turned out to be answerable.
 ;
-;The raster has neither problem.  There is no bus arbitration in
-;that path, and $D011 bit 7 rises exactly once a frame on both
-;standards.  What it costs is one assumption - the frame rate - and
-;that is why the report prints CIA TICKS/FRAME as well.  That
-;number assumes nothing, and Fcia scales straight off it if the
-;frame rate turns out to be something other than what is assumed
-;here.  Nobody has to re-run anything to correct it.
+;The first was that the DMA is not unbound from the CPU: it takes
+;the bus, blocks the CPU while it does, and has its own yielding
+;rules, so its play pointer might advance on fetches rather than on
+;the clock.  Running the same span at eight times the rate settles
+;it - hardware returned 991258 and 991259, one apart in a million.
+;The accumulator is CLOCKED.
 ;
-;The DMA is still started, and the report shows what its pointer
-;reads and whether it moves, because that is worth knowing and
-;costs almost nothing.
+;The second looked fatal: $D72A-$D72C appeared not to read back as a
+;play pointer, and a wait for it fell through in four microseconds.
+;That was OUR bug.  $D721-$D723 is the RESTART address; the play
+;offset is $D72A-$D72C and has to be written separately, which
+;_benitoNoteOn does and this did not.  The channel was carrying on
+;from wherever the last sample had left it.
+;
+;So the DMA wins, because it is timed off the fixed 40.5MHz system
+;clock and assumes NOTHING about the video.  The raster assumes a
+;frame rate, and on NTSC that assumption was 0.19% wrong - which is
+;precisely how the frame rate got measured instead: DMA Fcia divided
+;by raster ticks per frame gave 59.826Hz, the C64 NTSC rate, on the
+;nose.
+;
+;The raster still earns its place.  It has no bus arbitration in it
+;at all, it is what CIA TICKS/FRAME comes from, and on a core with
+;no readable play pointer it is the only thing left - which is why
+;its figure is still computed and still shown.
 ;
 ;===========================================================
 
@@ -49,11 +58,13 @@ VAL_QNC_FRAMES		=	400
 ;	PAL   50.000 / 400 * 2^32 = 536870912 exactly
 ;	NTSC  59.940 / 400 * 2^32 = 643600849
 ;
-;THE FRAME RATES ARE THE ONE ASSUMPTION IN HERE.  50.000 and 59.940
-;are the display standards.  If this core runs C64 raster timing
-;instead - 50.125 and 59.826 - then Fcia reads high by 0.25% and
-;0.19% respectively.  Recompute from CIA TICKS/FRAME rather than
-;re-running: it is a plain multiply.
+;THESE ARE ASSUMPTIONS, and on NTSC hardware the assumption was
+;WRONG - the core runs the C64 rate, 59.826, not 59.940, so this
+;reads 0.19% high.  It is kept as a cross check rather than
+;corrected because the DMA figure needs no frame rate at all and is
+;what the report actually offers to paste.  FRAMES/SEC X1000 is the
+;measured rate; if it does not say 50000 or 59940 then this line is
+;out by that ratio and the DMA line is the one to believe.
 VAL_QNC_KFPAL		=	536870912
 VAL_QNC_KFNTSC		=	643600849
 
@@ -157,7 +168,10 @@ quincyCalibrate:
 
 		JSR	_quincyMeasRaster
 
-		JSR	_quincyMeasSID
+;	Keep the raster figure aside.  It is a CROSS CHECK, not the
+;	answer - it is the only number here that assumes a frame rate,
+;	and on NTSC that assumption turned out to be 0.19% wrong.
+		__REN_MOV_MEM32_MEM32	valQncFcR, valQncFcia
 
 ;	The DMA, twice, at rates eight times apart.  Agreement says its
 ;	rate accumulator is clocked rather than gated on getting the
@@ -186,12 +200,30 @@ quincyCalibrate:
 
 		__REN_MOV_MEM32_MEM32	valQncFcD8, valQncFciaD
 
-;	Put the SLOW run back, because that is what the report shows as
-;	FCIA FROM DMA and what the frame rate is worked out from - a
-;	longer window and less to argue with
+;	Put the SLOW run back - a longer window and less to argue with,
+;	and it is what the frame rate is worked out from
 		__REN_MOV_MEM32_MEM32	valQncFciaD, valQncFcD2
 
 		JSR	_quincyFrameRate
+
+;	The DMA figure assumes NOTHING about the video, so where it
+;	exists it is the answer and the raster figure is only the check.
+;	Where it does not - a core with no readable play pointer - the
+;	raster figure stands on its assumed frame rate, which is why it
+;	is still computed at all.
+		LDA	valQncFciaD
+		ORA	valQncFciaD + 1
+		ORA	valQncFciaD + 2
+		ORA	valQncFciaD + 3
+		BEQ	@keepras
+
+		__REN_MOV_MEM32_MEM32	valQncFcia, valQncFciaD
+
+@keepras:
+;	SID comes LAST, because Fsid is measured as a ratio against the
+;	CIA and inherits whatever Fcia it is given.  Measured before the
+;	DMA it inherited the raster's 0.19% error along with it.
+		JSR	_quincyMeasSID
 
 		JSR	_quincyReport
 
@@ -1002,12 +1034,12 @@ _quincyReport:
 @dma:
 ;	What the DMA pointer reads, and whether it moved.  Diagnosis,
 ;	not measurement.
-		LDA	#<strQncFcD
+		LDA	#<strQncFcR
 		STA	ptrTemp0
-		LDA	#>strQncFcD
+		LDA	#>strQncFcR
 		STA	ptrTemp0 + 1
 
-		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFciaD
+		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFcR
 
 		LDX	#$07
 		JSR	_quincyRow
@@ -1073,8 +1105,8 @@ strQncSIDN:
 strQncNoOs:
 	.defPStr	"  SID CLOCK: NO OSC 3 READBACK ON THIS CORE"
 
-strQncFcD:
-	.defPStr	"  FCIA FROM DMA"
+strQncFcR:
+	.defPStr	"  FCIA FROM RASTER"
 
 strQncFcB:
 	.defPStr	"  FCIA DMA AT 8X"
@@ -1111,6 +1143,11 @@ valQncFcD2:
 	.dword		$00000000
 
 valQncFcD8:
+	.dword		$00000000
+
+;The raster derived Fcia, kept only as a cross check - it is the one
+;figure here that assumes a frame rate
+valQncFcR:
 	.dword		$00000000
 
 valQncRate:
