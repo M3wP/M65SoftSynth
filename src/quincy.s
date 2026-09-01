@@ -94,6 +94,13 @@ VAL_QNC_FRAMES		=	400
 VAL_QNC_MIDLO		=	$40
 VAL_QNC_MIDHI		=	$C0
 
+;How long to wait for the play pointer before giving up on it, in
+;units of 16 million polls.  The honest wait is about eight
+;seconds; this is several times that, and it is the difference
+;between "the DMA reference is unavailable" on screen and a hang
+;that needs the power switch.
+VAL_QNC_PTRMX		=	$08
+
 ;Oscillator 3 readback.  A frequency of 256 makes the accumulator
 ;wrap every 2^24/256 = 65536 SID clocks, about 15Hz, and 128 of
 ;those is a shade over eight seconds - the same window as above.
@@ -316,18 +323,49 @@ _quincyElapsed:
 _quincyWaitPtr:
 ;-----------------------------------------------------------
 ;	Spin until the DMA play pointer's middle byte reaches .A.
+;	Carry set if it never got there.
 ;
 ;	Middle byte alone is enough: the pointer only climbs, and it
 ;	starts at zero in a bank of its own.  One byte of granularity
 ;	is 247us against an eight second span.
+;
+;	BOUNDED, because this runs with interrupts off and the whole
+;	premise is that we are not certain how the audio DMA behaves.
+;	A pointer that never moves - wrong register, channel refusing
+;	to start, a core that does not implement the readback - would
+;	otherwise hang the machine hard enough to need the power
+;	switch.  The limit is a few times the longest honest wait.
 
 		STA	valQncTmp
+
+		LDA	#$00
+		STA	valQncSpin
+		STA	valQncSpin + 1
+		STA	valQncSpin + 2
+		STA	valQncSpin + 3
 
 @loop:
 		LDA	$D72B
 		CMP	valQncTmp
+		BCS	@done
+
+		INC	valQncSpin
+		BNE	@loop
+		INC	valQncSpin + 1
+		BNE	@loop
+		INC	valQncSpin + 2
+		BNE	@loop
+
+		INC	valQncSpin + 3
+		LDA	valQncSpin + 3
+		CMP	#VAL_QNC_PTRMX
 		BCC	@loop
 
+		SEC
+		RTS
+
+@done:
+		CLC
 		RTS
 
 
@@ -342,6 +380,7 @@ _quincyMeasCIA:
 ;	Let the walk get well clear of its start before timing
 		LDA	#VAL_QNC_MIDLO
 		JSR	_quincyWaitPtr
+		LBCS	@dead
 
 		JSR	_quincyReadCIA
 
@@ -349,6 +388,7 @@ _quincyMeasCIA:
 
 		LDA	#VAL_QNC_MIDHI
 		JSR	_quincyWaitPtr
+		LBCS	@dead
 
 		JSR	_quincyReadCIA
 		JSR	_quincyElapsed
@@ -370,6 +410,25 @@ _quincyMeasCIA:
 ;	The channel has done its job
 		LDA	#$00
 		STA	$D720
+
+		RTS
+
+@dead:
+;	The pointer never arrived.  Zero says so on the report, and the
+;	raster reference below is unaffected - which is most of why it
+;	is there.
+		LDA	#$00
+		STA	$D720
+
+		STA	valQncFcia
+		STA	valQncFcia + 1
+		STA	valQncFcia + 2
+		STA	valQncFcia + 3
+
+		STA	valQncCTck
+		STA	valQncCTck + 1
+		STA	valQncCTck + 2
+		STA	valQncCTck + 3
 
 		RTS
 
@@ -859,6 +918,8 @@ valQncFsid:
 valQncTmp32:
 	.dword		$00000000
 
+;Four bytes, because the pointer wait legitimately runs for eight
+;seconds and has to be bounded above that
 valQncSpin:
 	.dword		$00000000
 
