@@ -160,9 +160,11 @@ VAL_BEN_SIZSFQGN	=	$01000000
 ;and the tuning 1.95%, about 34 cents.  One knob was being turned
 ;to satisfy tempo and the pitch was quietly paying for it.
 ;
-;PAL is measured too, on PAL hardware: 19624 ticks a frame twice
-;over, 982795 Hz from the DMA and 982789 at eight times the rate,
-;oscillator 3 working, and Fsid equal to Fcia again.
+;PAL is measured too, on PAL hardware: 982795 Hz from the DMA and
+;982789 at eight times the rate, oscillator 3 working, and Fsid
+;equal to Fcia again.  BOTH cores give the same PAL figures to the
+;byte, which is what you would expect of a fault that was only ever
+;in the NTSC raster line.
 ;
 ;So the clock DOES track the video standard - the two differ by
 ;0.86% - and on that core PAL sat within 0.25% of the C64 rate
@@ -180,16 +182,16 @@ VAL_BEN_CIAPALCS	=	982795
 ;eight times the rate, 17 apart in a million.  The older core gave
 ;991258 - if you go back to it, these two go back to 991258.
 ;
-;The SID value here is NOT the one the test printed.  Oscillator 3
-;readback reported 1244377, a ratio of 1.219 against the CIA, which
-;is three and a half semitones and nothing like the exact 1.000000
-;the older core gave.  Either the SID really does run a fifth
-;faster than the CIA on this core, or $D41B behaves differently on
-;it and the reading is worthless.
+;The SID value here is NOT the one the test printed, and the ear has
+;since settled why.  Oscillator 3 readback reported 1244377, a ratio
+;of 1.219 against the CIA - three and a half semitones - where every
+;other measurement gave exactly 1.000000.  Setting it equal to the
+;CIA plays perfectly in tune, so the READBACK was wrong by 22% on
+;this core and $D41B is not to be trusted on it.
 ;
-;Setting it equal to the CIA is the hypothesis that held everywhere
-;else, and it is self testing: if it is wrong the notes are three
-;and a half semitones out and nobody could miss it.
+;That is why the harness now runs the SID measurement twice and
+;throws it away unless the two passes agree.  OSC 3 WRAPS only ever
+;meant the loop finished.
 VAL_BEN_SIDNTSCS	=	1020785
 VAL_BEN_CIANTSCS	=	1020785
 

@@ -69,14 +69,33 @@ VAL_QNC_KFPAL		=	536870912
 VAL_QNC_KFNTSC		=	643600849
 
 ;Oscillator 3 readback.  A frequency of 256 makes the accumulator
-;wrap every 2^24/256 = 65536 SID clocks, about 15Hz, and 128 of
-;those is a shade over eight seconds - the same window as above.
+;wrap every 2^24/256 = 65536 SID clocks, about 15Hz, and 64 of those
+;is a shade over four seconds.
 ;
 ;	Fsid = N * 2^24 * Fcia / (Fn * ticks)
-;	     = 2^23 * Fcia / ticks     for N = 128, Fn = 256
+;	     = 2^22 * Fcia / ticks     for N = 64, Fn = 256
+;
+;SIXTY FOUR, TWICE, rather than 128 once - same total time, and the
+;two results have to agree.
+;
+;A newer core reported Fsid 1244377 against a CIA of 1020785, a ratio
+;of 1.219 where every other measurement gave exactly 1.000000.  The
+;ear said the SID was fine at the CIA figure, so the READBACK was
+;wrong by 22% - and OSC 3 WRAPS said 128, because that only ever
+;meant the loop finished, not that it had measured anything.  A
+;constant three and a half semitones out passed the check.
+;
+;Two passes that must agree is the same rule the raster already
+;lives under, and for the same reason.
 VAL_QNC_SIDFN		=	256
-VAL_QNC_OSC3N		=	128
-VAL_QNC_OSC3SC		=	$00800000
+VAL_QNC_OSC3N		=	64
+VAL_QNC_OSC3SC		=	$00400000
+
+;How far apart the two SID passes may be before the readback is
+;called unusable.  1024 Hz on a megahertz is 0.1% - far tighter than
+;anything that would matter musically, far looser than the jitter
+;between two honest passes.
+VAL_QNC_SIDTOL		=	$04
 
 ;How long a single half cycle of osc 3 may take before the readback
 ;is declared dead, in units of 65536 polls.  A real half cycle is
@@ -555,8 +574,79 @@ _quincyOsc3Half:
 ;-----------------------------------------------------------
 _quincyMeasSID:
 ;-----------------------------------------------------------
-;	Fsid, by counting oscillator 3's accumulator wraps against the
-;	CIA the raster has just calibrated.
+;	Two passes of the oscillator 3 measurement, which must agree.
+;
+;	One pass on its own cannot tell a real reading from a broken
+;	one - see the note on VAL_QNC_OSC3N.
+
+		JSR	_quincySIDPass
+
+		LDA	valQncOsc3
+		BEQ	@exit
+
+		__REN_MOV_MEM32_MEM32	valQncFsid1, valQncFsid
+
+		JSR	_quincySIDPass
+
+		LDA	valQncOsc3
+		BEQ	@exit
+
+;	Do the two passes agree?
+		SEC
+		LDA	valQncFsid1
+		SBC	valQncFsid
+		STA	valQncTmp32
+		LDA	valQncFsid1 + 1
+		SBC	valQncFsid + 1
+		STA	valQncTmp32 + 1
+		LDA	valQncFsid1 + 2
+		SBC	valQncFsid + 2
+		STA	valQncTmp32 + 2
+		LDA	valQncFsid1 + 3
+		SBC	valQncFsid + 3
+		STA	valQncTmp32 + 3
+
+		LDA	valQncTmp32 + 2
+		ORA	valQncTmp32 + 3
+		BNE	@negtest
+
+		LDA	valQncTmp32 + 1
+		CMP	#VAL_QNC_SIDTOL
+		BCC	@exit
+
+		JMP	@disagree
+
+@negtest:
+		LDA	valQncTmp32 + 2
+		AND	valQncTmp32 + 3
+		CMP	#$FF
+		BNE	@disagree
+
+		LDA	valQncTmp32 + 1
+		CMP	#($100 - VAL_QNC_SIDTOL)
+		BCS	@exit
+
+@disagree:
+;	The readback exists but does not repeat, so it is measuring
+;	something other than what it is supposed to.  Say nothing
+;	rather than something wrong.
+		LDA	#$00
+		STA	valQncOsc3
+
+		STA	valQncFsid
+		STA	valQncFsid + 1
+		STA	valQncFsid + 2
+		STA	valQncFsid + 3
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_quincySIDPass:
+;-----------------------------------------------------------
+;	One pass: Fsid by counting oscillator 3's accumulator wraps
+;	against the CIA the DMA has just calibrated.
 ;
 ;	Voice 3 of SID 0 runs a sawtooth with the gate SHUT - the
 ;	envelope never opens, so nothing is heard, but the oscillator
@@ -1217,6 +1307,10 @@ valQncFcia:
 	.dword		$00000000
 
 valQncFsid:
+	.dword		$00000000
+
+;The first SID pass, kept to compare the second against
+valQncFsid1:
 	.dword		$00000000
 
 valQncFrTk:
