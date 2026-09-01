@@ -160,15 +160,15 @@ VAL_BEN_SIZSFQGN	=	$01000000
 ;and the tuning 1.95%, about 34 cents.  One knob was being turned
 ;to satisfy tempo and the pitch was quietly paying for it.
 ;
-;PAL is NOT measured yet.  These two are still the ear fitted pair
-;and are wrong in the same way NTSC's were.  Run the test on a PAL
-;core and replace them.  The prediction, if this core uses 63
-;cycles a line on both standards, is 63 * 312 = 19656 ticks per
-;frame and 985248 Hz - which is the CORRECT C64 PAL rate.  That
-;would mean PAL is right and only NTSC is wrong, and it is a
-;prediction to check rather than a value to paste.
-VAL_BEN_SIDPALCS	=	1019775
-VAL_BEN_CIAPALCS	=	980608
+;PAL is measured too, on PAL hardware: 19624 ticks a frame twice
+;over, 982795 Hz from the DMA and 982789 at eight times the rate,
+;oscillator 3 working, and Fsid equal to Fcia again.
+;
+;So the clock DOES track the video standard - the two differ by
+;0.86% - and PAL sits within 0.25% of the C64 rate while NTSC is
+;out by 3.08%.  Only NTSC is wrong.
+VAL_BEN_SIDPALCS	=	982795
+VAL_BEN_CIAPALCS	=	982795
 
 VAL_BEN_SIDNTSCS	=	991258
 VAL_BEN_CIANTSCS	=	991258

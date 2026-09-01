@@ -62,20 +62,24 @@ reciprocal restated — and the page then said *"Do not 'correct' the timer to
 `clock / 1000000`"*, which is precisely the correction that was needed.
 
 
-## Candidates
+## Candidates, and which one it turned out to be
 
-With two unknowns and one measurement per standard the system is
-underdetermined, and at least three stories fit everything observed:
+With two unknowns and one measurement per standard the system was
+underdetermined, and three stories fitted everything then known:
 
 | | `Fsid` | `Fcia` | |
 |---|---|---|---|
-| **A** | 1,000,000 | 1,000,000 | an exact synthesised megahertz. Would make the old reciprocal form *exactly* right, which would explain why it always seemed to work |
-| **B** | 1,012,500 = 40.5MHz/40 | 987,805 = 40.5MHz/41 | product is 1.00015×10¹², so the coincidence holds to 0.015% |
-| **C** | ~1,022,727 | ~985,248 | the SID clock not tracking the video standard. This *would* be a core fault |
+| **A** | 1,000,000 | 1,000,000 | an exact synthesised megahertz |
+| **B** | 1,012,500 = 40.5MHz/40 | 987,805 = 40.5MHz/41 | product within 0.015% of 10¹² |
+| **C** | ~1,022,727 | ~985,248 | the SID clock not tracking the video standard |
 
-**A** and **B** mean there is nothing wrong with the hardware at all. Only **C**
-is worth an engineer's time, and no ear-fitted number can distinguish them.
+**All three were wrong.** The answer is a single clock per standard feeding both
+the SIDs and the CIAs — 982,795 on PAL and 991,258 on NTSC — and neither is any
+of the guesses above. See "The finding worth reporting".
 
+That is the point of the exercise rather than an aside: no amount of reasoning
+about plausible dividers got near it, and no ear-fitted constant could have
+either.
 
 ## Running the test
 
@@ -220,39 +224,63 @@ DMA figure is the right one because it never assumed anything:
 
 ## The finding worth reporting
 
-16569 cycles per frame factorises exactly one way:
+Both standards, measured. Every figure below is from the audio DMA, which is
+timed off the fixed 40.5MHz system clock and assumes nothing about the video.
 
-    16569 = 63 x 263
+| | PAL measured | real C64 PAL | | NTSC measured | real C64 NTSC | |
+|---|---|---|---|---|---|---|
+| phi2 | **982,795** | 985,248 | −0.25% | **991,258** | 1,022,727 | **−3.08%** |
+| frame rate | 50.081Hz | 50.125Hz | −0.09% | 59.826Hz | 59.826Hz | 0.00% |
+| ticks/frame | 19624 | 19656 | −0.16% | 16569 | 17095 | −3.08% |
 
-Sixty-three cycles per raster line, and 263 lines. **A real NTSC C64 is 65 x 263
-= 17095 cycles a frame at 1,022,727Hz.** Sixty-three is the *PAL* line length.
+**The two standards are not the same clock** — they differ by 0.86%, so it does
+track the video standard. PAL is very nearly right. **NTSC is 3.08% slow.**
 
-This core appears to use PAL's 63 cycles per line on both standards. Holding the
-correct NTSC frame rate with a short line forces the master clock down:
+### And the factor names the cause
 
-| | cycles/line | lines | cycles/frame | frame rate | phi2 |
-|---|---|---|---|---|---|
-| real C64 NTSC | 65 | 263 | 17095 | 59.826Hz | 1,022,727 |
-| **this core, NTSC** | **63** | **263** | **16569** | **59.826Hz** | **991,258** |
+Divide the measured cycles per frame by the line count:
 
-**NTSC phi2 is 3.08% low.** That is not a rounding error and it is not something
-an ear-fitted constant could ever have isolated — it took two independent
-references and a frame rate that had stopped being an assumption.
+    PAL   19624 / 312 = 62.90 cycles per raster line   (a C64 PAL is 63)
+    NTSC  16569 / 263 = 63.00 cycles per raster line   (a C64 NTSC is 65)
 
-### The PAL prediction
+**NTSC is running a 63-cycle line.** The frame rate is exactly right, the line
+count is exactly right, and the line is two cycles short — so phi2 comes out
+short by the same ratio:
 
-If the core really does use 63 cycles a line on both standards, then PAL should
-report:
+    63 / 65                       = 0.969231
+    991258 / 1022727 (measured)   = 0.969230
 
-    63 x 312 = 19656 ticks/frame
-    19656 x 50.125Hz = 985,257 Hz
+That is not an approximation, it is the same number. On PAL, where 63 *is* the
+correct line length, the error nearly vanishes.
 
-and 985,248 is the **correct** C64 PAL rate. So **PAL would be right and only
-NTSC wrong** — which is exactly the shape you would expect if one line-length
-constant were being used for both.
+**So: the NTSC core appears to use PAL's raster line length.** Anything relying
+on NTSC phi2 — CIA timers, SID pitch, C64 NTSC software generally — runs 3.08%
+slow. That is a single-cause, specific, reproducible claim, and it is the thing
+worth taking to the MEGA65 team. None of the figures that started this
+investigation could have isolated it.
 
-That is a prediction, not a result. Running the test on a PAL core settles it,
-and it is the single most useful thing anyone can contribute to this question.
+The residual 0.16% on PAL is not explained. It is small, it is consistent across
+runs, and it is a fifth of the NTSC error — worth mentioning and not worth
+guessing about.
+
+### What the report showed
+
+```
+                     PAL       NTSC
+  CIA TICKS/FRAME 1  19624     16569
+  CIA TICKS/FRAME 2  19624     16569     identical, both standards
+  VAL-BEN-CIA...CS   982795    991258    the paste line, from the DMA
+  VAL-BEN-SID...CS   982795    991258    Fsid = Fcia on both
+  OSC 3 WRAPS        128       128       readback works on both
+  FCIA FROM RASTER   981225    993146    assumes 50.000 / 59.940
+  FCIA DMA AT 8X     982789    991259    6 and 1 apart - clocked, not gated
+  FRAMES/SEC X1000   50081     59826     measured, not assumed
+```
+
+Every internal check passed on both standards: the two raster runs identical, the
+two DMA runs at rates eight times apart agreeing to 0.0006%, oscillator 3 working,
+and `Fsid` equal to `Fcia` — one clock feeds both the SIDs and the CIAs, on each
+standard separately.
 
 ## The frame rate, and how it stopped being an assumption
 
@@ -272,74 +300,105 @@ If the DMA pointer is unavailable on some core both read 0, and the raster figur
 stands on the assumed rate — with ticks/frame printed beside it, so correcting it
 later is a multiply rather than a re-run.
 
-## Why the audio DMA is not the reference
+## The audio DMA is the reference, in the end
 
-It looked like the obvious one — clocked from the fixed 40.5MHz system clock,
-independent of PAL and NTSC — and it was, for two commits. Two objections killed
-it, in order of severity:
+It was ruled out twice and reinstated, which is worth recording because both
+objections were real and both turned out to be answerable.
 
 1. **It is not unbound from the CPU.** It takes the bus to fetch, it blocks the
    CPU while it does, and it has its own yielding rules. If its rate accumulator
-   advances on fetches rather than on the clock, the play pointer is not a
-   timebase. Bandwidth was never the worry — 4,046 bytes a second against a
-   40.5MHz memory system is about 0.01% of cycles. *Gating* was.
+   advanced on fetches rather than on the clock, the play pointer would not be a
+   timebase at all. Bandwidth was never the worry — 4,046 bytes a second against
+   a 40.5MHz memory system is about 0.01% of cycles. *Gating* was.
+
+   **Settled by measurement.** The same span at eight times the rate returned
+   991259 against 991258 on NTSC, and 982789 against 982795 on PAL. The
+   accumulator is clocked.
+
 2. **The play pointer read `$05C295` when the channel had been pointed at
-   `$030000`.** `$D72B` came back as `$C2`, so both threshold waits fell through
-   in four microseconds, the span measured 4 CIA ticks, `Fcia` computed to zero,
-   and the SID figure was zero only because it is derived from `Fcia`.
+   `$030000`.** `$D72B` came back `$C2`, so both threshold waits fell through in
+   four microseconds and the span measured 4 CIA ticks.
 
-The second was **our own bug, not the core's**. `$D721-$D723` is the *restart*
-address — where a looping channel goes back to — and the play offset is
-`$D72A-$D72C`, which has to be written separately. `_benitoNoteOn` does exactly
-that; the harness did not, so the channel carried on from wherever the last
-sample had left it.
+   **That was our bug, not the core's.** `$D721-$D723` is the *restart* address —
+   where a looping channel goes back to — and the play offset is `$D72A-$D72C`,
+   which must be written separately. `_benitoNoteOn` does exactly that; the
+   harness did not, so the channel carried on from wherever the last sample had
+   left it.
 
-With the play offset set, the pointer advances as it should and the DMA is back
-as the second reference. The first objection stands as a caution rather than a
-disqualification: if the DMA figure and the raster figure ever disagree, the DMA
-is the one to suspect, because the raster has no bus in its path.
+So the DMA carries the paste line, because it is timed off the fixed 40.5MHz
+system clock and assumes nothing about the video. The raster remains as the
+cross-check and as the only reference available on a core with no readable play
+pointer — and it is what `CIA TICKS/FRAME` comes from, which is the one figure
+that assumes nothing at all.
 
-The raster has neither problem: no bus arbitration anywhere in the path, and
-`$D011` bit 7 rises exactly once a frame on both standards.
+**If the two ever disagree, suspect the DMA**, because the raster has no bus in
+its path. On NTSC they disagreed by exactly the frame-rate error, which is how
+the frame rate came to be measured rather than assumed.
 
-### If oscillator 3 readback is missing
-
-Fall back to beat counting — a DAC tone at exactly 440Hz against a SID note
-computed for 440Hz through the assumed `Fsid`, counting beats over a timed
-window. One beat in ten seconds is 0.023%. Not automated yet.
-
-
-## Current values, and what they are
+## Current values
 
 `VAL_BEN_SIDPALCS`, `VAL_BEN_SIDNTSCS`, `VAL_BEN_CIAPALCS`, `VAL_BEN_CIANTSCS`
-in `src/benito.s`.
+in `src/benito.s`. **All four are measured.**
 
-They are seeded to reproduce **exactly** what the single constant did, so the
-calibration behind 1019775 and 1010963 is not thrown away: the SID values are
-those fitted constants, and the CIA values are 10¹² over them, which is what the
-reciprocal formula was really using. The 16.16 timer factor comes out bit
-identical on both standards — 64265 and 64825 — so splitting them changed no
-behaviour at all.
+| | SID | CIA |
+|---|---|---|
+| PAL | 982,795 | 982,795 |
+| NTSC | 991,258 | 991,258 |
 
-**They are a starting point, not a measurement.** Run the harness and replace
-them.
+Equal within each standard because `Fsid` and `Fcia` measured equal — one clock
+feeds both — but they are still **four constants and must stay that way**. That
+they happen to match is a fact about this hardware, not a licence to merge them.
 
+What they replaced, and what that cost:
 
-## Before reporting anything to the MEGA65 team
+| | old | measured | error |
+|---|---|---|---|
+| PAL SID | 1,019,775 | 982,795 | 64 cents flat |
+| PAL CIA | 980,608 | 982,795 | 0.22% fast |
+| NTSC SID | 1,010,963 | 991,258 | 34 cents flat |
+| NTSC CIA | 989,156 | 991,258 | 0.21% fast |
 
-The figures that prompted the concern should be withdrawn. They were produced by
-a formula that *forces* `Fsid × Fcia = 10¹²`, so they cannot distinguish a
-hardware fault from the arithmetic that made them.
+Both standards show the same signature: the tempo close, the tuning well out. One
+knob was being turned until the drift sounded right, and the pitch was silently
+absorbing the rest — which is exactly what a single constant used two ways
+forces, and exactly what splitting them was for.
 
-After the harness runs, the report either becomes a sharp question with a
-measurement behind it — "the SID and CIA dividers look like /40 and /41 off
-40.5MHz and neither tracks the video standard, is that intended?" — or it
-disappears.
+## What to report to the MEGA65 team
 
-Note also that if the two DMA runs disagree with each other, that is itself worth
-reporting, and has nothing to do with clocks: it would mean audio DMA timing
-depends on bus contention.
+**NTSC phi2 is 3.08% low, and the factor is 63/65.**
 
+    measured NTSC phi2   991,258
+    real C64 NTSC        1,022,727
+    ratio                0.969230
+    63 / 65              0.969231
+
+The NTSC frame rate is exactly right at 59.826Hz and the line count is exactly
+right at 263, but the raster line is **63 cycles instead of 65** — PAL's line
+length. PAL, where 63 is correct, comes out within 0.25%.
+
+Anything depending on NTSC phi2 runs 3.08% slow: CIA timers, SID pitch, and C64
+NTSC software generally.
+
+How it was measured, in case it is questioned:
+
+- Two independent references — the video raster and the audio DMA play pointer —
+  the latter timed off the fixed 40.5MHz system clock and assuming nothing about
+  the video.
+- Each repeated, and repeating exactly: 16569 twice on NTSC, 19624 twice on PAL.
+- The DMA run repeated at eight times the rate to rule out bus-contention
+  gating: 1 apart in a million on NTSC, 6 on PAL.
+- The frame rate derived rather than assumed, landing on 59.826Hz — the C64 NTSC
+  rate on the nose, which also corroborates the 40.5MHz figure the DMA depends
+  on.
+
+**The earlier figures should be disregarded.** PAL 1019775 and NTSC 1010963 came
+from a formula that forces `Fsid × Fcia = 10¹²`, so they could not distinguish a
+hardware fault from the arithmetic that produced them. They are what prompted the
+concern, and they were not evidence of anything.
+
+The unexplained residual is the **0.16% on PAL** — consistent across runs, a
+fifth of the NTSC error, and not accounted for by the line-length story. Worth
+mentioning; not worth guessing about.
 
 ## The one rule
 
