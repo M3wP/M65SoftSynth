@@ -56,8 +56,8 @@ delia.s     top level: screen, main loop, key handling
 nigel.s     Ethernet, ARP, IPv4, ICMP, UDP        <- the ground it stands on
 mustafa.s   DHCP                                   (M2)
 foxxy.s     AppleMIDI session and RTP-MIDI         (M3, M4)
+frau.s      Bonjour, so it can be found by name    (M5)
 scott.s     the device over system exclusive       (M6)
-frau.s      mDNS responder                         (M5)
 
 austin.s    shared prologue: zero page, addresses, math macros
 felicity.s  shared loader: patch bank, device map, file name, CIA timer
@@ -77,12 +77,101 @@ and all 646 debug symbols present before and after.
 | **M3** | UDP and the AppleMIDI session | rtpMIDI goes green **and stays green** — **done**, 2ms |
 | **M4** | RTP-MIDI parsing into `benitoEvent` | Play the PC keyboard, hear the MEGA65 — **done** |
 | **M5** | mDNS | DELIA appears in rtpMIDI's list on its own |
-| **M6** | The device over SysEx | A patch edited in the designer plays without touching the SD card |
+| **M6** | The device over SysEx | A patch edited in the designer plays without touching the SD card — **done** |
 
 The staging is deliberate. Both rtpMIDI and Audio MIDI Setup let you add a host
 by IP and port, so Bonjour is needed for *discovery*, not for the session. M3
 and M4 can be proved by hand, which means that when mDNS goes in at M5, any
 failure is unambiguously mDNS.
+
+## Bonjour, and being found by name
+
+An address read off a screen and typed into a tool is not how anybody wants
+to reach an instrument, and it stops being tolerable the moment there are two
+of them. `frau.s` answers for Delia on the network so it can be picked from a
+list.
+
+mDNS is DNS with the server taken away: the same message format, sent to
+`224.0.0.251:5353`, and every host answers for its own names. Delia only ever
+**answers** — exactly as it only ever answers an AppleMIDI invitation — which
+halves the protocol again.
+
+### The name comes from the MAC
+
+**`DELIA-xxxx`**, the last two bytes of the hardware address as four hex
+digits. A chosen name reads better in a device list, but it collides the
+moment two of these are on one desk, and mDNS conflict resolution would then
+rename one of them to something arbitrary anyway. Taking the suffix from the
+MAC means it is unique from the first packet and stable for the life of the
+machine. It is on the screen, beside `NAME`, because it is the one thing
+there somebody actually has to read.
+
+### The response is a fixed block of bytes
+
+Our names never change after boot, so there is nothing to build at run time.
+The four records a browser wants — PTR, SRV, TXT and A — are laid out once in
+`datFrauRsp`, with the hex digits patched in when the MAC is known and the
+address patched in whenever DHCP binds.
+
+The PTR is the answer proper; SRV, TXT and A ride along as *additional*
+records, which is what lets a browser show the name **and** connect to it
+without a second round trip.
+
+The compression pointers in that block are byte offsets into itself, so a
+wrong one still assembles, still sends, and arrives as a name made of
+whatever was at the address it pointed at. `tools/fraucheck.py` reads the
+`.byte` directives straight out of `frau.s`, builds the bytes the assembler
+will, and walks them as a DNS message — checking the source rather than a
+copy of it, which is the only way a table like this can be checked without a
+packet capture.
+
+One detail that is easy to get backwards: **the PTR must NOT have the
+cache-flush bit** and the other three must. A service PTR is *shared* —
+every synth on the LAN answers with its own and none of them may evict the
+others — while the SRV, TXT and A are unique to us.
+
+### Unicast answers, and why they matter on Windows
+
+A querier can set the top bit of a question's class to ask for the answer
+back to itself rather than to the group. RFC 6762 calls it QU, and it exists
+to spare the LAN traffic.
+
+Here it earns its place for a much more practical reason. A browser that
+wants a *multicast* answer has to join the group and bind port 5353 — and on
+Windows that port usually already belongs to Bonjour, installed alongside
+iTunes or rtpMIDI. A browser asking for a unicast answer needs an ephemeral
+port and one datagram. rtpMIDI's own discovery asks the ordinary way and
+still gets an ordinary multicast answer, so supporting both costs nothing.
+
+### What it cost Nigel
+
+Three things, all of them narrow:
+
+- The receive filter gains multicast (`$D6E5` bit 5), so **every** multicast
+  frame on the segment now arrives to be filtered in software. That is the
+  price of being findable, and `_nigelDispatch` pays it with one address
+  compare before anything is copied further.
+- Both the link and IP layers accepted our address and broadcast and nothing
+  else. Each gains one more case: `01:00:5E:00:00:FB` and `224.0.0.251`.
+  IPv4 multicast puts the low 23 bits of the group into a MAC beginning
+  `01:00:5E`, so that address has exactly one hardware address and it can be
+  compared rather than worked out.
+- The transmit path nailed the time to live at 64. mDNS is specified at 255
+  and a receiver is entitled to check, because anything less can only have
+  arrived through a router and this protocol never leaves the link. `valNigTTL`
+  now carries it, and Frau is the only thing that changes it.
+
+### Finding it
+
+    python tools/deliasend.py --list
+    python tools/deliasend.py --name DELIA-3F2A test/robot.syx
+    python tools/deliasend.py test/pulse1.syx
+
+With no address and no `--name`, a synth that answers on its own is used.
+Several answering is an error that lists them rather than a guess. The
+remembered address stays on underneath as the fallback for a network where
+multicast is blocked, which happens more often than it should — some wireless
+access points drop it as a matter of course.
 
 ## The device over system exclusive
 

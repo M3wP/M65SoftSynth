@@ -86,6 +86,8 @@ bootstrap:
 
 	.include	"scott.s"
 
+	.include	"frau.s"
+
 
 ;===========================================================
 ;===========================================================
@@ -337,6 +339,9 @@ init:
 
 		JSR	scottInit
 
+;	After nigelInit, because the name is made out of the MAC.
+		JSR	frauInit
+
 ;	Last, because it is the point at which the synth starts
 ;	stepping and the session clock starts running
 		JSR	_deliaStartIRQ
@@ -352,6 +357,8 @@ main:
 		JSR	mustafaPoll
 
 		JSR	scottPoll
+
+		JSR	frauPoll
 
 		JSR	_deliaRefresh
 
@@ -438,6 +445,17 @@ deliaUDPRecv:
 		JMP	foxxyData
 
 @none0:
+		LDA	valNigUDstP
+		CMP	#>VAL_FRAU_PORT
+		BNE	@nomdns0
+
+		LDA	valNigUDstP + 1
+		CMP	#<VAL_FRAU_PORT
+		BNE	@nomdns0
+
+		JMP	frauUDP
+
+@nomdns0:
 		RTS
 
 

@@ -343,12 +343,14 @@ nigelInit:
 		BPL	@loop0
 
 ;	Receive filter: broadcast in, because ARP and DHCP need it,
-;	promiscuous off, multicast off.  Multicast comes on when
-;	the mDNS responder arrives and not before - it means every
-;	multicast frame on the segment arrives here to be filtered.
+;	multicast in, because mDNS does, promiscuous off.
+;
+;	Multicast means every multicast frame on the segment now
+;	arrives here to be filtered in software.  That is the price
+;	of being findable by name, and _nigelDispatch pays it with
+;	one address compare before anything is copied further.
 		LDA	NIG_ETH_CTRL3
-		AND	#%11011111
-		ORA	#%00010001
+		ORA	#%00110001
 		STA	NIG_ETH_CTRL3
 
 ;	Reset, settle, release
@@ -665,14 +667,29 @@ _nigelDispatch:
 		JMP	@type0
 
 @bcast0:
-;	Not ours - the only other thing we answer is a broadcast
+;	Not ours.  Broadcast, or the mDNS group, and nothing else.
 		LDX	#$05
 @loop1:
 		LDA	ADDR_NIG_RXFRM + NIG_ETH_DST, X
 		CMP	#$FF
-		BNE	@no0
+		BNE	@mcast0
 		DEX
 		BPL	@loop1
+
+		JMP	@type0
+
+@mcast0:
+;	01:00:5E:00:00:FB.  IPv4 multicast puts the low twenty
+;	three bits of the group into a MAC beginning 01:00:5E, so
+;	224.0.0.251 has exactly one hardware address and it can be
+;	compared rather than worked out.
+		LDX	#$05
+@loop2:
+		LDA	ADDR_NIG_RXFRM + NIG_ETH_DST, X
+		CMP	datFrauMMAC, X
+		BNE	@no0
+		DEX
+		BPL	@loop2
 
 @type0:
 		LDA	ADDR_NIG_RXFRM + NIG_ETH_TYPE
@@ -835,9 +852,22 @@ _nigelIPv4:
 @loop1:
 		LDA	ADDR_NIG_RXPAY + NIG_IP_DST, X
 		CMP	#$FF
-		BNE	@no0
+		BNE	@mcast0
 		DEX
 		BPL	@loop1
+
+		JMP	@proto0
+
+@mcast0:
+;	224.0.0.251.  The hardware filter above will have let other
+;	groups through as well, and this is where they stop.
+		LDX	#$03
+@loop2:
+		LDA	ADDR_NIG_RXPAY + NIG_IP_DST, X
+		CMP	datFrauMIP, X
+		BNE	@no0
+		DEX
+		BPL	@loop2
 
 @proto0:
 		LDA	ADDR_NIG_RXPAY + NIG_IP_PROTO
@@ -1413,7 +1443,7 @@ nigelUDPSend:
 		LDA	#$00
 		STA	ADDR_NIG_TXPAY + NIG_IP_FLGS + 1
 
-		LDA	#$40
+		LDA	valNigTTL
 		STA	ADDR_NIG_TXPAY + NIG_IP_TTL
 		LDA	#NIG_PROTO_UDP
 		STA	ADDR_NIG_TXPAY + NIG_IP_PROTO
@@ -1497,6 +1527,13 @@ valNigTDP:
 	.byte		$00, $00
 valNigUTXL:
 	.word		$0000
+
+;The time to live a datagram goes out with.  Sixty four for
+;everything ordinary; mDNS insists on 255, and a receiver is
+;entitled to check, because anything less can only have come
+;through a router and that protocol never leaves the link.
+valNigTTL:
+	.byte		$40
 
 valNigIPID:
 	.word		$0000

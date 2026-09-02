@@ -44,6 +44,7 @@ SOURCESD = \
 	$(SRCDIR)/mustafa.s \
 	$(SRCDIR)/foxxy.s \
 	$(SRCDIR)/scott.s \
+	$(SRCDIR)/frau.s \
 	$(SRCDIR)/benito.s \
 	$(SRCDIR)/basil.s \
 	$(SRCDIR)/quincy.s \

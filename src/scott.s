@@ -1744,6 +1744,20 @@ scottBanner:
 		LDY	#>strScoNAKs
 		JSR	_scottSayAt
 
+;	The name Frau answers to.  It is the one thing on this
+;	screen somebody actually has to read: it is what they will
+;	be looking for in the list on the PC.  Written once, here,
+;	because it never changes after boot.
+		LDA	#$13
+		LDX	#<strFrauLbl
+		LDY	#>strFrauLbl
+		JSR	_scottSayAt
+
+		LDA	#$13
+		LDX	#<strFrauName
+		LDY	#>strFrauName
+		JSR	_scottValAt
+
 ;	Nothing has been drawn beside them yet, so make sure the
 ;	next scottShow does not decide there is nothing to say.
 		LDA	#$FF

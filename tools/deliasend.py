@@ -1,7 +1,9 @@
 """Send a device to Delia directly, over AppleMIDI, with no MIDI stack at all.
 
+    python tools/deliasend.py --list                 # who is out there
+    python tools/deliasend.py test/pulse1.syx        # the only one there is
+    python tools/deliasend.py --name DELIA-3F2A test/robot.syx
     python tools/deliasend.py 192.168.137.65 test/pulse1.syx
-    python tools/deliasend.py test/robot.syx        # same address as last time
 
 Delia is a UDP listener and this is a UDP sender.  rtpMIDI, MIDI-OX and the
 DAW are all conveniences between the two, and every one of them has its own
@@ -44,6 +46,10 @@ import time
 APPLE_CTRL = 5004
 APPLE_DATA = 5005
 
+MDNS_GROUP = '224.0.0.251'
+MDNS_PORT = 5353
+MDNS_SVC = '_apple-midi._udp.local'
+
 # The address that last worked, so it only has to be typed once.  This goes
 # when Delia answers mDNS and can be asked for by name instead; it will stay
 # on as the fallback for a network where multicast is blocked.
@@ -83,6 +89,119 @@ CMD_NAME = {
     0x12: 'REC DATA', 0x13: 'REC CLOSE', 0x14: 'DEVICE END',
     0x15: 'EDIT BEGIN', 0x16: 'DEVICE ABORT',
 }
+
+
+# ---------------------------------------------------------------- discovery
+def dns_name(text):
+    out = bytearray()
+    for label in text.split('.'):
+        out.append(len(label))
+        out += label.encode('ascii')
+    out.append(0)
+    return bytes(out)
+
+
+def dns_read(d, i, seen=None):
+    """A name, following compression pointers, as dotted text."""
+    seen = seen or set()
+    parts = []
+    while True:
+        if i >= len(d):
+            raise ValueError('name runs off the end')
+        n = d[i]
+        if n == 0:
+            return '.'.join(parts), i + 1
+        if n & 0xC0 == 0xC0:
+            ptr = ((n & 0x3F) << 8) | d[i + 1]
+            if ptr in seen or ptr >= len(d):
+                raise ValueError('bad compression pointer')
+            seen.add(ptr)
+            tail, _ = dns_read(d, ptr, seen)
+            parts.append(tail)
+            return '.'.join(parts), i + 2
+        parts.append(d[i + 1:i + 1 + n].decode('ascii', 'replace'))
+        i += 1 + n
+
+
+def dns_records(d):
+    qd, an, ns, ar = struct.unpack('>HHHH', d[4:12])
+    i = 12
+    for _ in range(qd):
+        _, i = dns_read(d, i)
+        i += 4
+    out = []
+    for _ in range(an + ns + ar):
+        nm, i = dns_read(d, i)
+        t, cls, ttl, rdl = struct.unpack('>HHIH', d[i:i + 10])
+        i += 10
+        out.append((nm, t, d[i:i + rdl], i))
+        i += rdl
+    return out
+
+
+def browse(seconds=2.0, verbose=False):
+    """Every AppleMIDI service that answers, as {name: (host, ip, port)}.
+
+    The question asks for a unicast answer, so this needs no group
+    membership and no privileged port - which is the difference between
+    working on a Windows box with Bonjour installed and not.
+    """
+    q = (struct.pack('>HHHHHH', 0, 0, 1, 0, 0, 0)
+         + dns_name(MDNS_SVC)
+         + struct.pack('>HH', 12, 0x8001))     # PTR, IN, unicast reply wanted
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    try:
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+    except OSError:
+        pass
+    s.bind(('', 0))
+    s.sendto(q, (MDNS_GROUP, MDNS_PORT))
+
+    found, srv, addr, deadline = {}, {}, {}, time.time() + seconds
+    while time.time() < deadline:
+        s.settimeout(max(0.05, deadline - time.time()))
+        try:
+            d, who = s.recvfrom(4096)
+        except socket.timeout:
+            break
+        try:
+            recs = dns_records(d)
+        except Exception:
+            continue
+        if verbose:
+            print('  %d bytes from %s' % (len(d), who[0]))
+        for nm, t, rd, at in recs:
+            try:
+                if t == 12 and nm.lower() == MDNS_SVC:
+                    inst, _ = dns_read(d, at)
+                    found.setdefault(inst, None)
+                elif t == 33:
+                    _, _, port = struct.unpack('>HHH', rd[:6])
+                    target, _ = dns_read(d, at + 6)
+                    srv[nm] = (target, port)
+                elif t == 1 and len(rd) == 4:
+                    addr[nm.lower()] = '.'.join(str(b) for b in rd)
+            except Exception:
+                continue
+        # The address the answer came FROM is as good as an A record, and
+        # arrives even when the responder left one out.
+        for nm in found:
+            found[nm] = found[nm] or who[0]
+
+    out = {}
+    for inst in found:
+        host, port = srv.get(inst, ('', APPLE_CTRL))
+        ip = addr.get(host.lower()) or found[inst]
+        out[inst] = (host, ip, port)
+    return out
+
+
+def short(inst):
+    """The instance name without the service tacked on the end."""
+    tail = '.' + MDNS_SVC
+    return inst[:-len(tail)] if inst.lower().endswith(tail) else inst
 
 
 # ------------------------------------------------------------------ session
@@ -264,9 +383,15 @@ def split_syx(raw):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('args', nargs='+', metavar='[HOST] SYX',
+    ap.add_argument('args', nargs='*', metavar='[HOST] SYX',
                     help="the .syx to send, and Delia's address if it is "
                          'not the one that worked last time')
+    ap.add_argument('--list', action='store_true',
+                    help='find every synth on the network and print it')
+    ap.add_argument('--name', metavar='NAME',
+                    help='find one by name rather than by address, e.g. '
+                         'DELIA-3F2A.  With no --name and no address, one '
+                         'that answers on its own is used.')
     ap.add_argument('--delay', type=float, default=5.0,
                     help='milliseconds between messages, default 5')
     ap.add_argument('--timeout', type=float, default=1.0,
@@ -285,17 +410,57 @@ def main():
     ap.add_argument('--verbose', action='store_true')
     a = ap.parse_args()
 
+    if a.list:
+        print('looking for %s ...' % MDNS_SVC)
+        seen = browse(verbose=a.verbose)
+        if not seen:
+            print('nothing answered.\n'
+                  'Multicast is blocked on some networks and by some '
+                  'wireless access points;\ngive the address instead and it '
+                  'will be remembered.')
+            return 1
+        for inst in sorted(seen):
+            host, ip, port = seen[inst]
+            print('  %-14s %-16s port %d   %s'
+                  % (short(inst), ip or '?', port, host))
+        return 0
+
     if len(a.args) == 2:
         host, syx = a.args
     elif len(a.args) == 1:
-        syx, host = a.args[0], remembered()
+        syx, host = a.args[0], None
+
+        if a.name:
+            seen = browse()
+            for inst in seen:
+                if short(inst).lower() == a.name.lower():
+                    host = seen[inst][1]
+                    print('found %s at %s' % (a.name, host))
+                    break
+            if not host:
+                raise SystemExit('no answer from %s.  --list shows what is '
+                                 'out there.' % a.name)
+        else:
+            host = remembered()
+
         if not host:
-            raise SystemExit('no address given and none remembered - say it '
-                             'once and it will be kept:\n'
+            seen = browse()
+            if len(seen) == 1:
+                inst = list(seen)[0]
+                host = seen[inst][1]
+                print('found %s at %s' % (short(inst), host))
+            elif seen:
+                raise SystemExit(
+                    'more than one answered - say which with --name:\n'
+                    + '\n'.join('  %s' % short(i) for i in sorted(seen)))
+
+        if not host:
+            raise SystemExit('no address given, none remembered, and nothing '
+                             'answered.\nSay it once and it will be kept:\n'
                              '  python tools/deliasend.py <address> %s' % syx)
-        print('using %s, remembered from last time' % host)
     else:
-        raise SystemExit('give a .syx, and an address the first time')
+        raise SystemExit('give a .syx, and an address or --name the first '
+                         'time')
 
     raw = open(syx, 'rb').read()
     msgs = split_syx(raw)
