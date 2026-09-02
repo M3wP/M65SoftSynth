@@ -48,7 +48,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # and tools/bendcheck.py is CRLF while the other scripts are LF.  Both were
 # that way before any of this; normalising them would bury a real diff in
 # whitespace.
-KNOWN_MIXED = {'doc/PLAN.md'}
+KNOWN_MIXED = set()
 
 LF_FILES = {
     'doc/CLOCKS.md',

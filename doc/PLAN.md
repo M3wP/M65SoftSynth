@@ -358,6 +358,39 @@ Two notes from the code that bear on those:
 
 ## Later (explicitly out of scope here)
 
+### Delia — headless mode, F7
+
+Turn the status display off. Only the DRAWING goes: the millisecond tick has to
+keep running whatever happens, because the AppleMIDI session clock is derived
+from it and a peer notices drift long before an ear would. So it is
+`_deliaRefresh` that gets gated, not the IRQ.
+
+Most rows already guard on change - `valDelShown`, `valDelSess` and the rest -
+so the saving is mostly `_deliaEthRegs`, which reads the controller
+unconditionally every pass.
+
+### Delia — a live channel page, F5
+
+Channel patch, trigger and expression levels, on a second page.
+
+The point of it is that it answers the same question as InsDesigner's
+`BlockedBy` diagnostic from the opposite end: the editor says what the map
+*should* do, and this would say what it is actually doing with real data
+arriving. Between them a map that behaves unexpectedly stops being a mystery.
+
+### MIDI clock cost, noted rather than actioned
+
+24 clocks a quarter note is 48 a second at 120bpm, each likely its own
+datagram - about 57 bytes on the wire once Ethernet, IP, UDP and the RTP header
+are counted, so under 3KB/s. Trivial as bandwidth; the cost is 48 extra trips
+through `nigelPoll`.
+
+Delia's own per-clock work is an `INC`, a compare and a branch, with the
+arithmetic running once a quarter note, so the synth side is nearly free. How
+often the clock arrives is the DAW's decision and dropping any of it would
+defeat the purpose, so there is nothing to do here - it is written down so the
+next person who notices the packet rate knows it was noticed.
+
 - **Polyphony.** MIDI channels map 1:1 onto SID voices, so the synth is monophonic per
   channel and a note-off cuts whatever is sounding. A voice-allocation pool is the single
   largest musical improvement available, and step 2d is a stopgap until it exists.
