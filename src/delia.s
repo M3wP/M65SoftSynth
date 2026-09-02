@@ -11,6 +11,24 @@
 ;	Determine whether patch loading is from D81 or SDC.
 	.define		DEF_RENE_USEMINI	0
 
+;	Where the address comes from.  1 asks a server for one, 0
+;	stands on the fixed address compiled into nigel.s.
+;
+;	Windows ICS is the reason 0 exists.  It has no reservation of
+;	any kind - no interface for one and no supported registry key
+;	- and it does not honour its own bindings across a restart.
+;	The MEGA65's MAC is stable, being generated once from an
+;	internal ID and kept in the configuration, so the machine is
+;	asking as the same client every time and still being handed
+;	a different address.
+;
+;	That matters more than it looks.  Bonjour makes the NAME
+;	stable, but anything at the far end that remembers a
+;	participant by address rather than resolving the name again -
+;	rtpMIDI among them - is left pointing at a machine that has
+;	moved, and shows the same synth twice.
+	.define		DEF_DELIA_USEDHCP	1
+
 	.feature	leading_dot_in_identifiers, loose_string_term
 
 	.include	"austin.s"
@@ -24,6 +42,17 @@ VAL_DEL_TICKUS		=	1000
 ;Ticks between wave and pulse table steps.  A 128th note at the
 ;tracker default of 125bpm is 15ms.
 VAL_DEL_PULSE		=	15
+
+;Clocks measured before the tempo is believed.  Twenty four is one
+;quarter note, which is both the natural window and long enough that
+;the millisecond tick's own resolution stops mattering.
+VAL_DEL_CLKWIN		=	24
+
+;What a 128th note is allowed to be, in milliseconds.  120 is about
+;16bpm and 4 is about 470 - well outside anything musical either
+;way, so these only ever catch a garbled measurement.
+VAL_DEL_PULSMIN		=	4
+VAL_DEL_PULSMAX		=	120
 
 ;The MIDI queue between the network and the synth.  A power of
 ;two so the indices wrap with an AND.
@@ -127,11 +156,42 @@ valDelDHCP:
 cntDelTick:
 	.dword		$00000000
 
-;Counts down to the next benitoPulse.  The wave and pulse tables
-;step at a 128th note, which at the tracker default of 125bpm is
-;15ms - so one pulse every fifteen ticks.
+;Time left until the next benitoPulse, in milliseconds with eight
+;fractional bits.
+;
+;Fractional because the tick counts WHOLE milliseconds and a 128th
+;note is not one.  Rounding the period put the tables up to six and a
+;half percent out - 10ms where 10.71 was wanted, at 175bpm - and a
+;table stepping an arpeggio drifts a step against the beat every
+;fifteen.  Keeping the remainder costs one subtract a tick and takes
+;the error down to what the measurement has, under a tenth of one
+;percent.
 cntDelPulse:
-	.byte		VAL_DEL_PULSE
+	.word		VAL_DEL_PULSE * 256
+
+;How long a 128th note is NOW, same 8.8.  Rene takes it from the
+;file's tempo and division; Delia takes it from the DAW's timing
+;clock, and stands on the 125bpm default until one arrives.
+valDelPulse:
+	.word		VAL_DEL_PULSE * 256
+
+;Clocks seen in the window being measured, and the tick the window
+;started at.
+cntDelClk:
+	.byte		$00
+valDelClkT:
+	.dword		$00000000
+
+;Scratch for the subtraction.  Not shared with anything - it is
+;written from the main loop with interrupts off and read one
+;instruction later.
+valDelClkD:
+	.dword		$00000000
+
+;A tempo has actually been measured, so the screen can say so rather
+;than showing the default as though it meant something.
+flgDelClk:
+	.byte		$00
 
 ;Last session state drawn
 valDelSess:
@@ -243,7 +303,7 @@ strDelSUp:
 ;All one length, so a shorter state never leaves the tail of a
 ;longer one behind it on the line.
 strDelDOff:
-	.defPStr	"OFF                         "
+	.defPStr	"OFF - FIXED ADDRESS         "
 strDelDDis:
 	.defPStr	"DISCOVERING...              "
 strDelDReq:
@@ -341,7 +401,9 @@ init:
 ;	Ask for an address.  It carries on in the main loop rather
 ;	than blocking here - the screen is more use showing the
 ;	attempt than frozen during it.
+	.if	DEF_DELIA_USEDHCP
 		JSR	mustafaStart
+	.endif
 
 		JSR	foxxyInit
 
@@ -362,7 +424,9 @@ main:
 ;-----------------------------------------------------------
 		JSR	nigelPoll
 
+	.if	DEF_DELIA_USEDHCP
 		JSR	mustafaPoll
+	.endif
 
 		JSR	scottPoll
 
@@ -606,7 +670,9 @@ felicityIdle:
 
 		JSR	nigelPoll
 
+	.if	DEF_DELIA_USEDHCP
 		JSR	mustafaPoll
+	.endif
 
 		JMP	scottPoll
 
@@ -709,7 +775,7 @@ deliaIRQ:
 ;	acknowledges it
 		LDA	$DC0D
 		AND	#$02
-		BEQ	@out0
+		LBEQ	@out0
 
 ;	The carry chain needs a label of its OWN.  These used to
 ;	branch to @pulse0, which is past the drain below - so the
@@ -778,11 +844,25 @@ deliaIRQ:
 @pulse0:
 ;	The synth's own step.  Benito walks twelve voices here, so
 ;	it runs at a 128th note rather than every tick.
-		DEC	cntDelPulse
-		BNE	@rest0
-
-		LDA	#VAL_DEL_PULSE
+;	One millisecond off the countdown.  The borrow out of the top is
+;	what says a 128th note has elapsed, and adding the period back
+;	rather than reloading it is what carries the fraction forward.
+		SEC
+		LDA	cntDelPulse
+		SBC	#$00
 		STA	cntDelPulse
+		LDA	cntDelPulse + 1
+		SBC	#$01
+		STA	cntDelPulse + 1
+		BCS	@rest0
+
+		CLC
+		LDA	cntDelPulse
+		ADC	valDelPulse
+		STA	cntDelPulse
+		LDA	cntDelPulse + 1
+		ADC	valDelPulse + 1
+		STA	cntDelPulse + 1
 
 		JSR	benitoPulse
 
@@ -813,6 +893,165 @@ deliaIRQ:
 		PLP
 
 		RTI
+
+
+;-----------------------------------------------------------
+deliaMIDIClock:
+;-----------------------------------------------------------
+;	.A	IN	a system real time status byte
+;
+;	The tempo, from the timing clock, so the wave and pulse
+;	tables step at a real 128th note rather than at a 128th note
+;	of 125bpm.
+;
+;	Twenty four clocks are a quarter note.  Time a whole one and
+;	the 128th note is that over thirty two - which at 125bpm is
+;	480 / 32, or the fifteen milliseconds that used to be
+;	hard coded.
+;
+;	Note ons are NOT gated on this.  A DAW that sends no clock at
+;	all, or a keyboard played with the transport stopped, still
+;	plays; the tables simply keep the last tempo measured, or the
+;	default if there has never been one.
+
+		CMP	#$F8
+		BEQ	@clk0
+
+;	Start, continue and stop.  The window in progress is thrown
+;	away because a transport jump makes its span meaningless, but
+;	the TEMPO is kept - stopping is not a tempo change, and the
+;	tables should carry on at the speed they were.
+		CMP	#$FA
+		BEQ	@rst0
+		CMP	#$FB
+		BEQ	@rst0
+		CMP	#$FC
+		BEQ	@rst0
+
+		RTS
+
+@rst0:
+		LDA	#$00
+		STA	cntDelClk
+
+		RTS
+
+@clk0:
+		INC	cntDelClk
+
+		LDA	cntDelClk
+		CMP	#$01
+		LBEQ	@mark0
+
+		CMP	#(VAL_DEL_CLKWIN + 1)
+		LBNE	@out0
+
+;	A whole quarter note has passed.  Interrupts off across the
+;	read: the tick is four bytes and is incremented by the IRQ, so
+;	reading it in pieces can catch it half carried.
+		SEI
+
+		SEC
+		LDA	cntDelTick
+		SBC	valDelClkT
+		STA	valDelClkD
+		LDA	cntDelTick + 1
+		SBC	valDelClkT + 1
+		STA	valDelClkD + 1
+		LDA	cntDelTick + 2
+		SBC	valDelClkT + 2
+		STA	valDelClkD + 2
+		LDA	cntDelTick + 3
+		SBC	valDelClkT + 3
+		STA	valDelClkD + 3
+
+;	Start the next window from the same reading, so the windows
+;	abut exactly rather than losing whatever this takes.
+		LDA	cntDelTick
+		STA	valDelClkT
+		LDA	cntDelTick + 1
+		STA	valDelClkT + 1
+		LDA	cntDelTick + 2
+		STA	valDelClkT + 2
+		LDA	cntDelTick + 3
+		STA	valDelClkT + 3
+
+		CLI
+
+		LDA	#$01
+		STA	cntDelClk
+
+;	Anything past sixteen bits is a quarter note of over a minute,
+;	which means the clock stopped and started rather than ran.
+		LDA	valDelClkD + 2
+		ORA	valDelClkD + 3
+		LBNE	@out0
+
+;	A 128th note is the quarter over thirty two, and 8.8 scales by
+;	256 - so the period is the quarter note times eight, and the
+;	shift goes the other way from the one you would expect.
+;
+;	Anything at or over 8192ms would overflow that, and is a
+;	quarter note of eight seconds anyway.
+		LDA	valDelClkD + 1
+		CMP	#$20
+		BCS	@max0
+
+		LDX	#$03
+@mul0:
+		ASL	valDelClkD
+		ROL	valDelClkD + 1
+		DEX
+		BNE	@mul0
+
+		LDA	valDelClkD + 1
+		CMP	#VAL_DEL_PULSMIN
+		BCC	@min0
+		CMP	#(VAL_DEL_PULSMAX + 1)
+		BCS	@max0
+
+		JMP	@set0
+
+@min0:
+		LDA	#$00
+		STA	valDelClkD
+		LDA	#VAL_DEL_PULSMIN
+		STA	valDelClkD + 1
+		JMP	@set0
+
+@max0:
+		LDA	#$00
+		STA	valDelClkD
+		LDA	#VAL_DEL_PULSMAX
+		STA	valDelClkD + 1
+
+@set0:
+		LDA	valDelClkD
+		STA	valDelPulse
+		LDA	valDelClkD + 1
+		STA	valDelPulse + 1
+
+		LDA	#$01
+		STA	flgDelClk
+
+		RTS
+
+@mark0:
+		SEI
+
+		LDA	cntDelTick
+		STA	valDelClkT
+		LDA	cntDelTick + 1
+		STA	valDelClkT + 1
+		LDA	cntDelTick + 2
+		STA	valDelClkT + 2
+		LDA	cntDelTick + 3
+		STA	valDelClkT + 3
+
+		CLI
+
+@out0:
+		RTS
 
 
 ;-----------------------------------------------------------
@@ -897,8 +1136,16 @@ _deliaStartIRQ:
 		STA	cntDelTick + 2
 		STA	cntDelTick + 3
 
-		LDA	#VAL_DEL_PULSE
+		LDA	#<(VAL_DEL_PULSE * 256)
 		STA	cntDelPulse
+		STA	valDelPulse
+		LDA	#>(VAL_DEL_PULSE * 256)
+		STA	cntDelPulse + 1
+		STA	valDelPulse + 1
+
+		LDA	#$00
+		STA	cntDelClk
+		STA	flgDelClk
 
 		LDA	#%01111111
 		STA	$DC0D

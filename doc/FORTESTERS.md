@@ -1,8 +1,12 @@
-# Rene, for testers
+# Rene and Delia, for testers
 
-A MIDI software synthesizer for the MEGA65. You give it a Standard MIDI File
-with a patch bank stapled to the end; it plays it on four SIDs and four sample
-channels.
+A MIDI software synthesizer for the MEGA65, in two programs sharing one engine.
+Both play on four SIDs and four sample channels.
+
+**Rene** takes a Standard MIDI File with a patch bank stapled to the end and
+plays it off the SD card. **Delia** is the same synth with the song taken out
+and a network put in: your DAW opens a session over the LAN and plays it live,
+and the instruments can go down the same wire.
 
 If you have written SID music before, the useful thing to know up front is what
 is *different*, not what is the same. This page is that.
@@ -49,6 +53,39 @@ would rather script it. Everything in `test/` was built that way and the two
 paths produce identical bytes.
 
 
+## Delia, on the network
+
+Same engine, no song. Run `delia.prg`, plug the MEGA65 into your network, and it
+comes up, takes an address and announces itself over Bonjour as **`DELIA-XXXX`**,
+where the four digits come from the machine's own MAC. Two MEGA65s on one desk
+get two different names without anybody configuring anything.
+
+Then either:
+
+- **Play it live.** Point rtpMIDI (Windows) or Audio MIDI Setup (macOS) at the
+  name in its directory, connect, and play. Nothing else to set up.
+- **Send it instruments.** `tools/mkbank.py sysex` turns an `.mma` into a `.syx`,
+  and `tools/deliasend.py` finds Delia by name and sends it, straight over UDP:
+
+        python tools/mkbank.py sysex --mma test/demo1.mma --syx test/demo1.syx
+        python tools/deliasend.py test/demo1.syx
+
+  `python tools/deliasend.py --list` shows what it can see. You should not need
+  to type an address anywhere.
+- **Or staple them to the song.** `--mid` writes a MIDI file that carries its own
+  instruments, so playing it into the session loads the bank first. One file, no
+  SD card, nothing on the far end to prepare.
+
+Delia still reads `.mma` files off the card with **F1** if you would rather.
+
+The screen tells you where it is: the address, the session state, and a `CK`
+counter that climbs while the clock sync is being answered. If `CK` stops
+climbing, the session is dead whatever the far end claims.
+
+The full protocol - the device transaction, the record types, the reserved space
+for OPL - is in [DELIA.md](DELIA.md).
+
+
 ## Channels are not fixed to voices
 
 This is the part with no equivalent in a tracker, and it is where the power is.
@@ -71,6 +108,37 @@ channel actually ended up owning, before the file goes near the machine.
 WIDE is off by default on purpose: the chips are wired **R, R, L, L**, so a
 chord that spilled from chip 1 to chip 2 would jump from the right speaker to the
 left in the middle of itself.
+
+### Channels are cheap; spend them on devices, not voices
+
+Nothing ties a channel number to a device number. Four MIDI channels can drive
+all twelve SID voices, with three-note polyphony each:
+
+| MIDI channel | device | voice | | owns |
+|---|---|---|---|---|
+| 1 | SID 1 | 1 | POLY | voices 1, 2, 3 |
+| 2 | SID 2 | 1 | POLY | voices 4, 5, 6 |
+| 3 | SID 3 | 1 | POLY | voices 7, 8, 9 |
+| 4 | SID 4 | 1 | POLY | voices 10, 11, 12 |
+
+That leaves twelve channels for samples, or for a second instrument on the same
+chip, or free.
+
+**The default map hides this**, and it is the single most confusing thing in the
+whole editor. It lays channels 1–12 out as the twelve voices in order, so
+channel 2 owns SID 1's voice 2. Turn POLY on for channel 1 and *nothing happens*
+— the spread stops at the first voice another channel already claims, and
+channel 2 is claiming it. The flag looks broken. It is not: channel 2 has to be
+repointed at another chip first.
+
+InsDesigner says so now. A POLY channel that stopped short reads
+`voices 1  - blocked by channel 2` in the Selects column, and the fix is always
+to move the channel it names, never the one you are looking at.
+
+The same freedom is what will let the OPL in without a format change — the
+device map's class nibble already has a value for it, so an OPL channel is just
+another entry in the same table rather than a new table or a reserved block of
+channel numbers.
 
 
 ## Controllers that do something
@@ -117,6 +185,89 @@ zero but leaves the oscillator running.
   synced sawtooth.
 
 
+## The wave and pulse tables
+
+Both tables step at a **128th note**, one entry per step. Rene takes that from
+the file's tempo and division; Delia takes it from the DAW's MIDI timing clock.
+At 125bpm it is 15ms — about 66 steps a second, against the 50 a C64 raster
+player gets.
+
+**An entry costs a step whether you meant it to or not.** There is no "stay
+here" — the only way to hold is a `Delay`, and `Delay n` costs exactly *n*
+steps. So two commands written next to each other happen 15ms apart, which for
+most purposes is the same instant.
+
+### A pulse sweep outlives its table
+
+This is the one that surprises people, and it is worth understanding before you
+build anything.
+
+`SWEEP` does not move the width once. It sets a **rate on the voice**, and that
+rate is applied at the top of every pulse from then on — including after the
+table has run off its end. So this is a complete, working patch:
+
+    0: SWEEP +4
+
+One entry. The table is exhausted after the first step and the width keeps
+drifting until it saturates or the note ends. You do not need a `Delay` for a
+plain sweep, and you do not need fifty entries each nudging the width along.
+
+Delays are for timing **what comes after** a sweep, not for the sweep itself.
+
+`SWEEP 0` is the only thing that stops one. It reads like "do nothing" in the
+editor and it is not — it is the brake. A `Set width` under a running sweep will
+be dragged straight off the value it just asked for.
+
+### Sweeps do not bounce
+
+A sweep runs one way and **saturates** — it parks at `$0FFF` or `$0000` and
+stays there. That is deliberate: a width that wrapped would jump from one
+extreme to the other and click.
+
+To go back and forth, build it:
+
+    0: SWEEP +64
+    1: DELAY 15
+    2: DELAY 15
+    3: DELAY 15
+    4: DELAY 15      <- 60 steps of upward drift
+    5: SWEEP -64
+    6: DELAY 15
+    7: DELAY 15
+    8: DELAY 15
+    9: DELAY 15
+    10: JUMP -> 0
+
+Three things make that easier than it looks:
+
+- **Saturation is forgiving.** Once the width hits an end it stays there, so the
+  delays do not have to match the sweep length. Overshoot on purpose and you get
+  sweep-then-hold, which is usually what you wanted.
+- **`Delay` maxes at 15 steps** — 225ms at 125bpm — so long holds mean chaining
+  several. This is the coarsest part of the whole system.
+- **`Jump` costs a step.** It sets the index and writes; it does not execute the
+  target entry on the same pulse.
+
+### Picking a sweep rate
+
+Steps to cross the full 0–4095 range, and the time at 125bpm:
+
+| sweep | steps | time |
+|---|---|---|
+| ±1 | 4096 | 61 s |
+| ±4 | 1024 | 15 s |
+| ±16 | 256 | 3.8 s |
+| ±64 | 64 | 0.96 s |
+| ±127 | 32 | 0.48 s |
+
+±127 crosses the range in about half a second. Anything under ±4 is slower than
+most notes last, which is fine if what you want is drift rather than a sweep.
+
+The value is **signed**, and InsDesigner takes it that way — type `-6` and it
+stores `$FA`. The list shows `Sweep -6` and `Sweep +6` so you can read a table
+back at a glance.
+
+
 ## Where it still falls short
 
 Said plainly, because you will find these anyway:
@@ -153,6 +304,20 @@ Said plainly, because you will find these anyway:
   octave low at half speed.
 - **The border flashes red** if the player misses a tick. If you see red, the
   file is asking for more than the IRQ can do in the time.
+- **rtpMIDI can list Delia twice, and it is not Delia's fault.** If Delia's
+  address changes - which it will, on Windows ICS, every single restart - rtpMIDI
+  shows it as a connected participant *and* as a fresh directory entry, both
+  named `DELIA-XXXX`. There is only ever one synth announcing one service;
+  `python tools/deliasend.py --list` confirms it. The inference, which we have
+  not verified against rtpMIDI's source, is that it identifies a participant by
+  address rather than by the Bonjour name, so a machine that moves looks like a
+  second machine. That it lets you add a participant by typing an IP and a port
+  fits that reading. Untested on macOS, where the implementation is Apple's own
+  and Bonjour-native throughout, so it may well not happen there at all.
+  **Workarounds:** build with `DEF_DELIA_USEDHCP 0` in `src/delia.s` so the
+  address stops wandering, or delete the stale participant and reconnect from
+  the directory entry. Do not connect to the second entry while the first is
+  live - Delia tracks one peer, so you would simply move the session.
 
 
 ## The tests

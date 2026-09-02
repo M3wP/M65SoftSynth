@@ -33,3 +33,8 @@ __pycache__/
 
 # The address deliasend.py last used.  Local convenience.
 /tools/.deliahost
+/tools/insdesigner/*.exe
+
+# Free Pascal build artefacts that land beside the source.
+/tools/insdesigner/*.o
+/tools/insdesigner/*.ppu

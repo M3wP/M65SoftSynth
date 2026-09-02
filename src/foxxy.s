@@ -339,6 +339,35 @@ foxxyData:
 		CMP	#'K'
 		LBNE	@no0
 
+;	A clock sync for a session we do not have.
+;
+;	This is what a restart looks like from the far end.  Delia
+;	comes back up with no session but the SAME SSRC - foxxyInit
+;	takes it from the MAC on purpose - so the peer's periodic
+;	sync is addressed to a source that still exists and still
+;	answers.  A peer whose sync is being answered has no reason
+;	to ever drop the participant, so it sits there stale until
+;	somebody clears it by hand.
+;
+;	So do not answer it.  Silence alone is enough: an unanswered
+;	sync ends the session at the far end within about half a
+;	minute, which is the same mechanism described at _foxxyCK.
+;	The BY is what makes it immediate for a peer that honours
+;	one, and costs a single packet if it does not.
+;
+;	The token that goes back is whatever sits at FOX_TOKEN in a
+;	CK packet, which is zero.  The real token went away with the
+;	session it belonged to; zero is the honest answer, and a peer
+;	that insists on matching it still has the timeout.
+		LDA	valFoxState
+		CMP	#VAL_FOX_UP
+		BEQ	@ck0
+
+		JSR	_foxxyBY
+
+		JMP	foxxyReset
+
+@ck0:
 		JMP	_foxxyCK
 
 @tstby0:
@@ -351,7 +380,16 @@ foxxyData:
 		JMP	foxxyReset
 
 @midi0:
-;	Not a session command, so it is RTP-MIDI
+;	Not a session command, so it is RTP-MIDI.
+;
+;	Only from a session that is actually up.  A peer that has not
+;	noticed the restart may still be sending notes, and playing
+;	them would make a stale session sound like a working one -
+;	which is the most confusing way this could fail.
+		LDA	valFoxState
+		CMP	#VAL_FOX_UP
+		BNE	@no0
+
 		JMP	_foxxyMIDI
 
 @no0:
@@ -621,7 +659,14 @@ _foxxyMIDI:
 ;	Real time messages are a single byte and may appear ANYWHERE,
 ;	even between the data bytes of another message.  They do not
 ;	disturb running status.
+;
+;	The timing clock is the one that matters: it is where Delia
+;	gets its tempo, and so the rate the wave and pulse tables
+;	step at.  Everything else here is still stepped over and
+;	dropped.
 		JSR	_foxxyGet
+
+		JSR	deliaMIDIClock
 
 		JMP	@next0
 
