@@ -1,5 +1,10 @@
 #===========================================================
-# Rene - MIDI software synthesizer for the MEGA65
+# Rene  - MIDI file player for the MEGA65
+# Delia - live network MIDI synthesizer, over AppleMIDI
+#
+# Two programs, one engine.  Everything below benito.s is
+# shared; rene.s adds the MIDI file reader and delia.s adds
+# the network.
 #===========================================================
 
 CC65BIN = C:/cc65/bin
@@ -17,6 +22,8 @@ OBJECT  = $(OBJDIR)/rene.o
 # the single object file.
 SOURCES = \
 	$(SRCDIR)/rene.s \
+	$(SRCDIR)/austin.s \
+	$(SRCDIR)/felicity.s \
 	$(SRCDIR)/benito.s \
 	$(SRCDIR)/basil.s \
 	$(SRCDIR)/quincy.s \
@@ -24,7 +31,31 @@ SOURCES = \
 	$(SRCDIR)/bigglesworth.s \
 	$(SRCDIR)/minime.s
 
-all: $(TARGET)
+TARGETD = $(OBJDIR)/delia.prg
+OBJECTD = $(OBJDIR)/delia.o
+
+# Same shared modules, less the MIDI file reader, plus the
+# network stack.
+SOURCESD = \
+	$(SRCDIR)/delia.s \
+	$(SRCDIR)/austin.s \
+	$(SRCDIR)/felicity.s \
+	$(SRCDIR)/nigel.s \
+	$(SRCDIR)/mustafa.s \
+	$(SRCDIR)/foxxy.s \
+	$(SRCDIR)/scott.s \
+	$(SRCDIR)/benito.s \
+	$(SRCDIR)/basil.s \
+	$(SRCDIR)/quincy.s \
+	$(SRCDIR)/munch.s \
+	$(SRCDIR)/bigglesworth.s \
+	$(SRCDIR)/minime.s
+
+all: $(TARGET) $(TARGETD)
+
+rene: $(TARGET)
+
+delia: $(TARGETD)
 
 # Assembled from inside src so .include resolves without -I
 $(OBJECT): $(SOURCES)
@@ -33,6 +64,13 @@ $(OBJECT): $(SOURCES)
 
 $(TARGET): $(OBJECT)
 	$(LD) -t none -o $(TARGET) $(OBJECT)
+
+$(OBJECTD): $(SOURCESD)
+	@mkdir -p $(OBJDIR)
+	cd $(SRCDIR) && $(AS) -o ../$(OBJECTD) delia.s
+
+$(TARGETD): $(OBJECTD)
+	$(LD) -t none -o $(TARGETD) $(OBJECTD)
 
 #-----------------------------------------------------------
 # InsDesigner - the patch bank editor (Lazarus / FPC)
@@ -50,9 +88,9 @@ $(TOOL): $(TOOLSRC)
 	$(LAZBUILD) $(TOOLDIR)/InsDesigner.lpi
 
 clean:
-	rm -f $(OBJECT) $(TARGET)
+	rm -f $(OBJECT) $(TARGET) $(OBJECTD) $(TARGETD)
 
 clean-tool:
 	rm -rf $(TOOLDIR)/lib $(TOOL)
 
-.PHONY: all tool clean clean-tool
+.PHONY: all rene delia tool clean clean-tool

@@ -10,140 +10,7 @@
 
 	.feature	leading_dot_in_identifiers, loose_string_term
 
-ptrPatchData		=	$B0
-ptrPatchTemp		=	$B4
-
-ptrScreen			=	$C8
-ptrTemp0			=	$CC
-
-numConvLEAD0		=	$C2
-numConvDIGIT		=	$C3
-numConvVALUE		=	$C4
-numConvHeapPtr		=	$C6
-
-;Screen RAM, 80 x 25 = $7D0 bytes, pointed at by $D060-$D063.
-;
-;It was $4000, which put it 450 bytes above the end of the program
-;and made the real size ceiling $4000 rather than the $D000 that
-;the I/O page imposes.  Adding a module walked straight into it and
-;the screen filled with code.
-;
-;Up here the program gets $0801 to $CFFF - 51199 bytes - and the
-;screen sits clear of everything: the CPU vectors are at $FFFA, six
-;kilobytes above where this ends.  $01 is $1D so the KERNAL is
-;banked out and $E000 is RAM to the CPU, and the VIC-IV fetches
-;chip RAM directly, so both see the same bytes.
-ADDR_SCREEN			=	$E000
-
-ADDR_COLOUR			=	$0000
-BANK_COLOUR			=	$0FF8
-
-VEC_CPU_IRQ			=	$FFFE
-VEC_CPU_RESET		=	$FFFC
-VEC_CPU_NMI 		=	$FFFA
-
-;The HELP key, as $D610 reports it in ASCII mode.  The function keys
-;beside it come back as $F1 to $FD in the same scheme.
-VAL_REN_KEYHELP		=	$1F
-
-;Default tempo of 120bpm in microseconds
-VAL_REN_DEFTEMPO	=	500000
-
-VAL_REN_PBNKSTRT	=	$00020000
-
-
-	.macro	.defPStr Arg
-	.byte	.strlen(Arg), Arg
-	.endmacro
-
-	.macro	__REN_DIV_MEM32_MEM16 mem0, mem1
-	.scope
-		LDA	mem0
-		STA	$D770
-		LDA	mem0 + 1
-		STA	$D771
-		LDA	mem0 + 2
-		STA	$D772
-		LDA	mem0 + 3
-		STA	$D773
-
-		LDA	mem1
-		STA	$D774
-		LDA	mem1 + 1
-		STA	$D775
-		LDA	#$00
-		STA	$D776
-		STA	$D777
-
-	@wait:
-		BIT	$D70F
-		BMI	@wait
-
-;	Result in $D76C-
-	.endscope
-	.endmacro
-
-
-	.macro	__REN_DIV_MEM16_MEM8 mem0, mem1
-	.local  @wait
-		LDA	mem0
-		STA	$D770
-		LDA	mem0 + 1
-		STA	$D771
-		LDA	#$00
-		STA	$D772
-		STA	$D773
-
-		LDA	mem1
-		STA	$D774
-		LDA	#$00
-		STA	$D775
-		STA	$D776
-		STA	$D777
-
-	@wait:
-		BIT	$D70F
-		BMI	@wait
-
-;	Result in $D76C-
-	.endmacro
-
-	.macro	__REN_ASL_MEM32	mem
-		CLC
-		LDA	mem
-		ASL
-		STA	mem
-		LDA	mem + 1
-		ROL
-		STA	mem + 1
-		LDA	mem + 2
-		ROL
-		STA	mem + 2
-		LDA	mem + 3
-		ROL
-		STA	mem + 3
-	.endmacro
-
-	.macro	__REN_LSR_MEM16	mem
-		CLC
-		LDA	mem + 1
-		LSR
-		STA	mem + 1
-		LDA	mem
-		ROR
-		STA	mem
-	.endmacro
-
-	.macro	__REN_MOV_MEM32_MEM32	mem0, mem1
-		LDA	mem1
-		STA	mem0
-		LDA	mem1 + 1
-		STA	mem0 + 1
-		LDA	mem1 + 2
-		STA	mem0 + 2
-		LDA	mem1 + 3
-		STA	mem0 + 3
-	.endmacro
+	.include	"austin.s"
 
 
 ;===========================================================
@@ -175,21 +42,13 @@ bootstrap:
 
 	.include	"benito.s"
 
+	.include	"felicity.s"
+
 
 ;===========================================================
 ;===========================================================
 
 
-strRenFNam:
-;	.defPStr	""
-	.byte		$00
-	.byte		$20, $20, $20, $20, $20, $20, $20, $20
-	.byte		$20, $20, $20, $20, $20, $20, $20, $20
-	.byte		$20, $20, $20, $20
-	.byte		$00
-
-strRenFErr:
-	.defPStr	"ERROR OPENING FILE!"
 
 
 tokRenMThd:
@@ -198,11 +57,6 @@ tokRenMThd:
 tokRenMTrk:
 	.asciiz		"MTrk"
 
-tokRenM65B:
-	.asciiz		"M65B"
-
-tokRenM65D:
-	.asciiz		"M65D"
 
 
 flgRenDirty:
@@ -242,18 +96,8 @@ valRen32PQ:
 valRenTmpo:
 	.dword		VAL_REN_DEFTEMPO
 
-;Microseconds per pulse
-valRenMSPP:
-	.dword		VAL_REN_DEFTEMPO / VAL_BEN_DEFPPQNT
 
 
-;Patch bank descriptor buffer
-valRenPBB0:
-	.tag		BEN_PBHD_DESC
-
-
-valRenBuf0:
-	.byte		$00, $00, $00, $00
 
 
 valRenSIDT:
@@ -266,20 +110,6 @@ valRenSIDM:
 	.byte		$00
 
 
-valRenErr0:
-	.word		$0000
-
-
-valRenTmp0:
-	.byte		$00
-	.byte		$00
-	.byte 	$00
-	.byte		$00
-
-valRenDummy:
-	.dword		$00000000
-valRenDummy1:
-	.dword		$00000000
 
 
 
@@ -539,6 +369,15 @@ main:
 
 
 ;-----------------------------------------------------------
+felicityIdle:
+;-----------------------------------------------------------
+;	Rene has nothing it must keep doing while a file name is
+;	being typed.  The hook exists for Delia, which does.
+
+		RTS
+
+
+;-----------------------------------------------------------
 updateSID:
 ;-----------------------------------------------------------
 		LDA	valRenSIDT
@@ -587,41 +426,6 @@ updateSID:
 		RTS
 
 
-;-----------------------------------------------------------
-error:
-;-----------------------------------------------------------
-		SEI
-
-		LDA	#<(ADDR_SCREEN + 2 * 80)
-		STA	ptrScreen
-		LDA	#>(ADDR_SCREEN + 2 * 80)
-		STA	ptrScreen + 1
-
-		LDA	#<strRenFErr
-		STA	ptrTemp0
-		LDA	#>strRenFErr
-		STA	ptrTemp0 + 1
-
-		JSR	displayPString
-
-		LDA	#<(ADDR_SCREEN + (2 * 80) + 24)
-		STA	numConvHeapPtr
-		LDA	#>(ADDR_SCREEN + (2 * 80) + 24)
-		STA	numConvHeapPtr + 1
-
-		LDA	valRenErr0
-		STA	numConvVALUE
-		LDA	valRenErr0 + 1
-		STA	numConvVALUE + 1
-
-		JSR	numConvPRTINT
-
-		CLI
-
-;@halt:
-;		JMP	@halt
-
-		RTS
 
 
 ;-----------------------------------------------------------
@@ -654,336 +458,12 @@ resetSong:
 		RTS
 
 
-;-----------------------------------------------------------
-resetPatches:
-;-----------------------------------------------------------
-		LDA	#<.loword(VAL_REN_PBNKSTRT)
-		STA	ptrPatchData
-		LDA	#>.loword(VAL_REN_PBNKSTRT)
-		STA	ptrPatchData + 1
-		LDA	#<.hiword(VAL_REN_PBNKSTRT)
-		STA	ptrPatchData + 2
-		LDA	#>.hiword(VAL_REN_PBNKSTRT)
-		STA	ptrPatchData + 3
 
-		JSR	benitoClearPB
 
-;	The map has to go back to the defaults too, or a file with no
-;	M65D chunk would quietly inherit the last one that had
-		JSR	benitoResetChanMap
 
-		RTS
 
 
-;-----------------------------------------------------------
-getFileName:
-;-----------------------------------------------------------
-		LDA	strRenFNam
-		STA	valRenDummy
 
-		LDA	#$14
-		STA	strRenFNam
-
-		LDA	#<(ADDR_SCREEN + 2 * 80)
-		STA	ptrScreen
-		LDA	#>(ADDR_SCREEN + 2 * 80)
-		STA	ptrScreen + 1
-
-		LDA	#<strRenFNam
-		STA	ptrTemp0
-		LDA	#>strRenFNam
-		STA	ptrTemp0 + 1
-
-@loop0:
-		JSR	displayPString
-
-		LDY	valRenDummy
-		LDA	(ptrScreen), Y
-		ORA	#$80
-		STA	(ptrScreen), Y
-
-		INY
-		LDA	#$20
-		STA	(ptrScreen), Y
-
-@loop1:
-		LDA	$D610
-		BEQ	@loop1
-
-		CMP	#$14
-		BEQ	@delkey
-
-		CMP	#$0D
-		BEQ	@retkey
-
-		CMP	#$20
-		BCC	@next1
-
-		CMP	#$7B
-		BCC	@acceptkey
-
-@next1:
-		LDA	#$00
-		STA	$D610
-		JMP	@loop1
-
-@acceptkey:
-		LDY	valRenDummy
-		CPY	#$10
-		BCC	@append0
-
-		JMP	@next1
-
-@append0:
-		CMP	#$61
-		BCC	@append1
-
-		CMP	#$7B
-		BCC	@append2
-
-@append1:
-		INY
-		STA	strRenFNam, Y
-		STY	valRenDummy
-
-		JMP	@next0
-
-@append2:
-		SEC
-		SBC	#$20
-		JMP	@append1
-
-@delkey:
-		LDY	valRenDummy
-		BEQ	@next1
-
-		LDA	#$20
-		STA	strRenFNam, Y
-		DEY
-		STY	valRenDummy
-
-		JMP	@next0
-
-@retkey:
-		LDY	valRenDummy
-		BEQ	@next1
-
-		STY	strRenFNam
-		LDA	#$00
-		STA	$D610
-
-;		JMP	@load0
-		RTS
-
-@next0:
-		LDA	#$00
-		STA	$D610
-		JMP	@loop0
-
-		RTS
-
-
-;-----------------------------------------------------------
-loadPatches:
-;-----------------------------------------------------------
-		SEI
-
-		LDA	#$01
-		STA	valRenErr0
-		LDA	#$01
-		STA	valRenErr0 + 1
-
-	.if	.not	DEF_RENE_USEMINI
-		LDY	strRenFNam
-		INY
-		LDA	#$00
-		STA	strRenFNam, Y
-
-		LDX	#<(strRenFNam + 1)
-		LDY	#>(strRenFNam + 1)
-
-		JSR	bigglesSetFileName
-
-		LDY	strRenFNam
-		INY
-		LDA	#$20
-		STA	strRenFNam, Y
-
-		JSR	bigglesOpenFile
-	.else
-		LDA	strRenFNam
-		LDX	#<(strRenFNam + 1)
-		LDY	#>(strRenFNam + 1)
-
-		JSR	miniSetFileName
-
-		LDA	#VAL_DOSFTYPE_SEQ
-		JSR	miniSetFileType
-
-		JSR	miniOpenFile
-	.endif
-		BCC	@cont1
-
-@fail0:
-		LDA	#$00
-		STA	$D020
-
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesCloseFile
-	.else
-		JSR	miniCloseFile
-	.endif
-		JSR	error
-
-		CLI
-		RTS
-
-@cont1:
-		LDA	#$10
-		STA	valRenErr0
-		LDA	#$01
-		STA	valRenErr0 + 1
-
-		JSR	findPatchBank
-		BCC	@loop0
-
-@done:
-		LDA	#$00
-		STA	$D020
-
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesCloseFile
-	.else
-		JSR	miniCloseFile
-	.endif
-
-		CLI
-		RTS
-
-@loop0:
-		LDX	#$00
-@loop1:
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
-		BCS	@done
-		STA	valRenPBB0, X
-		INX
-		CPX	#$05
-		BNE	@loop1
-
-		LDA	valRenPBB0 + BEN_PBHD_DESC::sizeBE + 1
-		STA	valRenTmp0
-		LDA	valRenPBB0 + BEN_PBHD_DESC::sizeBE
-		STA	valRenTmp0 + 1
-
-		__REN_MOV_MEM32_MEM32	ptrPatchTemp, ptrPatchData
-
-		LDZ	#$00
-
-@loop2:
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
-		BCS	@fail0
-
-		NOP
-		STA	(ptrPatchTemp), Z
-
-		STA	$D020
-
-		INZ
-		BNE	@cont2
-
-		CLC
-		LDA	#$00
-		ADC	ptrPatchTemp
-		STA	ptrPatchTemp
-		LDA	#$01
-		ADC	ptrPatchTemp + 1
-		STA	ptrPatchTemp + 1
-		LDA	#$00
-		ADC	ptrPatchTemp + 2
-		STA	ptrPatchTemp + 2
-		LDA	#$00
-		ADC	ptrPatchTemp + 3
-		STA	ptrPatchTemp + 3
-
-@cont2:
-		SEC
-		LDA	valRenTmp0
-		SBC	#$01
-		STA	valRenTmp0
-		LDA	valRenTmp0 + 1
-		SBC	#$00
-		STA	valRenTmp0 + 1
-
-		LDA	valRenTmp0
-		ORA	valRenTmp0 + 1
-
-		BNE	@loop2
-
-		LDA	#<valRenPBB0
-		STA	ptrBenitoPBDes16
-		LDA	#>valRenPBB0
-		STA	ptrBenitoPBDes16 + 1
-
-		__REN_MOV_MEM32_MEM32	ptrBenitoPBDat32, ptrPatchData
-
-		JSR	benitoAcceptPBPage
-		BCC	@accept
-
-		JMP	@loop0
-
-@accept:
-		__REN_MOV_MEM32_MEM32	ptrPatchData, ptrBenitoPBDat32
-		JMP	@loop0
-
-
-;-----------------------------------------------------------
-findPatchBank:
-;-----------------------------------------------------------
-		LDA	#<tokRenM65B
-		STA	ptrTemp0
-		LDA	#>tokRenM65B
-		STA	ptrTemp0 + 1
-
-;	falls into findChunk
-
-
-;-----------------------------------------------------------
-findChunk:
-;-----------------------------------------------------------
-;	Scan forward for the chunk whose four character ID ptrTemp0
-;	points at, leaving its length read on success.
-
-@loop0:
-		JSR	readChunkID
-		BCC	@found0
-
-@next0:
-		JSR	readChunkLen
-		BCS	@fail0
-
-		JSR	readSkipBytes
-		BCS	@fail0
-
-		JMP	@loop0
-
-@found0:
-		JSR	readChunkLen
-		BCS	@fail0
-
-		CLC
-		RTS
-
-@fail0:
-		SEC
-		RTS
 
 
 
@@ -1166,47 +646,6 @@ findTrack:
 		RTS
 
 
-;-----------------------------------------------------------
-readSkipBytes:
-;-----------------------------------------------------------
-@loop0:
-		LDA	valRenBuf0
-		ORA	valRenBuf0 + 1
-		ORA	valRenBuf0 + 2
-		ORA	valRenBuf0 + 3
-
-		BEQ	@done0
-
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
-		BCS	@fail0
-
-		SEC
-		LDA	valRenBuf0
-		SBC	#$01
-		STA	valRenBuf0
-		LDA	valRenBuf0 + 1
-		SBC	#$00
-		STA	valRenBuf0 + 1
-		LDA	valRenBuf0 + 2
-		SBC	#$00
-		STA	valRenBuf0 + 2
-		LDA	valRenBuf0 + 3
-		SBC	#$00
-		STA	valRenBuf0 + 3
-
-		JMP	@loop0
-
-@done0:
-		CLC
-		RTS
-
-@fail0:
-		SEC
-		RTS
 
 
 ;-----------------------------------------------------------
@@ -1296,224 +735,14 @@ readHeader:
 		RTS
 
 
-;-----------------------------------------------------------
-readChunkWord:
-;-----------------------------------------------------------
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
-		BCS	@exit
-
-		STA	valRenBuf0 + 1
-
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
-		BCS	@exit
-
-		STA	valRenBuf0
-
-		CLC
-
-@exit:
-		RTS
 
 
-;-----------------------------------------------------------
-readByte:
-;-----------------------------------------------------------
-;	Whichever DOS is built in.  The older code inlines this with an
-;	.if at every site; new code can just call it.
-
-	.if	.not	DEF_RENE_USEMINI
-		JMP	bigglesReadByte
-	.else
-		JMP	miniReadByte
-	.endif
 
 
-;-----------------------------------------------------------
-loadDeviceMap:
-;-----------------------------------------------------------
-;	Read the M65D chunk into the channel map and the drum map.
-;
-;	A file without one keeps the defaults, which are the mapping the
-;	synth had before any of this existed - so every earlier test
-;	still plays exactly as it always did.
-;
-;	This is its own pass over the file rather than part of
-;	loadPatches, because that loop reads records until the FILE runs
-;	out rather than until its chunk does.  M65D therefore has to come
-;	before M65B, and doc/mkbank.py writes it that way.
-
-		SEI
-
-	.if	.not	DEF_RENE_USEMINI
-		LDY	strRenFNam
-		INY
-		LDA	#$00
-		STA	strRenFNam, Y
-
-		LDX	#<(strRenFNam + 1)
-		LDY	#>(strRenFNam + 1)
-
-		JSR	bigglesSetFileName
-
-		LDY	strRenFNam
-		INY
-		LDA	#$20
-		STA	strRenFNam, Y
-
-		JSR	bigglesOpenFile
-	.else
-		LDA	strRenFNam
-		LDX	#<(strRenFNam + 1)
-		LDY	#>(strRenFNam + 1)
-
-		JSR	miniSetFileName
-
-		LDA	#VAL_DOSFTYPE_SEQ
-		JSR	miniSetFileType
-
-		JSR	miniOpenFile
-	.endif
-		BCS	@shut
-
-		LDA	#<tokRenM65D
-		STA	ptrTemp0
-		LDA	#>tokRenM65D
-		STA	ptrTemp0 + 1
-
-		JSR	findChunk
-		BCS	@done
-
-@loop0:
-;	Record header - type, index, subtype, length
-		LDX	#$00
-@loop1:
-		JSR	readByte
-		BCS	@done
-
-		STA	valRenPBB0, X
-		INX
-		CPX	#$05
-		BNE	@loop1
-
-		LDA	valRenPBB0
-		CMP	#$40
-		BNE	@done
-
-		LDA	valRenPBB0 + 2
-		BEQ	@chanmap
-
-		CMP	#$01
-		BEQ	@drummap
-
-		JMP	@done
-
-@chanmap:
-		LDY	#$00
-@loop2:
-		JSR	readByte
-		BCS	@done
-
-		STA	valBenDMBuf0, Y
-		INY
-		CPY	#(16 * 2)
-		BNE	@loop2
-
-		JSR	benitoSetChanMap
-
-		JMP	@loop0
-
-@drummap:
-		LDY	#$00
-@loop3:
-		JSR	readByte
-		BCS	@done
-
-		STA	valBenDrum0, Y
-		INY
-		BPL	@loop3
-
-		JMP	@loop0
-
-@done:
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesCloseFile
-	.else
-		JSR	miniCloseFile
-	.endif
-
-@shut:
-		CLI
-		RTS
 
 
-;-----------------------------------------------------------
-readChunkLen:
-;-----------------------------------------------------------
-		LDY	#$03
-@loop0:
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
-		BCS	@exit
-
-		STA	valRenBuf0, Y
-
-		DEY
-		BPL	@loop0
-
-		CLC
-
-@exit:
-		RTS
 
 
-;-----------------------------------------------------------
-readChunkID:
-;-----------------------------------------------------------
-		LDY	#$00
-@loop0:
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
-		BCS	@exit
-
-		STA	valRenBuf0, Y
-
-		INY
-		CPY	#$04
-		BNE	@loop0
-
-
-		LDY	#$00
-@loop1:
-		LDA	(ptrTemp0), Y
-		CMP	valRenBuf0, Y
-		BNE	@fail
-
-		INY
-		CPY	#$04
-		BNE	@loop1
-
-		CLC
-		RTS
-
-@fail:
-		SEC
-
-@exit:
-		RTS
 
 
 ;-----------------------------------------------------------
@@ -1586,117 +815,6 @@ reneCalcTimer:
 		RTS
 
 
-;-----------------------------------------------------------
-reneSetTimer:
-;-----------------------------------------------------------
-;@halt:
-;		INC	$D020
-;		JMP	@halt
-;		LDA	#$00
-;		STA	$D020
-
-
-;	Calcuate frequency factor
-;
-;	Ticks per pulse is microseconds per pulse times the CIA clock in
-;	MHz - Fcia / 1000000.  Dimensionally that is the only thing it
-;	can be: a counter ticking Fcia times a second covers Fcia / 1e6
-;	ticks in a microsecond.
-;
-;	This was 1000000 / VAL_BEN_CNT..., the reciprocal, with a comment
-;	saying not to correct it.  It measured right because the SID and
-;	CIA clocks on this hardware happen to multiply to within a
-;	fraction of a percent of 10^12, so the reciprocal of one is very
-;	nearly the other.  That is an accident of the divider choices,
-;	not a rule, and it made every calibration ambiguous - see
-;	doc/CLOCKS.md.
-
-;	The measured clock, not an assembly time constant
-		__BEN_DIV_MEM32_IMM32	valBenCIACS, 1000000
-
-@cont0:
-;	Take a 16.16 slice of the 32.32 quotient - the low half of the
-;	whole part and the high half of the fraction.  The factor sits
-;	just under 1 now on both standards, but the whole part still has
-;	to be carried: a clock above 1MHz puts it back over 1, and the
-;	fraction on its own was the bug that made PAL 66x too fast.
-		LDA	$D76A
-		STA	valRenDummy1
-		LDA	$D76B
-		STA	valRenDummy1 + 1
-		LDA	$D76C
-		STA	valRenDummy1 + 2
-		LDA	$D76D
-		STA	valRenDummy1 + 3
-
-		LDA	valRenMSPP
-		STA	$D770
-		LDA	valRenMSPP + 1
-		STA	$D771
-		LDA	valRenMSPP + 2
-		STA	$D772
-		LDA	valRenMSPP + 3
-		STA	$D773
-
-		LDA	valRenDummy1
-		STA	$D774
-		LDA	valRenDummy1 + 1
-		STA	$D775
-		LDA	valRenDummy1 + 2
-		STA	$D776
-		LDA	valRenDummy1 + 3
-		STA	$D777
-
-;	The factor is 16.16, so the product is ticks * 2^16 - take
-;	bytes 2 to 5.
-		LDA	$D77A
-		STA	valRenDummy
-		LDA	$D77B
-		STA	valRenDummy + 1
-		LDA	$D77C
-		STA	valRenDummy + 2
-		LDA	$D77D
-		STA	valRenDummy + 3
-
-;	Round rather than truncate.  Bit 15 of the product is the top of
-;	the discarded half, so it is bit 7 of $D779.
-		LDA	$D779
-		BPL	@nornd1
-
-		INC	valRenDummy
-		BNE	@nornd1
-		INC	valRenDummy + 1
-		BNE	@nornd1
-		INC	valRenDummy + 2
-		BNE	@nornd1
-		INC	valRenDummy + 3
-
-@nornd1:
-;	Timer A to LOWORD
-		LDA	valRenDummy
-		STA	$DC04
-		LDA	valRenDummy + 1
-		STA	$DC05
-
-;	Timer B to HIWORD
-		LDA	valRenDummy + 2
-		STA	$DC06
-		LDA	valRenDummy + 3
-		STA	$DC07
-
-;	CIA#1 Timer B to count on Timer A underflow and init
-		LDA	#%01010011
-		STA	$DC0F
-
-;	Timer A to count on system phi and init
-		LDA	#%00010001
-		STA	$DC0E
-
-;	The vibrato speed is fixed in Hz, so it has to be rebuilt from
-;	the pulse rate that was just chosen
-		JSR	benitoSetLFORate
-
-		RTS
 
 ;-----------------------------------------------------------
 plyrNOP:
@@ -1866,8 +984,16 @@ plyrIRQ:
 
 		BNE	@update0
 
+    LDA $D020
+    PHA
+    LDA #$0E
+    STA $D020
+
 		JSR	handleEvent
 		BCS	@fail0
+
+    PLA 
+    STA $D020
 
 		LDA	flgRenRsrt
 		BNE	@finish

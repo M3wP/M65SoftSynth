@@ -4,11 +4,11 @@ The DAW is the right tool for anything musical, but a test that has to
 put an exact note on an exact voice at an exact tick is easier to write
 than it is to draw - and easier to read back in six months.
 
-    python doc/mkmidi.py ring1 --out test/ring1.mid
+    python tools/mkmidi.py ring1 --out test/ring1.mid
 
 Then give it a bank and a channel map the usual way:
 
-    python doc/mkbank.py devmap --mid test/ring1.mid --base none ...
+    python tools/mkbank.py devmap --mid test/ring1.mid --base none ...
 """
 import argparse
 import struct

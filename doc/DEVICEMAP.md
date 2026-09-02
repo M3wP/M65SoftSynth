@@ -239,7 +239,7 @@ channels sharing one drum map, a chunk-supplied channel map overriding the
 defaults, and the kick being cut by each snare, which is the mono channel
 behaving exactly as a tracker would.
 
-`doc/mkbank.py` writes both chunks. Its `--rate` matters: a 44100 file declared
+`tools/mkbank.py` writes both chunks. Its `--rate` matters: a 44100 file declared
 as 22050 plays an octave low at half speed, which is how the first drums1 build
 went wrong.
 

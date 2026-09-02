@@ -92,7 +92,7 @@ and a divide at once (`__BEN_MATH_*` macros):
 The result is rounded rather than truncated (`$D77B` bit 7), which halves the worst
 case pitch error - a rate LSB is worth the most cents when the rate is small.
 
-`doc/patchcheck.py` models this register window for register window and checks it
+`tools/patchcheck.py` models this register window for register window and checks it
 against the ideal. Measured error: **within 0.05 cents at unison**, worst
 **1.05 cents** over root keys 36-84 at +/-2 octaves, and no saturation at any
 sensible rate. The residual is the 24-bit rate register's own resolution, not the
@@ -161,7 +161,7 @@ regardless of sample depth.
 
 ## Testing
 
-`doc/patchcheck.py` models the pitch and control-byte arithmetic register window for
+`tools/patchcheck.py` models the pitch and control-byte arithmetic register window for
 register window, parsing `VAL_BEN_M65RATEK`, `VAL_BEN_DEFSKEY`, `VAL_BEN_MAXMIDIN`,
 the `$D720` bit constants and the whole note table straight out of `benito.s` so it
 cannot drift from the source. It reports worst-case cents error and cross-checks the
@@ -530,7 +530,7 @@ truncates to a whole 16 bit number - 187 rather than 187.7 at 960 PPQN, so
 
 ### Accuracy
 
-`doc/bendcheck.py` models the integer arithmetic register window for register
+`tools/bendcheck.py` models the integer arithmetic register window for register
 window against the ideal, reading the tables straight out of `benito.s` the way
 `patchcheck.py` does.
 

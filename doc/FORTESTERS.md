@@ -44,7 +44,7 @@ tempo.
    `M65D` device map chunk and an `M65B` patch bank appended.
 3. Put the `.mma` on the SD card beside `rene.prg` and run it.
 
-`doc/mkbank.py` and `doc/mkmidi.py` do the same job from a command line if you
+`tools/mkbank.py` and `tools/mkmidi.py` do the same job from a command line if you
 would rather script it. Everything in `test/` was built that way and the two
 paths produce identical bytes.
 

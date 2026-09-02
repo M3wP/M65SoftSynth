@@ -20,3 +20,16 @@
 *.mp3
 *.wav
 *.flac
+
+# Test material that is NOT ours.  Copyright, used only to drive the
+# synth during development, and deliberately never committed.
+/test/bangkok/
+/test/heyyou/
+/test/robot/
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# The address deliasend.py last used.  Local convenience.
+/tools/.deliahost

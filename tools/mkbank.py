@@ -16,14 +16,14 @@ Also synthesises placeholder drums, so a kit can be built without going
 looking for samples.  Point --kick/--snare/--hat at .raw files (8 bit
 signed mono) to use real ones instead.
 
-    python doc/mkbank.py drums --mid test/perkey1.mid \\
+    python tools/mkbank.py drums --mid test/perkey1.mid \\
                                --out test/perkey1.mma
 
 The devmap mode writes only the M65D channel map, keeping whatever
 M65B is already on the file - that is the one to use on a .mma the
 InsDesigner has already put a bank into.
 
-    python doc/mkbank.py devmap --mid test/poly1.mma --base none \\
+    python tools/mkbank.py devmap --mid test/poly1.mma --base none \\
                                 --chan 0=SID0:0,POLY \\
                                 --chan 1=SID2:0
 
@@ -657,11 +657,441 @@ def cmd_devmap(a):
     print('wrote %s, %d bytes' % (dest, len(out)))
 
 
+# --------------------------------------------------------------- sysex
+# Carrying the whole device - channel map, drum map and patch bank - over
+# MIDI system exclusive, so an edit in the designer reaches the synth over
+# the session that is already up, with no file and no SD card.
+#
+# The framing is the SAME framing rec() writes into an .mma.  Nothing below
+# knows what a record MEANS: records are walked by their length field, which
+# is what leaves room for OPL patches to travel through untouched the day
+# the InsDesigner starts writing them.
+
+SYX_MFR = 0x7D                  # non-commercial.  No registration needed,
+SYX_DEV = 0x44                  # and $7E/$7F are the universal IDs, so out.
+SYX_VER = 0x01
+
+CMD_IDENT = 0x01
+CMD_BEGIN = 0x10
+CMD_OPEN = 0x11
+CMD_DATA = 0x12
+CMD_CLOSE = 0x13
+CMD_END = 0x14
+CMD_EDIT = 0x15
+CMD_ABORT = 0x16
+
+# Decoded bytes per REC DATA.
+#
+# A REC DATA carries a byte OFFSET rather than a chunk number, so this is a
+# free choice rather than something the receiver's addressing dictates.  128
+# packs to 147 and makes a 156 byte message, which sits well inside the 256
+# byte output buffer that several sending tools default to - 256 byte chunks
+# made 302 byte messages and MIDI-OX simply refused them.
+#
+# The last group of a chunk is part filled unless the size is a multiple of
+# seven.  That path has to exist for the last chunk of a record anyway, so
+# there is nothing to be gained by avoiding it here.
+CHUNK = 128
+
+TYPE_NAMES = {0x10: 'voice', 0x20: 'sample', 0x30: 'OPL',
+              0x40: 'map', 0x50: 'settings'}
+
+# Reserved in the protocol, not yet in the synth.  Delia receives and
+# verifies these in full and then refuses them at REC CLOSE, so the day the
+# driver lands it is one branch there and nothing here changes.
+TYPE_RESERVED = (0x30, 0x50)
+
+
+def vlq(n):
+    """A MIDI file variable length quantity."""
+    out = bytes([n & 0x7F])
+    n >>= 7
+    while n:
+        out = bytes([(n & 0x7F) | 0x80]) + out
+        n >>= 7
+    return out
+
+
+def smf_sysex(msgs, spacing=1, ppqn=96, tempo=480000):
+    """A format 0 SMF whose entire content is the device dump.
+
+    The tempo is set so a tick really is the five milliseconds the spacing
+    is chosen for - 125bpm at 96 PPQN.  Without it a player picks its own
+    default and the spacing means whatever that happens to be.
+
+    A file event wraps the message differently from the wire: the leading
+    $F0 is the event type and the length that follows counts everything
+    after it, terminator included.
+    """
+    trk = bytearray()
+    trk += b'\x00\xff\x51\x03' + bytes([(tempo >> 16) & 0xFF,
+                                          (tempo >> 8) & 0xFF,
+                                          tempo & 0xFF])
+    first = True
+    for m in msgs:
+        trk += vlq(0 if first else spacing)
+        first = False
+        trk += b'\xf0' + vlq(len(m) - 1) + m[1:]
+    trk += b'\x00\xff\x2f\x00'
+
+    return (chunk(b'MThd', struct.pack('>HHH', 0, 1, ppqn))
+            + chunk(b'MTrk', bytes(trk)))
+
+
+def read_vlq(b, i):
+    v = 0
+    while True:
+        v = (v << 7) | (b[i] & 0x7F)
+        more = b[i] & 0x80
+        i += 1
+        if not more:
+            return v, i
+
+
+def smf_with_song(msgs, song, spacing=1, gap=96, tempo=480000):
+    """The device dump, a gap, then the song.
+
+    `song` is the source file's own MThd and MTrk.  Its header decides the
+    division, because its events are spliced in unchanged and re-timing them
+    would mean re-encoding every delta in the file.
+
+    The dump's tempo is set so a tick really is the five milliseconds the
+    spacing is chosen for.  The song's own tempo meta, wherever it sits,
+    takes over from there - tempo is running state, not a header field.
+    """
+    head = find_chunk(song, b'MThd')
+    trk = find_chunk(song, b'MTrk')
+    if not head or not trk:
+        raise SystemExit('the source has no MThd/MTrk to carry')
+
+    fmt, ntrk, div = struct.unpack('>HHH', head[8:14])
+    if fmt != 0 or ntrk != 1:
+        raise SystemExit('only a format 0, one track source can be spliced '
+                         'this way (this one is format %d, %d tracks)'
+                         % (fmt, ntrk))
+
+    body = trk[8:]
+
+    out = bytearray()
+    out += b'\x00\xff\x51\x03' + bytes([(tempo >> 16) & 0xFF,
+                                          (tempo >> 8) & 0xFF,
+                                          tempo & 0xFF])
+    first = True
+    for m in msgs:
+        out += vlq(0 if first else spacing)
+        first = False
+        out += b'\xf0' + vlq(len(m) - 1) + m[1:]
+
+    # The song's first delta, pushed past the dump.  DEVICE END has to have
+    # landed and been acted on before the first note arrives, or the note is
+    # dropped by a synth that is still NOT READY.
+    d0, i = read_vlq(body, 0)
+    out += vlq(d0 + gap)
+    out += body[i:]
+
+    return chunk(b'MThd', struct.pack('>HHH', 0, 1, div)) + chunk(b'MTrk',
+                                                                  bytes(out))
+
+
+def seven(v):
+    """A 16 bit value as three 7 bit bytes, most significant first."""
+    return bytes([(v >> 14) & 0x7F, (v >> 7) & 0x7F, v & 0x7F])
+
+
+def unseven(b):
+    return (b[0] << 14) | (b[1] << 7) | b[2]
+
+
+def pack7(data):
+    """7 in 8 packing, the MIDI Sample Dump Standard idiom.
+
+    Seven data bytes become eight MIDI bytes, the first carrying their seven
+    top bits.  A short final group carries only as many as it has.
+    """
+    out = bytearray()
+    for i in range(0, len(data), 7):
+        grp = data[i:i + 7]
+        msb = 0
+        for n, v in enumerate(grp):
+            if v & 0x80:
+                msb |= 1 << n
+        out.append(msb)
+        out += bytes(v & 0x7F for v in grp)
+    return bytes(out)
+
+
+def unpack7(data):
+    out = bytearray()
+    i = 0
+    while i < len(data):
+        msb = data[i]
+        i += 1
+        for n in range(7):
+            if i >= len(data):
+                break
+            out.append(data[i] | (0x80 if msb & (1 << n) else 0))
+            i += 1
+    return bytes(out)
+
+
+def message(cmd, payload=b''):
+    """One complete SysEx message, checksum and all.
+
+    The sum is negated so that cmd through checksum inclusive adds to zero
+    mod 128.  The receiver can then add bytes as they pass and check for
+    zero at the end, holding no extra state - which matters when the bytes
+    are arriving one at a time across several packets.
+    """
+    body = bytes([cmd]) + bytes(payload)
+    if any(v & 0x80 for v in body):
+        raise ValueError('command %02X has a payload byte with bit 7 set'
+                         % cmd)
+    ck = (-sum(body)) & 0x7F
+    return bytes([0xF0, SYX_MFR, SYX_DEV, SYX_VER]) + body + bytes([ck, 0xF7])
+
+
+def walk_records(body):
+    """Every record in an M65B or M65D body, as (type, index, page, payload).
+
+    By LENGTH, never by type.  A record this tool has never heard of is
+    carried through with the rest instead of stopping here.
+    """
+    out = []
+    i = 0
+    while i + 5 <= len(body):
+        typ, idx, page = body[i], body[i + 1], body[i + 2]
+        sz = (body[i + 3] << 8) | body[i + 4]
+        i += 5
+        if i + sz > len(body):
+            raise ValueError('record %02X/%d/%d claims %d bytes and only %d '
+                             'are left' % (typ, idx, page, sz, len(body) - i))
+        out.append((typ, idx, page, body[i:i + sz]))
+        i += sz
+    if i != len(body):
+        raise ValueError('%d trailing bytes after the last record'
+                         % (len(body) - i))
+    return out
+
+
+def record_messages(rec):
+    """REC OPEN, one REC DATA per chunk, then REC CLOSE."""
+    typ, idx, page, payload = rec
+    for v, name in ((typ, 'type'), (idx, 'index'), (page, 'page')):
+        if v > 0x7F:
+            raise ValueError('%s %d does not fit a 7 bit field' % (name, v))
+
+    out = [message(CMD_OPEN, bytes([typ, idx, page]) + seven(len(payload)))]
+    for off in range(0, len(payload), CHUNK):
+        out.append(message(CMD_DATA,
+                           seven(off) + pack7(payload[off:off + CHUNK])))
+    out.append(message(CMD_CLOSE, seven(sum(payload) & 0xFFFF)))
+    return out
+
+
+def device_messages(recs, edit=False):
+    """The whole transaction: BEGIN, every record, END with the count.
+
+    The count is what the .mid route has instead of ACKs.  Per record
+    checksums catch a corrupted record; nothing but counting catches one
+    that never arrived at all.
+    """
+    out = [message(CMD_EDIT if edit else CMD_BEGIN)]
+    for r in recs:
+        out += record_messages(r)
+    out.append(message(CMD_END, bytes([(len(recs) >> 7) & 0x7F,
+                                       len(recs) & 0x7F])))
+    return out
+
+
+def decode_messages(msgs):
+    """Read a message list back to records, the way Delia will.
+
+    This is the encoder's whole test.  It re-implements the receiver rather
+    than reusing the builders above, so a mistake shared by both would still
+    show up as a mismatch against the source .mma.
+    """
+    recs = []
+    begun = False
+    cur = None
+
+    for m in msgs:
+        if m[0] != 0xF0 or m[-1] != 0xF7:
+            raise ValueError('message is not F0 ... F7')
+        if m[1] != SYX_MFR or m[2] != SYX_DEV:
+            raise ValueError('not ours: %02X %02X' % (m[1], m[2]))
+        if m[3] != SYX_VER:
+            raise ValueError('protocol version %d' % m[3])
+
+        body = m[4:-1]                          # cmd through checksum
+        if any(v & 0x80 for v in body):
+            raise ValueError('data byte with bit 7 set')
+        if sum(body) & 0x7F:
+            raise ValueError('checksum')
+
+        cmd, payload = body[0], body[1:-1]
+
+        if cmd in (CMD_BEGIN, CMD_EDIT):
+            begun, recs, cur = True, [], None
+        elif cmd == CMD_OPEN:
+            if not begun:
+                raise ValueError('REC OPEN with no transaction open')
+            cur = [payload[0], payload[1], payload[2],
+                   unseven(payload[3:6]), bytearray()]
+        elif cmd == CMD_DATA:
+            if cur is None:
+                raise ValueError('REC DATA with no record open')
+            off = unseven(payload[0:3])
+            dat = unpack7(payload[3:])
+            end = off + len(dat)
+            if len(cur[4]) < end:
+                cur[4] += bytes(end - len(cur[4]))
+            cur[4][off:end] = dat
+        elif cmd == CMD_CLOSE:
+            if cur is None:
+                raise ValueError('REC CLOSE with no record open')
+            if len(cur[4]) != cur[3]:
+                raise ValueError('record %02X/%d/%d: %d bytes, %d declared'
+                                 % (cur[0], cur[1], cur[2],
+                                    len(cur[4]), cur[3]))
+            if unseven(payload) != (sum(cur[4]) & 0xFFFF):
+                raise ValueError('record %02X/%d/%d: sum'
+                                 % (cur[0], cur[1], cur[2]))
+            recs.append((cur[0], cur[1], cur[2], bytes(cur[4])))
+            cur = None
+        elif cmd == CMD_END:
+            n = (payload[0] << 7) | payload[1]
+            if n != len(recs):
+                raise ValueError('END says %d records, saw %d'
+                                 % (n, len(recs)))
+            begun = False
+        else:
+            raise ValueError('command %02X' % cmd)
+
+    if begun:
+        raise ValueError('stream ends with the transaction still open')
+    return recs
+
+
+def cmd_sysex(a):
+    """Turn an .mma's device map and patch bank into a SysEx stream."""
+    if not a.mma:
+        print('sysex needs --mma')
+        return 1
+
+    with open(a.mma, 'rb') as f:
+        src = f.read()
+
+    # The map FIRST, matching the order the .mma is written in and the
+    # order the disk loader needs.  One envelope carries both.
+    recs = []
+    for tag in (b'M65D', b'M65B'):
+        c = find_chunk(src, tag)
+        if not c:
+            print('%s: no %s chunk' % (os.path.basename(a.mma),
+                                       tag.decode('latin-1')))
+            continue
+        got = walk_records(c[8:])
+        print('%s: %d records, %d bytes'
+              % (tag.decode('latin-1'), len(got), len(c) - 8))
+        recs += got
+
+    if not recs:
+        print('nothing to send')
+        return 1
+
+    print('')
+    reserved = 0
+    for typ, idx, page, payload in recs:
+        chunks = (len(payload) + CHUNK - 1) // CHUNK
+        flag = ''
+        if typ in TYPE_RESERVED:
+            flag = '   RESERVED - Delia will refuse this'
+            reserved += 1
+        print('  %-9s %2d page %d  %6d bytes  %3d chunk%s%s'
+              % (TYPE_NAMES.get(typ, '?%02X' % typ), idx, page,
+                 len(payload), chunks, ' ' if chunks == 1 else 's', flag))
+
+    msgs = device_messages(recs, edit=a.edit)
+    raw = b''.join(msgs)
+    print('\n%s, %d records, %d messages, %d bytes on the wire'
+          % ('EDIT' if a.edit else 'DEVICE', len(recs), len(msgs), len(raw)))
+
+    if reserved:
+        print('  %d reserved record(s) - DEVICE END will fail its count and '
+              'the synth\n  will stay NOT READY, which is the honest answer '
+              'until the driver exists' % reserved)
+
+    if a.verify:
+        back = decode_messages(msgs)
+        if back != recs:
+            for n, (x, y) in enumerate(zip(back, recs)):
+                if x != y:
+                    raise SystemExit('record %d differs: %r vs %r'
+                                     % (n, x[:3], y[:3]))
+            raise SystemExit('%d records out, %d in' % (len(back), len(recs)))
+        print('verify: %d records round tripped byte for byte' % len(back))
+
+    if a.syx:
+        with open(a.syx, 'wb') as f:
+            f.write(raw)
+        print('wrote %s, %d bytes' % (a.syx, len(raw)))
+
+    if a.mid:
+        if a.song:
+            smf = smf_with_song(msgs, src, spacing=a.spacing, gap=a.gap)
+        else:
+            smf = smf_sysex(msgs, spacing=a.spacing)
+        with open(a.mid, 'wb') as f:
+            f.write(smf)
+        secs = (len(msgs) * a.spacing + (a.gap if a.song else 0)) * 5.0 / 1000
+        print('wrote %s, %d bytes, %s%.1fs before the first note'
+              % (a.mid, len(smf),
+                 'song included, ' if a.song else 'bank only, ', secs))
+        if len(msgs) > 40:
+            print('  one way, so nothing retries.  DEVICE END still catches')
+            print('  a short delivery, but for a bank this size the live')
+            print('  route with its ACKs is the one to trust.')
+        else:
+            print('  one way, so nothing retries - but small enough that')
+            print('  one pass will do it.')
+
+    if not a.syx and not a.mid:
+        print('no --syx or --mid given, so nothing was written')
+
+
 # --------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('what', choices=['drums', 'devmap'])
+    ap.add_argument('what', choices=['drums', 'devmap', 'sysex'])
     ap.add_argument('--mid', help='SMF to append the bank to')
+    ap.add_argument('--mma', help='sysex: the .mma to read the device '
+                                  'map and patch bank out of')
+    ap.add_argument('--syx', help='sysex: where to write the raw SysEx '
+                                  'stream')
+    ap.add_argument('--edit', action='store_true',
+                    help='sysex: open with EDIT BEGIN rather than DEVICE '
+                         'BEGIN, so the records that follow are added to '
+                         'what the synth already holds instead of '
+                         'replacing it.  This is the one to use for a '
+                         'single changed patch.')
+    ap.add_argument('--verify', action='store_true',
+                    help='sysex: decode the output back to records and '
+                         'check it equals the source, byte for byte')
+    ap.add_argument('--song', action='store_true',
+                    help='sysex: put the .mma\'s own MIDI track after the '
+                         'dump, so one file loads its instruments and then '
+                         'plays them')
+    ap.add_argument('--gap', type=int, default=96,
+                    help='sysex: ticks between the end of the dump and the '
+                         'first note of the song.  DEVICE END has to have '
+                         'landed before a note arrives or the note is '
+                         'dropped by a synth that is still NOT READY. '
+                         'Default 96, a beat.')
+    ap.add_argument('--spacing', type=int, default=1,
+                    help='sysex: MIDI file ticks between messages, five '
+                         'milliseconds each.  0 piles them all on tick '
+                         'zero, which is faster and risks the sender '
+                         'outrunning the controller.  Default 1.')
     ap.add_argument('--out', help='where to write the .mma')
     ap.add_argument('--kick')
     ap.add_argument('--snare')
@@ -716,6 +1146,9 @@ def main():
 
     if a.what == 'devmap':
         return cmd_devmap(a)
+
+    if a.what == 'sysex':
+        return cmd_sysex(a)
 
     def conditio(raw, name, path):
         """Trim the inaudible tail, then normalise.
