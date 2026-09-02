@@ -1,3 +1,9 @@
+"""SPDX-License-Identifier: MIT
+Copyright (c) 2026 M3wP
+
+Free for anything, including commercial use, provided the notice stays
+attached.  See LICENSE.
+"""
 """Edit project files without mangling their line endings.
 
 Every source edit in this project should go through here.  Hand rolling it

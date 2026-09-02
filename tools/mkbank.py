@@ -1,3 +1,8 @@
+"""SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual
+Copyright (c) 2026 M3wP
+
+All rights reserved pending commercial terms.  See LICENSE.
+"""
 """Build an M65B patch bank and append it to a Standard MIDI File.
 
 The bank format is InsDesignerTypes.pas, record for record:

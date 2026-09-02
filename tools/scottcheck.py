@@ -1,3 +1,8 @@
+"""SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual
+Copyright (c) 2026 M3wP
+
+All rights reserved pending commercial terms.  See LICENSE.
+"""
 """Check the SysEx device protocol without going near a MEGA65.
 
     python tools/scottcheck.py

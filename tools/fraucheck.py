@@ -1,3 +1,10 @@
+"""SPDX-License-Identifier: MIT
+Copyright (c) 2026 M3wP
+
+Free for anything, including commercial use, provided the notice stays
+attached.  See LICENSE.  It is MIT because frau.s is, and a checker that
+cannot travel with the thing it checks is not much use.
+"""
 """Decode Frau's mDNS response out of the assembly itself.
 
     python tools/fraucheck.py

@@ -1,3 +1,8 @@
+"""SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual
+Copyright (c) 2026 M3wP
+
+All rights reserved pending commercial terms.  See LICENSE.
+"""
 """Model the bend / vibrato integer arithmetic against the ideal, using the
 tables actually present in src/benito.s."""
 import re

@@ -1,3 +1,11 @@
+;	SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual
+;	Copyright (c) 2026 M3wP
+;
+;	All rights reserved pending commercial terms.  Intended to be
+;	dual licensed - free for non-commercial use, separate terms
+;	for commercial.  See LICENSE.  Ask; for anything
+;	non-commercial the answer is very likely yes.
+
 	.setcpu		"4510"
 
 ;	Determine whether MID loading is from D81 or SDC.

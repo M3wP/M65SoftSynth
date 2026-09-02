@@ -1,3 +1,8 @@
+"""SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual
+Copyright (c) 2026 M3wP
+
+All rights reserved pending commercial terms.  See LICENSE.
+"""
 """Build a test Standard MIDI File without going near a DAW.
 
 The DAW is the right tool for anything musical, but a test that has to

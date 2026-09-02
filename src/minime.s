@@ -1,3 +1,9 @@
+;	SPDX-License-Identifier: MIT
+;	Copyright (c) 2026 M3wP
+;
+;	Free for anything, including commercial use, provided the
+;	notice stays attached.  See LICENSE.
+
 ;===========================================================
 ;miniME simplified DOS replacement for MEGA65
 ;

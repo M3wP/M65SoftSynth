@@ -1,3 +1,8 @@
+"""SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual
+Copyright (c) 2026 M3wP
+
+All rights reserved pending commercial terms.  See LICENSE.
+"""
 import re, math
 src = open('src/benito.s','rb').read().decode('latin-1')
 seg = src.split('valBenNFL0:')[1].split('\r\n\r\n')[0]

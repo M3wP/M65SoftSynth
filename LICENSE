@@ -1,0 +1,104 @@
+# Licensing
+
+Copyright (c) 2026 M3wP.
+
+This repository is licensed in **two parts**, on purpose.
+
+The networking is free for anyone to use in anything. The synth is not, yet.
+
+
+## The networking: MIT
+
+    src/austin.s        shared prologue - zero page, addresses, math macros
+    src/nigel.s         Ethernet, ARP, IPv4, ICMP, UDP
+    src/mustafa.s       DHCP
+    src/foxxy.s         AppleMIDI session and RTP-MIDI
+    src/frau.s          mDNS / Bonjour responder
+    src/bigglesworth.s  SD card DOS replacement
+    src/minime.s        D81 DOS replacement
+    tools/deliasend.py  AppleMIDI discovery and SysEx sender
+    tools/fraucheck.py  decodes frau.s's mDNS table and checks it
+    tools/patchfile.py  line ending tool, of no interest to anybody else
+
+These carry `SPDX-License-Identifier: MIT` and the full text is at the end of
+this file.
+
+They are MIT rather than public domain deliberately. A public domain
+dedication is legally awkward in jurisdictions where copyright cannot be
+fully disclaimed, and it lets the notice be stripped. MIT gives the same
+practical freedom and keeps the attribution attached, which is the point:
+every project that carries this code carries where it came from.
+
+**Take them.** If you are writing anything for the MEGA65 that needs to be on
+a network, or that needs to read a file off the card, this is yours to use,
+sell, embed and modify with no obligation beyond keeping the notice. The
+intent is that nobody on this platform should ever have to write an Ethernet
+stack, a DHCP client, an mDNS responder or a DOS replacement again.
+
+`src/austin.s` is in this list because the others will not assemble without
+its macros. `src/frau.s` calls a few of Delia's screen helpers from
+`frauBanner` and `frauShow`; stub them out and the rest stands alone.
+
+### Where it came from
+
+`nigel.s` and `mustafa.s` are ports, in house style, of the MEGA65 BASIC
+Ethernet Library (`tcpipstack`). Its author gave express permission for this
+code to be licensed on any terms, in exchange for improvements being
+contributed back. `eth.asm` in that library carries an explicit public domain
+dedication. Attribution is kept in the module headers and is not a condition
+anybody imposed - it is there because it is true.
+
+Everything else in the MIT list is original work. `bigglesworth.s` and
+`minime.s` in particular are not ports of anything; they were written here
+and are MIT because a DOS replacement is infrastructure, not instrument.
+
+
+## The synth: dual licensed, commercial terms pending
+
+    src/rene.s          the MIDI file player
+    src/delia.s         the network synth
+    src/benito.s        the engine - SID voices, audio DMA, patches
+    src/felicity.s      patch bank and device map loading
+    src/scott.s         the device over system exclusive
+    src/basil.s         screen output
+    src/quincy.s        clock calibration
+    src/munch.s         machine setup and audio mixer
+    tools/              everything not listed as MIT above
+    doc/                the M65B and M65D formats, and everything else
+
+    tools/insdesigner/  InsDesigner, written from scratch by the copyright
+                        holder and covered by the same terms
+
+These carry `SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual`.
+
+**All rights reserved pending commercial terms.** I intend to dual license
+this work - free for non-commercial use, with a separate licence for
+commercial use - but the terms are not settled and nothing here should be
+read as a grant. If you want to use any of it, ask; the answer for anything
+non-commercial is very likely yes.
+
+Contributions are welcome but need to be made under terms that allow that
+dual licensing, so please raise it before sending a substantial patch.
+
+
+## MIT License
+
+Copyright (c) 2026 M3wP
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

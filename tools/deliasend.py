@@ -1,3 +1,9 @@
+"""SPDX-License-Identifier: MIT
+Copyright (c) 2026 M3wP
+
+Free for anything, including commercial use, provided the notice stays
+attached.  See LICENSE.
+"""
 """Send a device to Delia directly, over AppleMIDI, with no MIDI stack at all.
 
     python tools/deliasend.py --list                 # who is out there
