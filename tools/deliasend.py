@@ -90,6 +90,16 @@ NAK_REASON = {
     0x09: 'no transaction open',
 }
 
+# NAKs that end the TRANSACTION rather than one record.  Everything after
+# one of these is futile, so the send stops instead of emptying the rest of
+# the file into a synth that is refusing all of it.
+NAK_FATAL = {
+    0x05: 'the disk loader has the bank - F1 was pressed, or a load is '
+          'still running',
+    0x06: 'the bank is full',
+    0x09: 'the transaction was aborted at the synth',
+}
+
 CMD_NAME = {
     0x01: 'IDENT', 0x10: 'DEVICE BEGIN', 0x11: 'REC OPEN',
     0x12: 'REC DATA', 0x13: 'REC CLOSE', 0x14: 'DEVICE END',
@@ -538,6 +548,7 @@ def main():
     print()
 
     naks, lost, t0 = [], 0, time.time()
+    stopped = None
 
     for n, m in enumerate(msgs):
         cmd = m[4] if len(m) > 4 else 0
@@ -570,6 +581,8 @@ def main():
                 print('  %4d/%d  %-13s NAK  %s'
                       % (n + 1, len(msgs), label,
                          NAK_REASON.get(why, 'reason $%02X' % (why or 0))))
+                if why in NAK_FATAL:
+                    stopped = (n, why)
                 break
             print('  %4d/%d  %-13s odd reply: %s'
                   % (n + 1, len(msgs), label, kind))
@@ -582,8 +595,24 @@ def main():
             sys.stdout.write('  %d/%d\r' % (n + 1, len(msgs)))
             sys.stdout.flush()
 
+        if stopped:
+            break
+
     dt = time.time() - t0
-    print('\n%d messages in %.1fs' % (len(msgs), dt))
+
+    if stopped:
+        n, why = stopped
+        print('\nSTOPPED at message %d of %d - %s.'
+              % (n + 1, len(msgs), NAK_FATAL[why]))
+        print('%d message(s) not sent.  Nothing after that NAK could have'
+              % (len(msgs) - n - 1))
+        print('landed, so there was no point sending them.')
+        print()
+        print('The synth is left NOT READY.  Send the file again once it is'
+              ' idle.')
+        print('%d messages in %.1fs' % (n + 1, dt))
+    else:
+        print('\n%d messages in %.1fs' % (len(msgs), dt))
     if lost:
         print('%d with no reply at all' % lost)
     if naks:
