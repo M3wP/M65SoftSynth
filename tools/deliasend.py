@@ -139,7 +139,37 @@ def dns_records(d):
     return out
 
 
-def browse(seconds=2.0, verbose=False):
+def local_addrs():
+    """Every IPv4 address this machine has, best effort.
+
+    There is no dependency-free way to enumerate interfaces properly, but
+    the addresses are enough: setting IP_MULTICAST_IF to one of them is
+    what picks the interface a query leaves by.
+    """
+    out = []
+    try:
+        _, _, addrs = socket.gethostbyname_ex(socket.gethostname())
+        out += addrs
+    except OSError:
+        pass
+    # A connect() on a datagram socket sets a route without sending
+    # anything, which reveals the address the default route would use.
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('8.8.8.8', 53))
+        out.append(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    seen, uniq = set(), []
+    for a in out:
+        if a not in seen and not a.startswith('127.'):
+            seen.add(a)
+            uniq.append(a)
+    return uniq
+
+
+def browse(seconds=2.0, verbose=False, iface=None):
     """Every AppleMIDI service that answers, as {name: (host, ip, port)}.
 
     The question asks for a unicast answer, so this needs no group
@@ -157,7 +187,28 @@ def browse(seconds=2.0, verbose=False):
     except OSError:
         pass
     s.bind(('', 0))
-    s.sendto(q, (MDNS_GROUP, MDNS_PORT))
+
+    # Out of every interface, because a multicast datagram leaves by only
+    # one and the routing table's choice is very often a virtual adapter
+    # rather than the link the synth is on.
+    ifaces = [iface] if iface else local_addrs()
+    sent = 0
+    for addr in ifaces:
+        try:
+            s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
+                         socket.inet_aton(addr))
+        except OSError:
+            continue
+        try:
+            s.sendto(q, (MDNS_GROUP, MDNS_PORT))
+            sent += 1
+            if verbose:
+                print('  asked via %s' % addr)
+        except OSError as e:
+            if verbose:
+                print('  %s: %s' % (addr, e))
+    if not sent:
+        s.sendto(q, (MDNS_GROUP, MDNS_PORT))
 
     found, srv, addr, deadline = {}, {}, {}, time.time() + seconds
     while time.time() < deadline:
@@ -392,6 +443,10 @@ def main():
                     help='find one by name rather than by address, e.g. '
                          'DELIA-3F2A.  With no --name and no address, one '
                          'that answers on its own is used.')
+    ap.add_argument('--iface', metavar='ADDR',
+                    help='ask only via this local address.  Normally every '
+                         'one is tried, which is what gets past a machine '
+                         'whose default route is a virtual adapter.')
     ap.add_argument('--delay', type=float, default=5.0,
                     help='milliseconds between messages, default 5')
     ap.add_argument('--timeout', type=float, default=1.0,
@@ -412,7 +467,7 @@ def main():
 
     if a.list:
         print('looking for %s ...' % MDNS_SVC)
-        seen = browse(verbose=a.verbose)
+        seen = browse(verbose=a.verbose, iface=a.iface)
         if not seen:
             print('nothing answered.\n'
                   'Multicast is blocked on some networks and by some '
@@ -431,7 +486,7 @@ def main():
         syx, host = a.args[0], None
 
         if a.name:
-            seen = browse()
+            seen = browse(iface=a.iface)
             for inst in seen:
                 if short(inst).lower() == a.name.lower():
                     host = seen[inst][1]
@@ -444,7 +499,7 @@ def main():
             host = remembered()
 
         if not host:
-            seen = browse()
+            seen = browse(iface=a.iface)
             if len(seen) == 1:
                 inst = list(seen)[0]
                 host = seen[inst][1]
