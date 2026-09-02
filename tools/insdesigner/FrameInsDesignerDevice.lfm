@@ -31,10 +31,10 @@ inherited InsDesignerDeviceFrame: TInsDesignerDeviceFrame
         ButtonStyle = cbsPickList
         PickList.Strings = (
           '-'
-          'SID 0'
           'SID 1'
           'SID 2'
           'SID 3'
+          'SID 4'
           'DAC'
         )
         Title.Caption = 'Device'
@@ -43,7 +43,6 @@ inherited InsDesignerDeviceFrame: TInsDesignerDeviceFrame
       item
         ButtonStyle = cbsPickList
         PickList.Strings = (
-          '0'
           '1'
           '2'
           '3'
@@ -59,6 +58,7 @@ inherited InsDesignerDeviceFrame: TInsDesignerDeviceFrame
           '13'
           '14'
           '15'
+          '16'
         )
         Title.Caption = 'Voice'
         Width = 60
@@ -88,7 +88,10 @@ inherited InsDesignerDeviceFrame: TInsDesignerDeviceFrame
     TabOrder = 0
     OnCheckboxToggled = StringGrid1CheckboxToggled
     OnEditingDone = StringGrid1EditingDone
-    Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goEditing, goAlwaysShowEditor, goSmoothScroll]
+    Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goEditing, goAlwaysShowEditor, goSmoothScroll, goCellHints]
+    ParentShowHint = False
+    ShowHint = True
+    OnGetCellHint = StringGrid1GetCellHint
   end
   object Button1: TButton[2]
     Left = 8

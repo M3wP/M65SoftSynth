@@ -58,7 +58,7 @@ implementation
 {$R *.lfm}
 
 uses
-    DModInsDesignerMain;
+    FormInsDesignerMain, DModInsDesignerMain;
 
 
 { TInsDesignerSampleFrame }
@@ -93,13 +93,23 @@ procedure TInsDesignerSampleFrame.SpinEdit1Change(Sender: TObject);
     if  FChanging then
         Exit;
 
+    FSPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FSPatch);
+
     FSPatch.Index:= SpinEdit1.Value - 1;
+    FSPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FSPatch);
+
+    InsDesignerMainForm.UpdatePatchNode(FSPatch);
 	end;
 
 procedure TInsDesignerSampleFrame.SpinEdit2Change(Sender: TObject);
 	begin
     if  FChanging then
         Exit;
+
+    FSPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FSPatch);
 
     FSPatch.Key:= SpinEdit2.Value;
 	end;
@@ -109,6 +119,9 @@ procedure TInsDesignerSampleFrame.SpinEdit3Change(Sender: TObject);
     if  FChanging then
         Exit;
 
+    FSPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FSPatch);
+
     FSPatch.Rate:= SpinEdit3.Value;
 	end;
 
@@ -117,6 +130,9 @@ procedure TInsDesignerSampleFrame.SpinEdit4Change(Sender: TObject);
     if  FChanging then
         Exit;
 
+    FSPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FSPatch);
+
    	FSPatch.LoopStart:= SpinEdit4.Value;
 	end;
 
@@ -124,6 +140,9 @@ procedure TInsDesignerSampleFrame.SpinEdit5Change(Sender: TObject);
 	begin
     if  FChanging then
         Exit;
+
+    FSPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FSPatch);
 
     FSPatch.LoopLen:= SpinEdit5.Value;
 	end;
@@ -139,13 +158,23 @@ procedure TInsDesignerSampleFrame.Edit1Change(Sender: TObject);
     if  FChanging then
         Exit;
 
+    FSPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FSPatch);
+
     FSPatch.Meta:= Edit1.Text;
+    FSPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FSPatch);
+
+    InsDesignerMainForm.UpdatePatchNode(FSPatch);
 	end;
 
 procedure TInsDesignerSampleFrame.ComboBox5Change(Sender: TObject);
 	begin
     if  FChanging then
         Exit;
+
+    FSPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FSPatch);
 
     FSPatch.Depth:= TSampleDepth(ComboBox5.ItemIndex);
 	end;
@@ -154,6 +183,9 @@ procedure TInsDesignerSampleFrame.CheckBox1Change(Sender: TObject);
 	begin
     if  FChanging then
         Exit;
+
+    FSPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FSPatch);
 
 	FSPatch.Signed:= CheckBox1.Checked;
 	end;

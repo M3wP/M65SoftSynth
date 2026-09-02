@@ -86,7 +86,7 @@ implementation
 {$R *.lfm}
 
 uses
-    DModInsDesignerMain, FormInsDesignerWave, FormInsDesignerPulse;
+    FormInsDesignerMain, DModInsDesignerMain, FormInsDesignerWave, FormInsDesignerPulse;
 
 { TInsDesignerVoiceFrame }
 
@@ -166,6 +166,8 @@ procedure TInsDesignerVoiceFrame.SpeedButton1Click(Sender: TObject);
         FVPatch.WaveTable[j]:= FVPatch.WaveTable[j + 1];
 
     SetLength(FVPatch.WaveTable, Length(FVPatch.WaveTable) - 1);
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
 
     for j:= 0 to High(FVPatch.WaveTable) do
         if  (FVPatch.WaveTable[j].Left = $FF)
@@ -192,6 +194,8 @@ procedure TInsDesignerVoiceFrame.SpeedButton2Click(Sender: TObject);
     if  EditWaveEntry(we) then
         begin
         SetLength(FVPatch.WaveTable, Length(FVPatch.WaveTable) + 1);
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
         FVPatch.WaveTable[High(FVPatch.WaveTable)]:= we;
 
         RefreshWaveTable;
@@ -271,6 +275,8 @@ procedure TInsDesignerVoiceFrame.SpeedButton4Click(Sender: TObject);
     if  EditPulseEntry(pe) then
         begin
         SetLength(FVPatch.PulseTable, Length(FVPatch.PulseTable) + 1);
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
         FVPatch.PulseTable[High(FVPatch.PulseTable)]:= pe;
 
         RefreshPulseTable;
@@ -293,6 +299,8 @@ procedure TInsDesignerVoiceFrame.SpeedButton3Click(Sender: TObject);
         FVPatch.PulseTable[j]:= FVPatch.PulseTable[j + 1];
 
     SetLength(FVPatch.PulseTable, Length(FVPatch.PulseTable) - 1);
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
 
     for j:= 0 to High(FVPatch.PulseTable) do
         if  (FVPatch.PulseTable[j].Left = $FF)
@@ -332,13 +340,23 @@ procedure TInsDesignerVoiceFrame.SpinEdit1Change(Sender: TObject);
     if  FChanging then
         Exit;
 
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
+
     FVPatch.Index:= SpinEdit1.Value - 1;
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
+
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
 	end;
 
 procedure TInsDesignerVoiceFrame.ComboBox1Change(Sender: TObject);
 	begin
     if  FChanging then
         Exit;
+
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
 
     FVPatch.Attack:= ComboBox1.ItemIndex;
 	end;
@@ -348,6 +366,9 @@ procedure TInsDesignerVoiceFrame.ComboBox2Change(Sender: TObject);
     if  FChanging then
         Exit;
 
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
+
     FVPatch.Decay:= ComboBox2.ItemIndex;
 	end;
 
@@ -355,6 +376,9 @@ procedure TInsDesignerVoiceFrame.ComboBox3Change(Sender: TObject);
 	begin
     if  FChanging then
         Exit;
+
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
 
     FVPatch.Sustain:= ComboBox3.ItemIndex;
 	end;
@@ -364,6 +388,9 @@ procedure TInsDesignerVoiceFrame.ComboBox4Change(Sender: TObject);
     if  FChanging then
         Exit;
 
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
+
     FVPatch.Release:= ComboBox4.ItemIndex;
 	end;
 
@@ -372,6 +399,9 @@ procedure TInsDesignerVoiceFrame.ComboBox5Change(Sender: TObject);
     if  FChanging then
         Exit;
 
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
+
     FVPatch.HRType:= ComboBox5.ItemIndex;
 	end;
 
@@ -379,6 +409,9 @@ procedure TInsDesignerVoiceFrame.ComboBox6Change(Sender: TObject);
 	begin
     if  FChanging then
         Exit;
+
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
 
     if  ComboBox6.ItemIndex = 0 then
         FVPatch.HRPulse:= 0
@@ -391,7 +424,14 @@ procedure TInsDesignerVoiceFrame.Edit1Change(Sender: TObject);
     if  FChanging then
         Exit;
 
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
+
     FVPatch.Meta:= Edit1.Text;
+    FVPatch.Dirty:= True;
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
+
+    InsDesignerMainForm.UpdatePatchNode(FVPatch);
 	end;
 
 procedure TInsDesignerVoiceFrame.VirtualStringTree1AfterCellPaint(

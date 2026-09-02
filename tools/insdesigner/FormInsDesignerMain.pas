@@ -44,6 +44,9 @@ type
         procedure AddDeviceMap(const APatch: TPatch);
 
         procedure SelectPatch(const APatch: TPatch);
+        procedure UpdatePatchNode(const APatch: TPatch);
+        procedure RefreshCaptions;
+        procedure UpdateTitle;
 
     end;
 
@@ -56,6 +59,27 @@ implementation
 
 uses
     DModInsDesignerMain;
+
+{	What a node says: the name, the index, and a star if it has been
+    changed since the last save.
+
+    The index is there because it is the thing that has to line up with the
+    channel map - a patch called BASS is not useful when the map says voice
+    patch 3 and you cannot see which one that is.
+
+    Shown from ONE, matching the spinner in the editor beside it and the
+    device grid.  The record on the wire is still numbered from zero; that
+    is the format's business and not the reader's. }
+function PatchCaption(const APatch: TPatch): string;
+    begin
+    if  APatch is TDeviceMap then
+        Result:= APatch.Meta
+    else
+        Result:= Format('%s (%d)', [APatch.Meta, APatch.Index + 1]);
+
+    if  APatch.Dirty then
+        Result:= Result + ' *';
+    end;
 
 { TInsDesignerMainForm }
 
@@ -75,6 +99,31 @@ procedure TInsDesignerMainForm.FormCreate(Sender: TObject);
     TreeView1.Items.Add(nil, 'Devices');
 
     AddDeviceMap(InsDesignerMainDMod.DeviceMap);
+
+    UpdateTitle;
+    end;
+
+{	Name, version, and the device that is open.
+
+    Not decoration.  A window that says nothing is a window you cannot tell
+    apart from the four other builds of this program sitting in other
+    folders, which is exactly the confusion this is here to end. }
+procedure TInsDesignerMainForm.UpdateTitle;
+    var
+    s: string;
+
+    begin
+    s:= 'InsDesigner ' + LIT_INS_VERSION;
+
+    if  InsDesignerMainDMod.FileName <> '' then
+        s:= s + ' - ' + ExtractFileName(InsDesignerMainDMod.FileName)
+    else
+        s:= s + ' - untitled';
+
+    if  InsDesignerMainDMod.Modified then
+        s:= s + ' *';
+
+    Caption:= s;
     end;
 
 procedure TInsDesignerMainForm.AddDeviceMap(const APatch: TPatch);
@@ -112,10 +161,7 @@ procedure TInsDesignerMainForm.AddVoicePatch(const APatch: TPatch);
     s: string;
 
     begin
-    if APatch.Dirty then
-    	s:= APatch.Meta + ' *'
-    else
-      	s:= APatch.Meta;
+    s:= PatchCaption(APatch);
 
     tn:= TreeView1.Items.AddChild(
             TreeView1.Items.TopLvlItems[IDX_ROOT_VOICES], s);
@@ -149,10 +195,7 @@ procedure TInsDesignerMainForm.AddSamplePatch(const APatch: TPatch);
     s: string;
 
     begin
-    if APatch.Dirty then
-    	s:= APatch.Meta + ' *'
-    else
-      	s:= APatch.Meta;
+    s:= PatchCaption(APatch);
 
     tn:= TreeView1.Items.AddChild(
             TreeView1.Items.TopLvlItems[IDX_ROOT_SAMPLES], s);
@@ -203,6 +246,47 @@ procedure TInsDesignerMainForm.SelectPatch(const APatch: TPatch);
 
     if  Assigned(tn) then
         TreeView1.Selected:= tn;
+    end;
+
+{	Called from the frames as the name or the index is typed, so the tree
+    says what the editor says rather than what it said when the patch was
+    created. }
+procedure TInsDesignerMainForm.UpdatePatchNode(const APatch: TPatch);
+    var
+    tn: TTreeNode;
+    s: string;
+
+    begin
+    tn:= FindPatchNode(APatch);
+
+    if  not Assigned(tn) then
+        Exit;
+
+    s:= PatchCaption(APatch);
+
+{   Assigning the same text still repaints and still fires the tree's own
+    notifications, and this runs on every keystroke. }
+    if  tn.Text <> s then
+        tn.Text:= s;
+    end;
+
+{	Every node at once - after a load, or after a save has cleared the
+    stars. }
+procedure TInsDesignerMainForm.RefreshCaptions;
+    var
+    i: Integer;
+
+    begin
+    TreeView1.BeginUpdate;
+    try
+        for i:= 0 to TreeView1.Items.Count - 1 do
+            if  Assigned(TreeView1.Items[i].Data) then
+                TreeView1.Items[i].Text:=
+                        PatchCaption(TPatch(TreeView1.Items[i].Data));
+
+        finally
+        TreeView1.EndUpdate;
+        end;
     end;
 
 end.

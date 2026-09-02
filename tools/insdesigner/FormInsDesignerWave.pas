@@ -60,6 +60,19 @@ implementation
 uses
 	FormInsDesignerAbsNote, FormInsDesignerRelNote;
 
+{	Was in InsDesignerTypes, which meant the model unit pulled in the whole
+    LCL for one widget helper called from this file alone - and a model that
+    cannot compile without a GUI cannot be tested without one either. }
+procedure EnableControls(const AEnable: Boolean;
+    	const AControls: array of TControl);
+    var
+    i: Integer;
+
+    begin
+    for i:= 0 to High(AControls) do
+    	AControls[i].Enabled:= AEnable;
+	end;
+
 {	Parse a hex byte.  The original inline version mapped 'A' to 0 rather
     than 10, so any entry with a hex letter in it came out wrong. }
 function HexByte(const AText: string): Byte;

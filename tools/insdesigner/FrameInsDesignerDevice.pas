@@ -25,12 +25,16 @@ type
         procedure StringGrid1CheckboxToggled(Sender: TObject; aCol,
             aRow: Integer; aState: TCheckboxState);
         procedure StringGrid1EditingDone(Sender: TObject);
+        procedure StringGrid1GetCellHint(Sender: TObject;
+                ACol, ARow: Integer; var HintText: string);
     private
         FChanging: Boolean;
         FDMap: TDeviceMap;
 
         procedure MapToGrid;
         procedure GridToMap;
+        function  BlockedBy(const AChan: Integer;
+                const ASid: TSidOwners): Integer;
         procedure RefreshOwners;
 
         function  PerKeyOn(const AClass: TDeviceClass): Boolean;
@@ -60,9 +64,12 @@ const
     COL_OWNED  = 6;
 
 {   The Device pick list, in the order it appears in the .lfm.  Index 0 is
-    "none - the channel is ignored entirely". }
+    "none - the channel is ignored entirely".
+
+    Numbered from one for the reader; Instance on the wire is still 0 to 3,
+    which is what the subtraction in GridToMap is for. }
     LIT_DEVNAMES: array[0..5] of string =
-            ('-', 'SID 0', 'SID 1', 'SID 2', 'SID 3', 'DAC');
+            ('-', 'SID 1', 'SID 2', 'SID 3', 'SID 4', 'DAC');
 
 { TInsDesignerDeviceFrame }
 
@@ -152,7 +159,9 @@ procedure TInsDesignerDeviceFrame.MapToGrid;
             begin
             e:= FDMap.Channels[ch];
 
-            StringGrid1.Cells[COL_CHAN, ch + 1]:= IntToStr(ch);
+{   Channels 1 to 16, as every DAW shows them.  The column is read only
+    and GridToMap walks the rows by position, so nothing reads this back. }
+            StringGrid1.Cells[COL_CHAN, ch + 1]:= IntToStr(ch + 1);
 
             case e.DevClass of
                 mdcSID: i:= 1 + e.Instance;
@@ -164,7 +173,7 @@ procedure TInsDesignerDeviceFrame.MapToGrid;
                 i:= 0;
 
             StringGrid1.Cells[COL_DEV, ch + 1]:= LIT_DEVNAMES[i];
-            StringGrid1.Cells[COL_VOICE, ch + 1]:= IntToStr(e.Voice);
+            StringGrid1.Cells[COL_VOICE, ch + 1]:= IntToStr(e.Voice + 1);
 
             if  e.Poly then
                 StringGrid1.Cells[COL_POLY, ch + 1]:= '1'
@@ -189,9 +198,22 @@ procedure TInsDesignerDeviceFrame.MapToGrid;
     RefreshOwners;
     end;
 
+{	The Selects column is a sentence and the column is not wide enough for
+    one, which is the whole reason it needs a hint.  Answered here rather
+    than left to goTruncCellHints because that only fires when the LCL
+    measures the text as overflowing, and with AutoFillColumns the width it
+    measures against is not the one on screen. }
+procedure TInsDesignerDeviceFrame.StringGrid1GetCellHint(Sender: TObject;
+        ACol, ARow: Integer; var HintText: string);
+    begin
+    if  (ACol = COL_OWNED)
+    and (ARow >= 1) then
+        HintText:= StringGrid1.Cells[ACol, ARow];
+    end;
+
 procedure TInsDesignerDeviceFrame.GridToMap;
     var
-    ch, i: Integer;
+    ch, i, v: Integer;
 
     begin
     if  FChanging
@@ -223,8 +245,15 @@ procedure TInsDesignerDeviceFrame.GridToMap;
                 end;
             end;
 
-        FDMap.Channels[ch].Voice:=
-                StrToIntDef(StringGrid1.Cells[COL_VOICE, ch + 1], 0) and $0F;
+{   Back to zero based for the map byte.  Defaulting to 1 means an empty
+    or unparseable cell lands on voice 0 rather than wrapping to 15, which
+    is what a bare "and $0F" on -1 would have done. }
+        v:= StrToIntDef(StringGrid1.Cells[COL_VOICE, ch + 1], 1) - 1;
+
+        if  v < 0 then
+            v:= 0;
+
+        FDMap.Channels[ch].Voice:= v and $0F;
 
         FDMap.Channels[ch].Poly:= StringGrid1.Cells[COL_POLY, ch + 1] = '1';
         FDMap.Channels[ch].Wide:= StringGrid1.Cells[COL_WIDE, ch + 1] = '1';
@@ -241,7 +270,7 @@ procedure TInsDesignerDeviceFrame.RefreshOwners;
     var
     sid: TSidOwners;
     dac: TDacOwners;
-    ch, v: Integer;
+    ch, v, b: Integer;
     s: string;
     n: Integer;
 
@@ -261,7 +290,7 @@ procedure TInsDesignerDeviceFrame.RefreshOwners;
                         if  n > 0 then
                             s:= s + ',';
 
-                        s:= s + IntToStr(v);
+                        s:= s + IntToStr(v + 1);
                         Inc(n);
                         end;
 
@@ -272,7 +301,7 @@ procedure TInsDesignerDeviceFrame.RefreshOwners;
                         if  n > 0 then
                             s:= s + ',';
 
-                        s:= s + IntToStr(v);
+                        s:= s + IntToStr(v + 1);
                         Inc(n);
                         end;
             end;
@@ -286,12 +315,73 @@ procedure TInsDesignerDeviceFrame.RefreshOwners;
         else
             s:= 'voices ' + s;
 
+{   A POLY channel that stopped short, and who stopped it.
+
+    Without this the row just reads "voice 1" and looks like POLY did
+    nothing - so the natural move is to fiddle with THIS channel, when the
+    fix is always to repoint the one named here at a chip nobody is using.
+    Four channels can drive all twelve voices; the default map is what
+    makes that look impossible. }
+        if  (n > 0)
+        and (FDMap.Channels[ch].Poly)
+        and (FDMap.Channels[ch].DevClass = mdcSID) then
+            begin
+            b:= BlockedBy(ch, sid);
+
+            if  b >= 0 then
+                s:= s + '  - blocked by channel ' + IntToStr(b + 1);
+            end;
+
         if  (n > 0)
         and (FDMap.Channels[ch].PerKey)
         and (Length(FDMap.Drums) = 0) then
             s:= s + '  (PERKEY, drum map is empty)';
 
         StringGrid1.Cells[COL_OWNED, ch + 1]:= s;
+        end;
+    end;
+
+{   The channel holding the voice a POLY spread ran into, or -1 if it
+    stopped for an honest reason - the end of its own chip, or the end of
+    the bank when WIDE.
+
+    Mirrors pass two of _benitoBindVoices exactly: the spread walks upward
+    from its own voice and halts at the first one already claimed. }
+function TInsDesignerDeviceFrame.BlockedBy(const AChan: Integer;
+        const ASid: TSidOwners): Integer;
+    var
+    v, e: Integer;
+
+    begin
+    Result:= -1;
+
+    v:= FDMap.Channels[AChan].Voice + FDMap.Channels[AChan].Instance * 3;
+
+    if  v > High(ASid) then
+        Exit;
+
+    if  FDMap.Channels[AChan].Wide then
+        e:= High(ASid)
+    else
+        e:= v - (v mod 3) + 2;
+
+    while v < e do
+        begin
+        Inc(v);
+
+{   A free voice means the spread was not stopped by anybody. }
+        if  ASid[v] < 0 then
+            Exit;
+
+{   Voices this same channel owns are its own footprint, so walk THROUGH
+    them.  Stopping at the first claimed voice would report nothing at all
+    for a channel that spread one voice and was then blocked at the next -
+    which is the most common case there is. }
+        if  ASid[v] <> AChan then
+            begin
+            Result:= ASid[v];
+            Exit;
+            end;
         end;
     end;
 

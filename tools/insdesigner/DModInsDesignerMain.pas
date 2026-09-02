@@ -6,8 +6,8 @@ unit DModInsDesignerMain;
 interface
 
 uses
-    Classes, SysUtils, InsDesignerTypes, Controls, Menus, ActnList, Dialogs,
-    FrameInsDesignerPatch;
+    Classes, SysUtils, InsDesignerTypes, InsDesignerRecords, Controls, Menus,
+    ActnList, Dialogs, FrameInsDesignerPatch;
 
 type
     { TInsDesignerMainDMod }
@@ -16,6 +16,12 @@ type
         ActEditVoiceNew: TAction;
         ActFileAttchMID: TAction;
         ActEditSampleNew: TAction;
+        ActFileNew: TAction;
+        ActFileOpen: TAction;
+        ActFileSave: TAction;
+        ActFileSaveAs: TAction;
+        ActFileExit: TAction;
+        ActHelpAbout: TAction;
         ActionList1: TActionList;
         ImgLstItems: TImageList;
         ImgLstWave: TImageList;
@@ -27,19 +33,45 @@ type
         MenuItem5: TMenuItem;
         MenuItem6: TMenuItem;
         MenuItem7: TMenuItem;
+        MenuItem8: TMenuItem;
+        MenuItem9: TMenuItem;
+        MenuItem10: TMenuItem;
+        MenuItem11: TMenuItem;
+        MenuItem12: TMenuItem;
+        MenuItem13: TMenuItem;
+        MenuItem14: TMenuItem;
+        MenuItem15: TMenuItem;
         OpenDialog1: TOpenDialog;
         OpenDialog2: TOpenDialog;
+        OpenDialog3: TOpenDialog;
+        SaveDialog1: TSaveDialog;
         procedure ActEditSampleNewExecute(Sender: TObject);
         procedure ActEditVoiceNewExecute(Sender: TObject);
         procedure ActFileAttchMIDExecute(Sender: TObject);
         procedure ActFileAttchMIDUpdate(Sender: TObject);
+        procedure ActFileExitExecute(Sender: TObject);
+        procedure ActFileNewExecute(Sender: TObject);
+        procedure ActFileOpenExecute(Sender: TObject);
+        procedure ActFileSaveAsExecute(Sender: TObject);
+        procedure ActFileSaveExecute(Sender: TObject);
+        procedure ActFileSaveUpdate(Sender: TObject);
+        procedure ActHelpAboutExecute(Sender: TObject);
         procedure DataModuleCreate(Sender: TObject);
+        procedure DataModuleDestroy(Sender: TObject);
     private
     	FVoiceBank: TPatchBank;
     	FSampleBank: TPatchBank;
         FDeviceMap: TDeviceMap;
         FActiveFrame: TInsDesignerPatchFrame;
         FActivePatch: TPatch;
+
+        FFileName: string;
+
+{       Records this build does not understand - a reserved $30 OPL patch,
+        or a page a later version added.  Kept verbatim from the file that
+        was opened and written back out, so that opening and saving is
+        never a way of losing somebody's data. }
+        FUnknown: TInsRecordList;
 
     protected
         procedure ReleaseActiveFrame;
@@ -48,11 +80,22 @@ type
         procedure CreateNewVoicePatch;
         procedure CreateNewSamplePatch;
 
-        procedure WriteChunk(const AFile: TStream; const ATag: AnsiString;
-                const ABody: TStream);
+        procedure BuildRecords(const AList: TInsRecordList);
+        procedure FreeBanks;
+        procedure Rebuild;
+
+        function  ConfirmDiscard: Boolean;
 
     public
         procedure OpenPatch(const APatch: TPatch);
+
+        function  Modified: Boolean;
+
+        procedure NewDevice;
+        procedure LoadDevice(const AFileName: string);
+        procedure SaveDevice(const AFileName: string);
+
+        property  FileName: string read FFileName;
 
         property  DeviceMap: TDeviceMap read FDeviceMap;
         property  VoiceBank: TPatchBank read FVoiceBank;
@@ -72,10 +115,6 @@ uses
     FrameInsDesignerDevice, FormInsDesignerMain;
 
 
-const
-  	LIT_TOK_M65B_ID: AnsiString = 'M65B';
-  	LIT_TOK_M65D_ID: AnsiString = 'M65D';
-
 { TInsDesignerMainDMod }
 
 procedure TInsDesignerMainDMod.DataModuleCreate(Sender: TObject);
@@ -88,23 +127,208 @@ procedure TInsDesignerMainDMod.DataModuleCreate(Sender: TObject);
     the main form, so this must not touch the tree - the form asks for it
     in its own FormCreate. }
     FDeviceMap:= TDeviceMap.Create;
+
+    FUnknown:= TInsRecordList.Create(True);
 	end;
 
-{	A chunk is a four byte tag, a four byte big endian length, then the
-    body.  Both M65D and M65B are written this way. }
-procedure TInsDesignerMainDMod.WriteChunk(const AFile: TStream;
-    	const ATag: AnsiString; const ABody: TStream);
+procedure TInsDesignerMainDMod.DataModuleDestroy(Sender: TObject);
+	begin
+    FreeBanks;
+
+    FUnknown.Free;
+    FDeviceMap.Free;
+    FSampleBank.Free;
+    FVoiceBank.Free;
+	end;
+
+{	Everything the editor holds, as one record list, in the order both
+    file formats want it: the device map first, then the voices, then the
+    samples.
+
+    The order is not cosmetic.  M65D must precede M65B because loadPatches
+    in src/rene.s reads records until the FILE runs out rather than until
+    its own chunk does, so anything after M65B is swallowed as patch data.
+    It is also what makes this tool's .syx byte-identical to the one
+    mkbank.py builds from the same .mma, which is how the two
+    implementations check each other. }
+procedure TInsDesignerMainDMod.BuildRecords(const AList: TInsRecordList);
+    var
+    i: Integer;
+
     begin
-    ABody.Position:= 0;
+    FDeviceMap.AddRecords(AList);
 
-    AFile.Write(ATag[1], 4);
+    for i:= 0 to FVoiceBank.Count - 1 do
+        FVoiceBank[i].AddRecords(AList);
 
-    AFile.WriteByte((ABody.Size and $FF000000) shr 24);
-    AFile.WriteByte((ABody.Size and $FF0000) shr 16);
-    AFile.WriteByte((ABody.Size and $FF00) shr 8);
-    AFile.WriteByte(ABody.Size and $FF);
+    for i:= 0 to FSampleBank.Count - 1 do
+        FSampleBank[i].AddRecords(AList);
 
-    AFile.CopyFrom(ABody, ABody.Size);
+{   Last, and untouched.  Cloned because the list being built owns what goes
+    into it and these have to survive being saved more than once. }
+    for i:= 0 to FUnknown.Count - 1 do
+        AList.Add(FUnknown[i].Clone);
+    end;
+
+{	The banks hold their patches but do not own them - TPatchBank is a plain
+    list - so clearing one is not enough. }
+procedure TInsDesignerMainDMod.FreeBanks;
+    var
+    i: Integer;
+
+    begin
+    for i:= 0 to FVoiceBank.Count - 1 do
+        FVoiceBank[i].Free;
+
+    for i:= 0 to FSampleBank.Count - 1 do
+        FSampleBank[i].Free;
+
+    FVoiceBank.Clear;
+    FSampleBank.Clear;
+    end;
+
+procedure TInsDesignerMainDMod.Rebuild;
+	begin
+    InsDesignerMainForm.InitialiseVoiceBank(FVoiceBank);
+    InsDesignerMainForm.InitialiseSampleBank(FSampleBank);
+    InsDesignerMainForm.RefreshCaptions;
+    InsDesignerMainForm.UpdateTitle;
+	end;
+
+{	Anything changed since the last save.  Dirty is set by the editing
+    frames and cleared by SaveDevice, so this is the same question the
+    asterisks in the tree are answering. }
+function TInsDesignerMainDMod.Modified: Boolean;
+    var
+    i: Integer;
+
+    begin
+    Result:= True;
+
+    if  FDeviceMap.Dirty then
+        Exit;
+
+    for i:= 0 to FVoiceBank.Count - 1 do
+        if  FVoiceBank[i].Dirty then
+            Exit;
+
+    for i:= 0 to FSampleBank.Count - 1 do
+        if  FSampleBank[i].Dirty then
+            Exit;
+
+    Result:= False;
+    end;
+
+function TInsDesignerMainDMod.ConfirmDiscard: Boolean;
+	begin
+    Result:= (not Modified)
+            or (MessageDlg('Unsaved changes',
+                    'This device has been changed since it was last saved.'
+                    + LineEnding + 'Discard those changes?',
+                    mtConfirmation, [mbYes, mbNo], 0) = mrYes);
+	end;
+
+procedure TInsDesignerMainDMod.NewDevice;
+	begin
+    ReleaseActiveFrame;
+    FreeBanks;
+
+    FDeviceMap.Reset;
+    FDeviceMap.Dirty:= False;
+
+    FUnknown.Clear;
+    FFileName:= '';
+
+    Rebuild;
+	end;
+
+{	Open a device, from either container.
+
+    WHICH container is decided by the first byte and not by the extension.
+    A system exclusive stream begins $F0 and nothing else does; a name is a
+    hint and the bytes are the fact.  It matters because a .syx renamed by
+    somebody's mail client should still open. }
+procedure TInsDesignerMainDMod.LoadDevice(const AFileName: string);
+    var
+    f: TMemoryStream;
+    recs: TInsRecordList;
+
+    begin
+    f:= TMemoryStream.Create;
+    try
+        f.LoadFromFile(AFileName);
+
+        if  (f.Size > 0)
+        and (PByte(f.Memory)^ = $F0) then
+            recs:= ReadSysEx(f)
+        else
+            recs:= ReadMMA(f);
+
+        try
+            ReleaseActiveFrame;
+            FreeBanks;
+
+            FDeviceMap.Reset;
+            FUnknown.Clear;
+
+            ApplyRecords(recs, FDeviceMap, FVoiceBank, FSampleBank,
+                    FUnknown);
+
+{   Freshly read is not changed. }
+            FDeviceMap.Dirty:= False;
+
+            FFileName:= AFileName;
+
+            Rebuild;
+
+            finally
+            recs.Free;
+            end;
+
+        finally
+        f.Free;
+        end;
+    end;
+
+{	Save as system exclusive - the container that carries a device and
+    nothing else, which is why it is the one the editor saves in.  An .mma
+    would need a song to staple the chunks to, and a bank has no song. }
+procedure TInsDesignerMainDMod.SaveDevice(const AFileName: string);
+    var
+    i: Integer;
+    recs: TInsRecordList;
+    f: TMemoryStream;
+
+    begin
+    recs:= TInsRecordList.Create(True);
+    try
+        BuildRecords(recs);
+
+        f:= TMemoryStream.Create;
+        try
+            WriteSysEx(recs, f, False);
+            f.SaveToFile(AFileName);
+
+            finally
+            f.Free;
+            end;
+
+        finally
+        recs.Free;
+        end;
+
+    FFileName:= AFileName;
+
+    FDeviceMap.Dirty:= False;
+
+    for i:= 0 to FVoiceBank.Count - 1 do
+        FVoiceBank[i].Dirty:= False;
+
+    for i:= 0 to FSampleBank.Count - 1 do
+        FSampleBank[i].Dirty:= False;
+
+    InsDesignerMainForm.RefreshCaptions;
+    InsDesignerMainForm.UpdateTitle;
     end;
 
 procedure TInsDesignerMainDMod.ReleaseActiveFrame;
@@ -166,6 +390,7 @@ procedure TInsDesignerMainDMod.CreateNewVoicePatch;
     vp:= TVoicePatch.Create;
     vp.Index:= FVoiceBank.Count;
     vp.Meta:= 'Patch ' + IntToStr(FVoiceBank.Count + 1);
+    vp.Dirty:= True;
 
     FVoiceBank.Add(vp);
 
@@ -181,6 +406,7 @@ procedure TInsDesignerMainDMod.CreateNewSamplePatch;
     sp:= TSamplePatch.Create;
     sp.Index:= FSampleBank.Count;
     sp.Meta:= 'Patch ' + IntToStr(FSampleBank.Count + 1);
+    sp.Dirty:= True;
 
     FSampleBank.Add(sp);
 
@@ -198,54 +424,42 @@ procedure TInsDesignerMainDMod.ActEditSampleNewExecute(Sender: TObject);
     CreateNewSamplePatch;
 	end;
 
-{	Append the two chunks to a copy of the MIDI file.
-
-    M65D MUST come before M65B.  loadPatches in src/rene.s reads records
-    until the FILE runs out rather than until its own chunk does, so
-    anything after M65B is swallowed as if it were patch data. }
+{	Append both chunks to a copy of the MIDI file. }
 procedure TInsDesignerMainDMod.ActFileAttchMIDExecute(Sender: TObject);
     var
-    i: Integer;
-    f,
-    s: TMemoryStream;
+    src,
+    dst: TMemoryStream;
+    recs: TInsRecordList;
 
     begin
-    if  OpenDialog1.Execute then
-        begin
-        f:= TMemoryStream.Create;
+    if  not OpenDialog1.Execute then
+        Exit;
+
+    recs:= TInsRecordList.Create(True);
+    try
+        BuildRecords(recs);
+
+        src:= TMemoryStream.Create;
         try
-            f.LoadFromFile(OpenDialog1.FileName);
-            f.Position:= f.Size;
+            src.LoadFromFile(OpenDialog1.FileName);
 
-            s:= TMemoryStream.Create;
+            dst:= TMemoryStream.Create;
             try
-                FDeviceMap.WriteDataAdd(s);
+                WriteMMA(recs, src, dst);
 
-                WriteChunk(f, LIT_TOK_M65D_ID, s);
+                dst.SaveToFile(
+                        ChangeFileExt(OpenDialog1.FileName, '.mma'));
 
-             	finally
-                s.Free;
+                finally
+                dst.Free;
                 end;
 
-            s:= TMemoryStream.Create;
-            try
-                for i:= 0 to FVoiceBank.Count - 1 do
-                	FVoiceBank[i].WriteDataAdd(s);
-
-                for i:= 0 to FSampleBank.Count - 1 do
-                	FSampleBank[i].WriteDataAdd(s);
-
-                WriteChunk(f, LIT_TOK_M65B_ID, s);
-
-             	finally
-                s.Free;
-                end;
-
-         	f.SaveToFile(ChangeFileExt(OpenDialog1.FileName, '.mma'));
-
-        	finally
-            f.Free;
+            finally
+            src.Free;
             end;
+
+        finally
+        recs.Free;
         end;
     end;
 
@@ -254,6 +468,80 @@ procedure TInsDesignerMainDMod.ActFileAttchMIDExecute(Sender: TObject);
 procedure TInsDesignerMainDMod.ActFileAttchMIDUpdate(Sender: TObject);
 	begin
     ActFileAttchMID.Enabled:= True;
+	end;
+
+procedure TInsDesignerMainDMod.ActFileNewExecute(Sender: TObject);
+	begin
+    if  ConfirmDiscard then
+        NewDevice;
+	end;
+
+procedure TInsDesignerMainDMod.ActFileOpenExecute(Sender: TObject);
+	begin
+    if  not ConfirmDiscard then
+        Exit;
+
+    if  not OpenDialog3.Execute then
+        Exit;
+
+    try
+        LoadDevice(OpenDialog3.FileName);
+
+        except
+        on E: Exception do
+            begin
+{   A load that threw part way through leaves half a device in the banks,
+    which would be a far worse thing to hand back than an empty one. }
+            NewDevice;
+
+            MessageDlg('Cannot open this file', E.Message, mtError,
+                    [mbOK], 0);
+            end;
+        end;
+	end;
+
+procedure TInsDesignerMainDMod.ActFileSaveExecute(Sender: TObject);
+	begin
+    if  FFileName = '' then
+        ActFileSaveAs.Execute
+    else
+        SaveDevice(FFileName);
+	end;
+
+procedure TInsDesignerMainDMod.ActFileSaveUpdate(Sender: TObject);
+	begin
+    ActFileSave.Enabled:= Modified;
+
+{   The star in the title tracks the same answer, and this is the one thing
+    that runs whenever the action list is idle. }
+    InsDesignerMainForm.UpdateTitle;
+	end;
+
+procedure TInsDesignerMainDMod.ActHelpAboutExecute(Sender: TObject);
+	begin
+    MessageDlg('About InsDesigner',
+            'InsDesigner ' + LIT_INS_VERSION + LineEnding
+            + 'Instrument and device designer for Rene and Delia,'
+            + LineEnding + 'the MEGA65 network MIDI synthesiser.'
+            + LineEnding + LineEnding
+            + 'Copyright (c) 2026 M3wP.  All rights reserved pending'
+            + LineEnding + 'commercial terms - see LICENSE.',
+            mtInformation, [mbOK], 0);
+	end;
+
+procedure TInsDesignerMainDMod.ActFileSaveAsExecute(Sender: TObject);
+	begin
+    if  FFileName <> '' then
+        SaveDialog1.FileName:= ChangeFileExt(FFileName, '.syx');
+
+    if  SaveDialog1.Execute then
+        SaveDevice(SaveDialog1.FileName);
+	end;
+
+procedure TInsDesignerMainDMod.ActFileExitExecute(Sender: TObject);
+	begin
+    if  ConfirmDiscard then
+        Application.Terminate;
 	end;
 
 end.
