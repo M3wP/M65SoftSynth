@@ -108,9 +108,9 @@ class Score(object):
         for i in range(n + 1):
             self.bend(tick + i * step, ch, lo + (hi - lo) * i // n)
 
-    def tempo(self, bpm):
+    def tempo(self, bpm, tick=0):
         us = int(round(6e7 / bpm))
-        self.add(0, 0, b'\xFF\x51\x03' + struct.pack('>I', us)[1:])
+        self.add(tick, 0, b'\xFF\x51\x03' + struct.pack('>I', us)[1:])
 
     def render(self):
         body = b''
@@ -450,8 +450,54 @@ def pulse1():
     return s
 
 
+def tempo1():
+    """The same figure at two tempos.  Both halves must sound the same.
+
+    Four parts, each two bars at 120bpm followed by the SAME two bars at
+    60bpm:
+
+        0  plain triangle - the reference.  Nothing is modulating, so
+           this half-speeds and nothing else changes.  If this one
+           sounds different between halves the fault is not the tables.
+        1  TRI/D4/SAW/D4/J0 - eight steps a cycle, so four cycles a
+           beat.  Four, in BOTH halves.
+        2  the same at D8 - two cycles a beat, slow enough to count
+           without concentrating
+        3  a pulse sweep that runs up and back over one bar
+
+    The test is not "does it sound nice", it is a count.  Hold the slow
+    half against the fast one: the stutter must land on the same beats.
+
+    Rene reads the tempo out of the file; Delia hears it as MIDI timing
+    clock.  That makes this the A/B between them, and the DAW must be
+    sending clock to the port for Delia's half to mean anything - with no
+    clock Delia keeps its last tempo and the slow half comes out wrong,
+    which is a true result rather than a broken test.
+    """
+    s = Score()
+
+    for part in range(4):
+        t = part * BAR * 4
+
+        s.tempo(120, t)
+        s.tempo(60, t + BAR * 2)
+
+        s.prog(t, 0, part)
+
+        for half in range(2):
+            u = t + half * BAR * 2
+
+            for bar in range(2):
+                v = u + bar * BAR
+
+                s.note(v, 0, 48, BEAT * 2)
+                s.note(v + BEAT * 2, 0, 55, BEAT * 2)
+
+    return s
+
+
 TESTS = {'ring1': ring1, 'sync1': sync1, 'sync2': sync2, 'demo1': demo1,
-         'wave1': wave1, 'pulse1': pulse1}
+         'wave1': wave1, 'pulse1': pulse1, 'tempo1': tempo1}
 
 
 def main():

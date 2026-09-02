@@ -48,6 +48,13 @@ VAL_DEL_PULSE		=	15
 ;the millisecond tick's own resolution stops mattering.
 VAL_DEL_CLKWIN		=	24
 
+;Except the first time.  Waiting a whole quarter note before believing
+;anything leaves half a second on the default at 120bpm, and a note
+;played into that has its tables change rate underneath it.  Six
+;clocks is a sixteenth note - 125ms at 120bpm, so still under one
+;percent, and four times sooner.
+VAL_DEL_CLKFAST		=	6
+
 ;What a 128th note is allowed to be, in milliseconds.  120 is about
 ;16bpm and 4 is about 470 - well outside anything musical either
 ;way, so these only ever catch a garbled measurement.
@@ -188,6 +195,13 @@ valDelClkT:
 valDelClkD:
 	.dword		$00000000
 
+;The dividend for the tempo display, and the period the line was
+;last drawn for, so it is only rewritten when it moves.
+valDelBpmD:
+	.dword		$00000000
+valDelShown:
+	.word		$0000
+
 ;A tempo has actually been measured, so the screen can say so rather
 ;than showing the default as though it meant something.
 flgDelClk:
@@ -277,6 +291,16 @@ strDelCK:
 
 strDelUp2:
 	.defPStr	"UPTIME/LOST"
+
+strDelTempo:
+	.defPStr	"TEMPO"
+
+;All one length, so a shorter state never leaves the tail of a
+;longer one behind it on the line.
+strDelTNone:
+	.defPStr	"125 DEFAULT - NO CLOCK "
+strDelTBpm:
+	.defPStr	"      FROM MIDI CLOCK  "
 
 strDelBank:
 	.defPStr	"BANK"
@@ -549,6 +573,7 @@ _deliaRedraw:
 		JSR	_deliaShowIP
 		JSR	_deliaShowDHCP
 		JSR	_deliaShowSess
+		JSR	_deliaShowTempo
 		JSR	_deliaShowBank
 		JSR	scottShow
 
@@ -578,6 +603,73 @@ _deliaShowBank:
 		LDX	#<strRenFNam
 		LDY	#>strRenFNam
 		JMP	_deliaSayVal
+
+
+;-----------------------------------------------------------
+_deliaShowTempo:
+;-----------------------------------------------------------
+;	What the wave and pulse tables are actually stepping at.
+;
+;	Without this there is no way to tell a DAW that is not sending
+;	timing clock from a clock follower that is not working, and
+;	the two want completely different responses.
+;
+;	A quarter note is thirty two 128th notes and valDelPulse holds
+;	one in 8.8 milliseconds, so
+;
+;		bpm = 60000 / (pulse * 32 / 256) = 480000 / pulse
+;
+;	which at the 125bpm default is 480000 / 3840, exactly 125.
+
+		LDA	valDelPulse
+		CMP	valDelShown
+		BNE	@draw0
+		LDA	valDelPulse + 1
+		CMP	valDelShown + 1
+		BNE	@draw0
+
+		RTS
+
+@draw0:
+		LDA	valDelPulse
+		STA	valDelShown
+		LDA	valDelPulse + 1
+		STA	valDelShown + 1
+
+		LDA	flgDelClk
+		BNE	@bpm0
+
+		LDA	#$0F
+		LDX	#<strDelTNone
+		LDY	#>strDelTNone
+		JMP	_deliaSayVal
+
+@bpm0:
+		LDA	#$0F
+		LDX	#<strDelTBpm
+		LDY	#>strDelTBpm
+		JSR	_deliaSayVal
+
+		LDA	#<480000
+		STA	valDelBpmD
+		LDA	#>480000
+		STA	valDelBpmD + 1
+		LDA	#^480000
+		STA	valDelBpmD + 2
+		LDA	#$00
+		STA	valDelBpmD + 3
+
+		__REN_DIV_MEM32_MEM16	valDelBpmD, valDelPulse
+
+		LDA	$D76C
+		STA	numConvVALUE
+		LDA	$D76D
+		STA	numConvVALUE + 1
+
+		LDA	#$0F
+		JSR	_deliaValueAt
+
+		JMP	numConvPRTINT
 
 
 ;-----------------------------------------------------------
@@ -943,7 +1035,17 @@ deliaMIDIClock:
 		CMP	#$01
 		LBEQ	@mark0
 
-		CMP	#(VAL_DEL_CLKWIN + 1)
+;	A short window until there is a tempo at all, the full one from
+;	then on.
+		LDX	#(VAL_DEL_CLKWIN + 1)
+
+		LDA	flgDelClk
+		BNE	@wind0
+
+		LDX	#(VAL_DEL_CLKFAST + 1)
+
+@wind0:
+		CPX	cntDelClk
 		LBNE	@out0
 
 ;	A whole quarter note has passed.  Interrupts off across the
@@ -981,6 +1083,22 @@ deliaMIDIClock:
 		LDA	#$01
 		STA	cntDelClk
 
+;	A short window timed a SIXTEENTH note, so scale it to the quarter
+;	the arithmetic below expects rather than teaching that a second
+;	case.
+		LDA	flgDelClk
+		BNE	@full0
+
+		ASL	valDelClkD
+		ROL	valDelClkD + 1
+		ROL	valDelClkD + 2
+		ROL	valDelClkD + 3
+		ASL	valDelClkD
+		ROL	valDelClkD + 1
+		ROL	valDelClkD + 2
+		ROL	valDelClkD + 3
+
+@full0:
 ;	Anything past sixteen bits is a quarter note of over a minute,
 ;	which means the clock stopped and started rather than ran.
 		LDA	valDelClkD + 2
@@ -1147,6 +1265,11 @@ _deliaStartIRQ:
 		STA	cntDelClk
 		STA	flgDelClk
 
+;	Force the tempo line to draw itself the first time.
+		LDA	#$FF
+		STA	valDelShown
+		STA	valDelShown + 1
+
 		LDA	#%01111111
 		STA	$DC0D
 		LDA	#%10000010
@@ -1250,6 +1373,11 @@ _deliaBanner:
 		LDA	#$12
 		LDX	#<strDelUp2
 		LDY	#>strDelUp2
+		JSR	_deliaSayAt
+
+		LDA	#$0F
+		LDX	#<strDelTempo
+		LDY	#>strDelTempo
 		JSR	_deliaSayAt
 
 		LDA	#$14

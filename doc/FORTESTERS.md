@@ -197,6 +197,38 @@ here" — the only way to hold is a `Delay`, and `Delay n` costs exactly *n*
 steps. So two commands written next to each other happen 15ms apart, which for
 most purposes is the same instant.
 
+### Delia needs the DAW's clock
+
+Rene reads the tempo out of the file. Delia has no file, so it takes it from
+**MIDI timing clock** — and if your DAW is not sending any, Delia falls back to
+125bpm and the tables run at whatever a 128th note is at *that* tempo rather than
+at yours. The symptom is unmistakable once you know it: a passage at half speed
+has twice as many table steps per beat instead of the same number.
+
+Row `$0F` on Delia's screen says which is happening:
+
+    TEMPO   125 DEFAULT - NO CLOCK
+    TEMPO   120 FROM MIDI CLOCK
+
+Only `$F8` CLOCK is needed. `$FA` START, `$FB` CONTINUE and `$FC` STOP are
+optional — they discard a half-measured window so a transport jump cannot be
+timed as if it were a tempo — and most DAWs send all four from one checkbox
+anyway. Song Position Pointer is ignored; there is no song here to seek.
+
+**Clock only flows while the transport is rolling.** That sounds like a problem
+for live playing and mostly is not: Delia keeps the last tempo it measured, for
+as long as it is running. Roll the transport for one beat at the tempo you
+intend to play at, stop it, and the tables are right for the rest of the
+session. Notes are never gated on the clock — with no clock at all Delia still
+plays, it just steps its tables at 125.
+
+It locks within a **sixteenth note** — 125ms at 120bpm — and refines to within a
+tenth of a percent over the following quarter note. Before that first lock the
+tables run at the default, so a note struck in the first fraction of a second
+after the transport rolls can audibly change rate underneath itself. Give it a
+beat if that matters to you.
+
+
 ### A pulse sweep outlives its table
 
 This is the one that surprises people, and it is worth understanding before you

@@ -700,9 +700,19 @@ _scottFinish:
 		AND	#$7F
 		BEQ	@good0
 
-;	A corrupted REC DATA has already written its bytes, which
-;	is fine: either the sender retransmits the chunk, or the
-;	record sum at REC CLOSE catches it.  Nothing half applies.
+;	A corrupted REC DATA has already written its bytes, which is
+;	fine, because it has NOT been counted: this NAK returns before
+;	the accounting below, so valScoHigh never covers the chunk and
+;	REC CLOSE refuses the record on its SIZE.
+;
+;	That is the better of the two ways round.  A retransmitted copy
+;	lands at the same offset, overwrites the garbage and advances
+;	the mark, so an ACK driven sender can still complete the
+;	record; and a chunk that never comes back is caught as plainly
+;	missing rather than as a sum that happens not to add up.
+;
+;	Verified on hardware with test/corrupt1.syx, which reports
+;	checksum, then size, then record count at DEVICE END.
 		LDA	#SCO_NAK_SUM
 		JSR	_scottNAK
 
