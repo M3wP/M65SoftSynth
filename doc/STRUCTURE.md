@@ -1,40 +1,106 @@
-# Rene - source structure
+# Rene and Delia - source structure
+
+Two programs, one engine.
+
+**Rene** plays a MIDI file off the SD card. **Delia** is the same synth with the
+song taken out and a network put in: a PC opens an AppleMIDI session over the LAN
+and plays it live. Everything from `benito.s` down is shared, and neither program
+owns it.
+
+This document covers the engine and the player. The network - Ethernet, DHCP, the
+AppleMIDI session, the device over SysEx, and Bonjour - is
+[DELIA.md](DELIA.md), and is not repeated here.
 
 ## Building
 
-    make            # -> obj/rene.prg
+    make            # -> obj/rene.prg and obj/delia.prg
+    make rene
+    make delia
     make clean
 
-Toolchain is **cc65** at `C:/cc65/bin` (`ca65` + `cl65`). `rene.s` carries its own
-`.org $07FF` and hand-rolled BASIC stub, so it assembles as a single flat translation
-unit and links with `-t none` to a raw `.prg`. Every other module is pulled in by
-`.include`, which is why the Makefile lists them all as prerequisites of the one
-object file. `ca65` runs with `src` as the working directory so the includes resolve.
+Toolchain is **cc65** at `C:/cc65/bin` (`ca65` + `cl65`). `rene.s` and `delia.s`
+each carry their own `.org $07FF` and hand-rolled BASIC stub, so each assembles as a
+single flat translation unit and links with `-t none` to a raw `.prg`. Every other
+module is pulled in by `.include`, which is why the Makefile lists them all as
+prerequisites of the one object file. `ca65` runs with `src` as the working
+directory so the includes resolve.
+
+Both programs run from `$0801` upward in one block, so nothing may `MAP` a bank
+into the middle of it - which is why the ethernet buffers are DMAed to and from
+`$FFDE800` rather than mapped, and why they live above the screen at `$EA00` and
+`$F200` rather than inside the PRG.
 
 ## Modules
 
+**Shared** - included by both programs:
+
 | File | Role |
 |---|---|
-| `rene.s` | BASIC stub, `init`, `main` key loop, SMF and `M65B` chunk parsing, `plyrIRQ`, CIA tempo timing (`reneCalcTimer`/`reneSetTimer`) |
+| `austin.s` | Prologue: zero page equates, addresses, the 32-bit math macros |
 | `benito.s` | The synth engine: patch bank, SID voices, audio DMA sample channels, MIDI event handling |
+| `felicity.s` | Patch bank and device map loading, the file name prompt, the CIA timer |
 | `basil.s` | Screen output - `displayPString`, `numConvPRTINT` |
+| `quincy.s` | Clock calibration at boot - see [CLOCKS.md](CLOCKS.md) |
 | `munch.s` | MEGA65 machine setup and audio mixer - `initM65IOFast`, `initState`, `initScreen`, `setCoefficient`, `initAudio` |
 | `bigglesworth.s` | SD card DOS replacement (default) |
-| `minime.s` | D81 DOS replacement, selected by `DEF_RENE_USEMINI 1` in `rene.s` |
+| `minime.s` | D81 DOS replacement, selected by `DEF_RENE_USEMINI 1` |
 
-`basil.s` and `munch.s` were lifted out of the tail of `rene.s` during the
-restructure; the names are placeholders in the existing convention and are free to
-change. The extraction was verified byte-identical: the `.prg` built from `src/`
-before any behaviour change matched a build of `_OLD/MIDI/rene.s` exactly.
+**Rene only:**
+
+| File | Role |
+|---|---|
+| `rene.s` | BASIC stub, `init`, `main` key loop, SMF parsing, `plyrIRQ`, tempo |
+
+**Delia only** - all documented in [DELIA.md](DELIA.md):
+
+| File | Role |
+|---|---|
+| `delia.s` | BASIC stub, `init`, `main` loop, the millisecond tick, the MIDI queue |
+| `nigel.s` | Ethernet, ARP, IPv4, ICMP, UDP |
+| `mustafa.s` | DHCP |
+| `foxxy.s` | The AppleMIDI session and RTP-MIDI |
+| `frau.s` | Bonjour, so it can be found by name rather than by address |
+| `scott.s` | The device - map and patch bank - over MIDI system exclusive |
+
+The names are in one convention and are free to change; none of them means
+anything.
+
+`austin.s` and `felicity.s` came out of `rene.s` so that both programs could use
+them, and `basil.s` and `munch.s` came out of its tail during the earlier
+restructure. Both moves were verified as pure relocations - the second by a
+byte-identical `.prg`, the first by identical size and all 646 debug symbols
+present before and after.
 
 `_OLD/MIDI/__init.s` and `_OLD/MIDI/initaudio.s` are dead duplicates of the
 `munch.s` code and are `.include`d by nothing. They were deliberately not carried
 into `src/`.
 
+## Tools
+
+`tools/` holds the Python beside the InsDesigner. Everything there is
+dependency-free and runs on any Python 3.
+
+| | |
+|---|---|
+| `patchfile.py` | **Every** source edit goes through this. It enforces the line ending rules and refuses a pattern that does not match exactly once |
+| `mkbank.py` | Builds `M65B`/`M65D` chunks, and `sysex` turns them into a `.syx` or a `.mid` that loads its own instruments |
+| `mkmidi.py` | Test MIDI files without going near a DAW |
+| `mmadump.py` | Prints the event stream of a `.mma` |
+| `deliasend.py` | Finds Delia on the network and sends it a device, straight over UDP with no MIDI stack |
+| `patchcheck.py`, `bendcheck.py` | Model the engine's arithmetic against `benito.s` itself |
+| `scottcheck.py` | 25 checks on the SysEx protocol, including a transcription of `scott.s` run against the real streams |
+| `fraucheck.py` | Reads the `.byte` table out of `frau.s` and walks it as a DNS message |
+
+The last two exist because neither table can be checked any other way without a
+MEGA65 and a packet capture, and both are the kind of thing where a single wrong
+offset still assembles and still sends.
+
 ## Architecture
 
 Rene plays a **format-0 Standard MIDI File** with an extra `M65B` chunk appended
-carrying a patch bank built by the InsDesigner tool (`_OLD/MIDI/tools`).
+carrying a patch bank built by the InsDesigner tool (`_OLD/MIDI/tools`). Delia takes
+the same bank, either off the card or over the wire, and plays whatever arrives from
+the network instead of a song.
 
 MIDI channels map onto hardware **1:1, with no voice allocation**:
 
@@ -92,7 +158,7 @@ and a divide at once (`__BEN_MATH_*` macros):
 The result is rounded rather than truncated (`$D77B` bit 7), which halves the worst
 case pitch error - a rate LSB is worth the most cents when the rate is small.
 
-`tools/patchcheck.py` models this register window for register window and checks it
+`tools/patchcheck.py` models this byte for byte and checks it
 against the ideal. Measured error: **within 0.05 cents at unison**, worst
 **1.05 cents** over root keys 36-84 at +/-2 octaves, and no saturation at any
 sensible rate. The residual is the 24-bit rate register's own resolution, not the
@@ -161,8 +227,8 @@ regardless of sample depth.
 
 ## Testing
 
-`tools/patchcheck.py` models the pitch and control-byte arithmetic register window for
-register window, parsing `VAL_BEN_M65RATEK`, `VAL_BEN_DEFSKEY`, `VAL_BEN_MAXMIDIN`,
+`tools/patchcheck.py` models the pitch and control-byte arithmetic byte for
+byte, parsing `VAL_BEN_M65RATEK`, `VAL_BEN_DEFSKEY`, `VAL_BEN_MAXMIDIN`,
 the `$D720` bit constants and the whole note table straight out of `benito.s` so it
 cannot drift from the source. It reports worst-case cents error and cross-checks the
 control byte against the known good AnotherWorld values.
@@ -530,8 +596,8 @@ truncates to a whole 16 bit number - 187 rather than 187.7 at 960 PPQN, so
 
 ### Accuracy
 
-`tools/bendcheck.py` models the integer arithmetic register window for register
-window against the ideal, reading the tables straight out of `benito.s` the way
+`tools/bendcheck.py` models the integer arithmetic byte for
+byte against the ideal, reading the tables straight out of `benito.s` the way
 `patchcheck.py` does.
 
 - Fraction table: worst 0.013 cents from `2^(f/3072)`; the step itself is 0.39
