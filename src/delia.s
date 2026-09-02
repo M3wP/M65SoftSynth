@@ -1756,6 +1756,8 @@ _deliaRefresh:
 		JSR	_deliaShowSess
 
 @count0:
+		JSR	_deliaShowTempo
+
 		JSR	scottShow
 
 		JSR	frauShow
