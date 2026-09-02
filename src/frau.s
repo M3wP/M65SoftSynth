@@ -224,11 +224,14 @@ frauInit:
 		STA	datFrauHex1 + 3
 		STA	datFrauHex2 + 3
 
-;	And the copy the screen reads
+;	And the other copies: the one the screen reads, and the
+;	session name Foxxy sends when it accepts an invitation.
+;	They are the same synth and must say the same thing.
 		LDX	#$03
 @name0:
 		LDA	datFrauHex0, X
 		STA	datFrauHex3, X
+		STA	datFoxHex, X
 		DEX
 		BPL	@name0
 
@@ -525,14 +528,40 @@ _frauName:
 
 		LDY	#$00
 
-@loop0:
+@label0:
+;	The length byte, and the ONLY byte that can be a
+;	compression pointer - the top two bits are what say so.
+;	Testing the characters for it as well was the bug that made
+;	every name fail: 'A' is $41 and has bit 6 set, so the first
+;	letter of the first label always looked like a pointer.
+;
+;	A pointer here is legal, vanishingly rare in a question,
+;	and not worth the code to follow.
 		LDA	(ptrFrauQ), Y
-
-;	A compression pointer, in a question.  Legal, vanishingly
-;	rare, and not worth the code to follow.
 		AND	#$C0
 		BNE	@no0
 
+		LDA	(ptrFrauQ), Y
+		STA	valFrauTmp
+
+		LDA	(ptrTemp0), Y
+		CMP	valFrauTmp
+		BNE	@no0
+
+;	A zero length in both is the end of both names
+		LDA	valFrauTmp
+		BEQ	@yes0
+
+		TAX
+
+		INY
+		BEQ	@no0
+
+@char0:
+;	Case insensitive, because DNS is: a browser may ask for
+;	_APPLE-MIDI in any case it likes and they all mean the same
+;	name.  Only letters fold - a length byte can hold any value
+;	and folding one would make two different names equal.
 		LDA	(ptrFrauQ), Y
 		JSR	_frauUpper
 		STA	valFrauTmp
@@ -543,14 +572,13 @@ _frauName:
 		CMP	valFrauTmp
 		BNE	@no0
 
-;	Both ended in the same place
-		LDA	valFrauTmp
-		BEQ	@yes0
-
 		INY
 		BEQ	@no0
 
-		JMP	@loop0
+		DEX
+		BNE	@char0
+
+		JMP	@label0
 
 @yes0:
 ;	Step over the name, terminator included
@@ -734,6 +762,74 @@ _frauSend:
 
 strFrauLbl:
 	.defPStr	"NAME"
+
+strFrauMDNS:
+	.defPStr	"MDNS Q/A"
+
+;What the screen was last told
+valFrauShow:
+	.byte		$FF, $FF
+
+
+;-----------------------------------------------------------
+frauBanner:
+;-----------------------------------------------------------
+		LDA	#$14
+		LDX	#<strFrauMDNS
+		LDY	#>strFrauMDNS
+		JSR	_scottSayAt
+
+		LDA	#$FF
+		STA	valFrauShow
+		STA	valFrauShow + 1
+
+		RTS
+
+
+;-----------------------------------------------------------
+frauShow:
+;-----------------------------------------------------------
+;	Questions seen, and answers sent.
+;
+;	Q climbing with A at zero says the packets arrive and none
+;	of them is a question we recognise.  Both at zero says
+;	nothing is arriving at all, which is a different fault in a
+;	different place.
+
+		LDA	cntFrauQ
+		CMP	valFrauShow
+		BNE	@draw0
+		LDA	cntFrauA
+		CMP	valFrauShow + 1
+		BEQ	@out0
+
+@draw0:
+		LDA	cntFrauQ
+		STA	valFrauShow
+		LDA	cntFrauA
+		STA	valFrauShow + 1
+
+		LDA	#$14
+		JSR	_scottValCol
+
+		LDA	cntFrauQ
+		STA	numConvVALUE
+		LDA	cntFrauQ + 1
+		STA	numConvVALUE + 1
+		JSR	numConvPRTINT
+
+		LDA	#$14
+		JSR	_scottValCol
+		JSR	_deliaBump7
+
+		LDA	cntFrauA
+		STA	numConvVALUE
+		LDA	cntFrauA + 1
+		STA	numConvVALUE + 1
+		JSR	numConvPRTINT
+
+@out0:
+		RTS
 
 ;The instance name for the screen.  It is the one thing on
 ;that display somebody actually has to read - it is what they

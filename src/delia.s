@@ -1375,6 +1375,8 @@ _deliaRefresh:
 @count0:
 		JSR	scottShow
 
+		JSR	frauShow
+
 		JSR	_deliaSessCounts
 
 		LDX	#(5 * 2) - 1

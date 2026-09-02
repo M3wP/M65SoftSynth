@@ -1638,6 +1638,8 @@ scottShow:
 		LBEQ	@out0
 
 @draw0:
+		JSR	frauShow
+
 		LDA	flgScoRdy
 		STA	valScoShow
 		LDA	flgScoTxn
@@ -1757,6 +1759,8 @@ scottBanner:
 		LDX	#<strFrauName
 		LDY	#>strFrauName
 		JSR	_scottValAt
+
+		JSR	frauBanner
 
 ;	Nothing has been drawn beside them yet, so make sure the
 ;	next scottShow does not decide there is nothing to say.

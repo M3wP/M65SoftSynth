@@ -132,9 +132,18 @@ valFoxTXLen:
 	.word		$0000
 
 
+;The session name, sent when an invitation is accepted.
+;
+;It must match the name Frau answers to, or a browser lists one
+;thing and the participant it connects to calls itself another.
+;The four digits are patched in by frauInit, from the MAC, at
+;the same moment as every other copy of them.
 strFoxName:
-	.byte		"DELIA", $00
-VAL_FOX_NAMEL		=	6
+	.byte		"DELIA-"
+datFoxHex:
+	.byte		"0000"
+	.byte		$00
+VAL_FOX_NAMEL		=	11
 
 
 ;-----------------------------------------------------------

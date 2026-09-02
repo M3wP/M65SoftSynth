@@ -106,6 +106,14 @@ MAC means it is unique from the first packet and stable for the life of the
 machine. It is on the screen, beside `NAME`, because it is the one thing
 there somebody actually has to read.
 
+**There are two names and they have to agree.** `strFoxName` in `foxxy.s` is
+the AppleMIDI *session* name, sent when an invitation is accepted; the mDNS
+instance name is what a browser lists. rtpMIDI shows the second while
+browsing and the first once connected, so leaving them different meant
+`DELIA-3F2A` in the directory and a plain `DELIA` in the participant list -
+and with two synths on a desk, both participants would have been called
+`DELIA`. `frauInit` patches the same four digits into both.
+
 ### The response is a fixed block of bytes
 
 Our names never change after boot, so there is nothing to build at run time.
