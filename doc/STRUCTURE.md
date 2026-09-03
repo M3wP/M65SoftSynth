@@ -589,9 +589,14 @@ it stays in it.
 |---|---|---|
 | Bend event, or RPN 0 changing the range | `_benitoPBUpdate` derives the offset and re-seats `bfrq` | 2 multiplies, event rate |
 | Note on | `_benitoCalcBFrq` seats `bfrq` through the standing bend | 1 multiply |
-| CC 1 | `mfac = depth * 30`, by shifts | no multiply |
-| Every pulse | `_benitoStepLFO`, once for the whole synth | table lookup |
-| Every pulse, per voice | `_benitoApplyVib` | 2 multiplies, **only if `mfac` is non-zero** |
+| CC 1 | `mfac = depth * 30` and `mdep = depth * 260`, both by shifts | no multiply |
+| Every modulation tick | `_benitoStepLFO`, once for the whole synth | table lookup |
+| Every modulation tick, per SID voice | `_benitoApplyVib` | 2 multiplies, **only if `mfac` is non-zero** |
+| Every modulation tick, per sample voice | `_benitoDACRate` | 1 divide, 2-3 multiplies, only if the voice is sounding |
+
+"Every pulse" was right until the LFO was given a clock of its own. The whole
+walk now sits behind `flgBenMod`, so a synth with no wheel touched anywhere
+pays one load and one branch a tick rather than one per voice.
 
 So a voice the mod wheel has not touched costs one load and a branch per pulse.
 A bend that is standing still costs nothing at all per pulse - it was folded
@@ -651,6 +656,28 @@ pulse, and `reneSetTimer` calls it wherever it sets the CIA:
 Measured out of the model: 5.499 Hz at 48 PPQN, 5.499 at 96, 5.477 at 960, and
 5.478 at 200bpm/960 - flat across both, which is the point.
 
+**That holds for Rene only, and the reason is worth stating.** It works
+because Rene's pulse and Rene's timer are the same thing: `reneSetTimer` is
+handed the pulse period, so the increment is sized for the rate the LFO is
+actually stepped at.
+
+Delia's are two different numbers. `reneSetTimer` gets `VAL_DEL_TICKUS`, a
+millisecond, because its CIA runs a millisecond tick - but `benitoPulse` runs
+off a countdown *inside* that tick, at the 128th note. An increment sized for
+a 1kHz step, taken at 66Hz: 5.5Hz of vibrato came out near 0.37, and moved
+with the tempo regardless.
+
+So the LFO no longer steps in `benitoPulse` at all. `benitoModulate` does it,
+and each program calls that from the clock it has:
+
+| | clock | increment |
+|---|---|---|
+| Rene | `plyrIRQ`, right after `benitoPulse` | `benitoSetLFORate`, from the pulse period |
+| Delia | the millisecond tick, on a divider, `VAL_DEL_MODHZ` = 250 | `benitoSetLFOStep`, a constant |
+
+Delia's is set **after** `_deliaStartIRQ` calls `reneSetTimer`, which ends by
+calling `benitoSetLFORate` and would otherwise have the last word.
+
 ### Verified on hardware
 
 - `bend1` / `bend2` - a C4 on channel 0 swept the full wheel against fixed C3
@@ -689,14 +716,46 @@ byte against the ideal, reading the tables straight out of `benito.s` the way
 - CC 1 at 127 gives 49.2 cents of the intended 50. CC 1 at 1 moves nothing at
   C-4, because 0.39 cents is below one register LSB there.
 
+### Bend and vibrato on the sample channels
+
+`_benitoCalcSmpRate` works from the patch record, and by the time a bend
+arrives the record is no longer in hand - a program change may have moved it
+somewhere else entirely. So the answer is kept rather than the question:
+`_benitoDACKeep` remembers, at note on, the rate the note actually started on
+and the note it started on. Then
+
+    rate = rate0 * NF[base + s] / NF[base] * (1 + Fr[frac])
+
+which is `_benitoCalcBFrq`'s own formula in the same 256ths of a semitone.
+`rate0` is what `bfrq` is for a SID voice: something that survives the swing.
+The whole semitones come out of the milliHz note table, so no `2^(n/12)` table
+was needed and there is no limit on the bend range.
+
+A wheel at centre costs a load and a branch. `$FF` in `valBenDBas0` means the
+voice is idle, so a bend arriving between notes writes nothing.
+
+Vibrato adds to the same offset before the rate is built, which is why a bend
+and a vibrato compose without either knowing about the other - and why
+portamento will be a third source and nothing else. Full wheel is 128 of those
+256ths, half a semitone, the same 50 cents the SID gets: modelled at exactly
+50.00 against the SID's 49.22.
+
+The depth is kept twice, because the two devices want it in different units. A
+SID is handed a frequency, so `mfac` is a frequency ratio with 24 fractional
+bits; a sample's rate is rebuilt from a note, so `mdep` is `depth * 260` and
+the apply shifts fifteen. Both are `(d << n)` sums, so CC 1 still does no
+multiply, and both are zero together, so `flgBenMod` covers the pair.
+
+One hazard recorded rather than fixed: at 250Hz across four voices this writes
+`$D724-$D726` a thousand times a second while the audio DMA is reading them. A
+torn 24-bit write puts a new low byte under old high bytes for a few cycles.
+Vibrato moves the low byte far more often than the high ones, so the exposure
+is small - but if a sample channel ever ticks under vibrato, suspect this
+first.
+
 ### Not done
 
-Pitch bend on the sample channels. `_benitoPBUpdate` stores the offset for all
-sixteen channels but only re-seats channels 0-11. A DAC channel would have to
-redo `_benitoCalcSmpRate` - the fractional note folds in the same way, as
-`NF[note + s] * frac[f]`, so the same table serves - and would need its base
-rate kept somewhere for the vibrato to swing around, the way `bfrq` is for the
-SIDs.
+Portamento, on either device.
 
 ## Velocity and sustain
 

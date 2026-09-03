@@ -520,7 +520,9 @@ the same one in every case, so it is worth stating once:
 `_benitoNoteOn`, and never touched again for the life of the note.** Anything
 that wants to bend, vibrato or glide a sample has nowhere to put the answer.
 
-Established by reading the code, not by guessing:
+Established by reading the code, not by guessing. **The DAC column is now
+history** - every row of it except portamento has since been closed, and the
+rows are left standing because they are what justified the work:
 
 | control | SID | DAC | why |
 |---|---|---|---|
@@ -530,6 +532,9 @@ Established by reading the code, not by guessing:
 | pitch bend | works | **nothing** | `_benitoPBUpdate` computes an offset nothing applies to the rate |
 | modulation, CC 1 | LFO to pitch | **nothing** | same: no live rate |
 | portamento | absent | absent | nothing anywhere; not a DAC-specific gap |
+
+Closed since: velocity and expression in `b91b19f`, bend in `ac4ae75`,
+modulation in `3a6553e`. Portamento is the row that is still true.
 
 ### What runs on what clock
 
@@ -545,8 +550,13 @@ argument.
 
 The vibrato row is not a new decision - "The LFO must not be tempo locked"
 has been in `STRUCTURE.md` since the wave table went in, and
-`benitoSetLFORate` already rebuilds the phase increment from microseconds per
-pulse so the RATE holds at 5.5Hz whatever the tempo.
+`benitoSetLFORate` rebuilds the phase increment from microseconds per pulse
+so the RATE holds at 5.5Hz whatever the tempo.
+
+That last part was true of Rene and **not** of Delia, which is the fault
+found and fixed below: the compensation was being computed for the
+millisecond tick and applied at the 128th note. So the rate did not hold at
+5.5Hz there, it sat near 0.37 and moved with the tempo anyway.
 
 What that compensation cannot fix is **resolution**, and that is the part
 worth writing down because it is easy to miss:
@@ -702,7 +712,23 @@ in an application" a supported thing rather than a fork.
 
 ### Decouple the LFO from the pulse - Delia's vibrato is chunky
 
-Vibrato in Delia steps at the 128th note, which is 66Hz at 125bpm and 32Hz
+**Done.** The fix is as described below. What it turned up on the way is
+worth keeping, because "chunky" was diagnosed by ear and the ear was
+reporting a symptom of something larger.
+
+Delia's vibrato was not merely coarse, it was **about sixty six times too
+slow**. `benitoSetLFORate` sizes the phase increment from `valRenMSPP`, the
+period `reneSetTimer` was just handed - and Delia hands it
+`VAL_DEL_TICKUS`, a millisecond, because its CIA runs a millisecond tick.
+But `benitoPulse` runs off a countdown *inside* that tick, at the 128th
+note. An increment sized for a 1kHz step, taken at 66Hz. 5.5Hz of vibrato
+came out as a 0.37Hz drift that also changed speed with the tempo.
+
+Rene never had the fault, because there the pulse **is** the timer and the
+two numbers agree. Which is exactly why the fix is to let each program
+clock it from what it actually has.
+
+Vibrato in Delia stepped at the 128th note, which is 66Hz at 125bpm and 32Hz
 at 60. Six to twelve steps per vibrato cycle is a warble rather than
 vibrato, and it is audible today on the SID - this is not a DAC problem and
 not a new one.
@@ -734,6 +760,18 @@ four times the cost of something currently near free. Gate the apply loop on
 "is any channel actually modulating", because the common case is none and
 then it is a handful of compares.
 
+*As built:* `benitoModulate` is the entry point, `VAL_DEL_MODHZ` is the
+rate and `benitoSetLFOStep` sets the constant increment - **after**
+`_deliaStartIRQ` calls `reneSetTimer`, which ends by calling
+`benitoSetLFORate` and would otherwise have the last word. `flgBenMod` is
+the gate, recomputed by `_benitoModCheck` only where a depth is written.
+
+One trap in it: the divider must be reached on **every** tick. Put after
+`JSR benitoPulse` it sits inside the branch that only runs when the 128th
+note fires, so it would count pulses rather than milliseconds - 16Hz, still
+tempo dependent, which is the whole fault being removed. `@mod0` is the
+label the pulse countdown skips to.
+
 **This makes Delia's vibrato smoother than Rene's** at low PPQN rather than
 merely equal, which inverts today's situation. That is the right way round:
 Delia is the product and Rene is the tool that demonstrates the engine, so
@@ -760,17 +798,46 @@ SID frequency register. `valBenPBOf0` is already a signed offset in 256ths,
 high byte whole semitones and low byte the fraction, and
 `_benitoPBUpdate` already maintains it per channel.
 
-That leaves one new table: the ratio for a whole number of semitones,
-`2^(n/12)`, about 25 entries to cover a bend range of an octave either way.
-Then
+That leaves the ratio for a whole number of semitones - and **no new table
+is needed for it**, which is the one thing this section had wrong.
+`valBenNFL0`/`valBenNFH0` is already a 32-bit milliHz frequency for every
+one of the 128 notes, and a ratio of two of them is dimensionless. So the
+whole semitones come out of the table the SID already uses, taken against
+**the note the sample was started on** rather than against a root key that
+may since have moved:
 
-    rate = rate_at_note * SemiRatio[whole] * (1 + Fr[frac])
+    rate = rate0 * NF[base + whole] / NF[base] * (1 + Fr[frac])
 
-**two math passes**, which is what makes 200Hz across four channels
-affordable - the constraint that ruled out recomputing from scratch.
+which is `_benitoCalcBFrq`'s own formula. One divide and two multiplies,
+no new table, no bend range limit, and nothing that can divide by zero.
 
-New state, per DAC voice: the note-on rate (32 bit) and the key it was
-computed for. Everything else exists.
+New state, per DAC voice: the note-on rate (24 bits used) and the note it
+was computed for, `$FF` meaning idle. Everything else exists.
+
+**Done, and modelled before building.** Worst case over every sample rate,
+base note and offset in range is 1.13 cents, at 8kHz bent two octaves down
+where the rate register is down to 840; a normal bend is under a tenth of a
+cent. The residue is the 24-bit rate LSB, not the arithmetic.
+
+The model also caught the bug that mattered: `__BEN_LDNOTEFREQ` takes its
+note in `.A` and indexes with `.X`, so it eats the voice - and the voice is
+what the `$D724 + ch*16` offset is built from. Every bent note would have
+written its rate to whichever channel the note number pointed at.
+
+**Vibrato is done too**, and it is three instructions of its own plus a
+scaling, because a swing is an offset in the same 256ths and simply adds to
+the bend. Full wheel is 128 of them, half a semitone, the same 50 cents the
+SID gets - modelled at exactly 50.00 against the SID's 49.22, which is the
+same by ear. The depth is kept as `depth * 260` and the apply shifts
+fifteen, because `127 * 520` does not fit in sixteen bits; 260 is
+`(d << 8) + (d << 2)`, so the controller handler still does no multiply.
+
+One thing to watch on hardware rather than reason about: at 250Hz across
+four voices this writes `$D724-$D726` a thousand times a second, and the
+audio DMA is reading them the whole time. A torn 24-bit write puts a new
+low byte under old high bytes for a few cycles. Vibrato moves the low byte
+far more often than the high ones, so the exposure is small, but if a
+sample channel ever ticks under vibrato this is the first thing to suspect.
 
 The same routine serves all three effects. Bend moves `valBenPBOf0`,
 vibrato adds the LFO's swing to it, and portamento walks a current pitch
@@ -782,10 +849,23 @@ handed to one place.
 1. ~~Velocity and expression into `_benitoSetDACLvl`.~~ **Done** - level is
    volume, velocity and expression multiplied, then split by pan. Verified
    in every combination, up and down.
-2. A live per-channel rate for the DAC, and pitch bend onto it. That is the
-   piece everything else hangs off.
-3. Modulation onto the same rate.
-4. Portamento, SID and DAC together.
+2. ~~A live per-channel rate for the DAC, and pitch bend onto it.~~ **Done**
+   - `_benitoDACRate`, fed by `_benitoDACKeep` at note on. A note started
+   with the wheel already off centre now arrives bent, which is what the SID
+   has always done. Awaiting hardware.
+3. ~~Modulation onto the same rate.~~ **Done** - `_benitoDACSwing` adds to
+   the same offset, so a bend and a vibrato compose without either knowing
+   about the other. Awaiting hardware.
+4. Portamento, SID and DAC together. It arrives as the same offset in the
+   same units, so on the DAC side it is a third source feeding
+   `_benitoDACRate` and nothing else. CC 5 is read as a step size, CC 65 is
+   the switch, and it is tempo locked in tracker style - the author's
+   decision, provisional pending beta feedback.
+
+Drums follow none of the three, on either device. The `PERKEY` test was
+already in both controller handlers and covers both devices, so nothing had
+to be added for it: bending a channel where the note picks the patch would
+bend the choice of drum rather than a pitch.
 
 
 ## Roadmap
