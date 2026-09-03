@@ -80,7 +80,16 @@ SCO_TYP_SET			=	$50
 ;patch advances the cursor every time and never resets it, so
 ;without this the twentieth revision of a filter walks into
 ;whatever lives above.  A DEVICE BEGIN is what reclaims it.
-VAL_SCO_PBNKEND		=	$00060000
+;
+;It stops at $00050000 rather than $00060000 because that is
+;where sandy puts the streaming rings - see VAL_SND_CHNKBAS.
+;They have to be in one 64K bank and this is the bank they are
+;in, so the bank gives up its top 64K to them.
+;
+;It can afford to.  Sample payloads are moving to attic RAM,
+;which is the whole point of the exercise, and what is left
+;here is descriptors measured in tens of bytes.
+VAL_SCO_PBNKEND		=	VAL_SND_CHNKBAS
 
 
 ;Ticks - milliseconds - before an abandoned transaction is
