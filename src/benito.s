@@ -940,6 +940,17 @@ valBenCurCh:
 valBenCurVc:
 	.byte		$00
 
+;And the audio DMA voice, for the same reason.  The note on pushes the
+;voice index before it goes looking for the patch, so the routines it
+;calls in between cannot see it on the stack.
+valBenCurDV:
+	.byte		$00
+
+;And where _benitoDACRate keeps its voice across the two note table
+;lookups, because __BEN_LDNOTEFREQ indexes with .X and so eats it.
+valBenDRVc:
+	.byte		$00
+
 ;The vibrato LFO.  One phase for the whole synth rather than one per
 ;voice - voices wobbling together is both cheaper and the more usual
 ;sound, and it means the quadrant folding below is paid once a pulse
@@ -1246,6 +1257,27 @@ valBenDChn0:
 	.endrepeat
 
 valBenDKey0:
+	.repeat	VAL_BEN_NUMDVCE
+	.byte		$FF
+	.endrepeat
+
+;What a live rate is rebuilt from: the rate the note started on, 24
+;bits of it, and the note it started on.
+;
+;Kept rather than recalculated because _benitoCalcSmpRate works from
+;the patch record, and by the time a bend arrives the record is no
+;longer in hand - a program change may have moved it somewhere else
+;entirely.  Keeping the answer costs twenty bytes and removes the
+;reason sample channels did not follow the bend.
+;
+;$FF in the base note means nothing is sounding on that voice, so a
+;bend arriving between notes has nothing to rebuild.
+valBenDRat0:
+	.repeat	VAL_BEN_NUMDVCE
+	.dword		$00000000
+	.endrepeat
+
+valBenDBas0:
 	.repeat	VAL_BEN_NUMDVCE
 	.byte		$FF
 	.endrepeat
@@ -3107,6 +3139,279 @@ _benitoCalcSmpRate:
 
 
 ;-----------------------------------------------------------
+_benitoDACKeep:
+;-----------------------------------------------------------
+;	Remember what voice valBenCurDV's rate was built from, so a
+;	bend arriving later can rebuild it without the patch record.
+;
+;	Called at note on AFTER _benitoCalcSmpRate, because the
+;	sixteen bit doubling that routine ends with is part of the
+;	number the hardware gets and so part of what a ratio scales.
+;
+;	.X survives.
+
+		PHX
+
+		LDA	valBenCurDV
+		ASL
+		ASL
+		TAY
+
+		LDA	valBenTmp3
+		STA	valBenDRat0, Y
+		LDA	valBenTmp3 + 1
+		STA	valBenDRat0 + 1, Y
+		LDA	valBenTmp3 + 2
+		STA	valBenDRat0 + 2, Y
+
+		LDX	valBenCurDV
+
+		LDA	valBenBuf0 + 1
+		STA	valBenDKey0, X
+		STA	valBenDBas0, X
+
+		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoDACRate:
+;-----------------------------------------------------------
+;	Rebuild audio DMA voice .X's playback rate from the pitch
+;	offset standing on the channel that drives it, and write it
+;	to $D724 - $D726.
+;
+;		rate = rate0 * NF[base + s] / NF[base] * (1 + Fr[f])
+;
+;	rate0 and base were kept at note on by _benitoDACKeep.  The
+;	offset is in 256ths of a semitone, exactly as the SID uses
+;	it: the whole semitones index the note table, so only the
+;	fraction is a multiply, and shifting the offset arithmetically
+;	floors it so the fraction stays positive on a downward bend.
+;
+;	Nothing here reads the patch record.  That is the whole point
+;	- see the comment on valBenDRat0.
+;
+;	.X survives.  valBenTmp0 to valBenTmp3 do not.
+
+		STX	valBenDRVc
+
+		LDA	valBenDBas0, X
+		CMP	#$FF
+		LBEQ	@exit
+
+		STA	valBenTmp1 + 2
+
+		LDY	valBenDChn0, X
+		CPY	#$FF
+		LBEQ	@exit
+
+		TYA
+		ASL
+		TAY
+
+		LDA	valBenPBOf0, Y
+		STA	valBenTmp1
+		LDA	valBenPBOf0 + 1, Y
+		STA	valBenTmp1 + 1
+
+;	Nothing standing on the channel, so the rate is the one the
+;	note started on and no arithmetic is worth doing to arrive
+;	back at it.  This is the usual case for a wheel at centre.
+		ORA	valBenTmp1
+		BNE	@bend0
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+		LDA	valBenDRat0, Y
+		STA	valBenTmp3
+		LDA	valBenDRat0 + 1, Y
+		STA	valBenTmp3 + 1
+		LDA	valBenDRat0 + 2, Y
+		STA	valBenTmp3 + 2
+
+		JMP	@write
+
+@bend0:
+;	Sign extend the whole semitones before adding them to the
+;	base note
+		LDA	#$00
+		BIT	valBenTmp1 + 1
+		BPL	@sext0
+
+		LDA	#$FF
+
+@sext0:
+		STA	valBenTmp1 + 3
+
+		CLC
+		LDA	valBenTmp1 + 2
+		ADC	valBenTmp1 + 1
+		STA	valBenTmp0
+		LDA	#$00
+		ADC	valBenTmp1 + 3
+		STA	valBenTmp0 + 1
+
+;	Clamp to the note table.  A bend wide enough to run off
+;	either end simply stops travelling there, as it does on the
+;	SID.
+		BEQ	@tsthi
+
+		BMI	@clamplo
+
+		LDA	#VAL_BEN_MAXMIDIN
+		STA	valBenTmp0
+
+		BRA	@got0
+
+@clamplo:
+		LDA	#$00
+		STA	valBenTmp0
+
+		BRA	@got0
+
+@tsthi:
+		LDA	valBenTmp0
+		CMP	#(VAL_BEN_MAXMIDIN + 1)
+		BCC	@got0
+
+		LDA	#VAL_BEN_MAXMIDIN
+		STA	valBenTmp0
+
+@got0:
+;	NF[base + s] over NF[base], as the 16.16 window of the 32.32
+;	quotient.  Both are milliHz, so the ratio is dimensionless
+;	and the sample rate never enters into it.
+		LDA	valBenTmp0
+		__BEN_LDNOTEFREQ	valBenTmp0
+
+		LDA	valBenTmp1 + 2
+		__BEN_LDNOTEFREQ	valBenTmp2
+
+;	The macro indexes with .X, so the voice has to come back
+;	before anything below builds a register offset out of it
+		LDX	valBenDRVc
+
+		__BEN_MATH_MEM32_MEM32	valBenTmp0, valBenTmp2
+
+		LDA	$D76A
+		STA	valBenTmp2
+		LDA	$D76B
+		STA	valBenTmp2 + 1
+		LDA	$D76C
+		STA	valBenTmp2 + 2
+		LDA	$D76D
+		STA	valBenTmp2 + 3
+
+;	The fraction of a semitone, folded into the ratio rather than
+;	applied to the rate afterwards - one saturation test instead
+;	of two, and the ratio has the headroom for it.
+		LDY	valBenTmp1
+		BEQ	@rate0
+
+		LDA	valBenFrL0, Y
+		STA	valBenTmp0
+		LDA	valBenFrH0, Y
+		STA	valBenTmp0 + 1
+		LDA	#$00
+		STA	valBenTmp0 + 2
+		STA	valBenTmp0 + 3
+
+		__BEN_MATH_MEM32_MEM32	valBenTmp2, valBenTmp0
+
+;	The table holds the amount ABOVE 1.0, so the product is the
+;	delta on its own - one add rather than a second multiply.
+;	Ratio is 16.16 and the table is 0.16, so the delta as 16.16
+;	is bytes 2 to 5.
+		CLC
+		LDA	valBenTmp2
+		ADC	$D77A
+		STA	valBenTmp2
+		LDA	valBenTmp2 + 1
+		ADC	$D77B
+		STA	valBenTmp2 + 1
+		LDA	valBenTmp2 + 2
+		ADC	$D77C
+		STA	valBenTmp2 + 2
+		LDA	valBenTmp2 + 3
+		ADC	$D77D
+		STA	valBenTmp2 + 3
+
+@rate0:
+		TXA
+		ASL
+		ASL
+		TAY
+
+		LDA	valBenDRat0, Y
+		STA	valBenTmp0
+		LDA	valBenDRat0 + 1, Y
+		STA	valBenTmp0 + 1
+		LDA	valBenDRat0 + 2, Y
+		STA	valBenTmp0 + 2
+		LDA	#$00
+		STA	valBenTmp0 + 3
+
+;	rate0 is an integer and the ratio is 16.16, so the product is
+;	rate * 2^16 - take bytes 2 to 4, and anything above them
+;	means the bend ran off the top.
+		__BEN_MATH_MEM32_MEM32	valBenTmp0, valBenTmp2
+
+		LDA	$D77D
+		ORA	$D77E
+		ORA	$D77F
+		BNE	@sat
+
+		LDA	$D77A
+		STA	valBenTmp3
+		LDA	$D77B
+		STA	valBenTmp3 + 1
+		LDA	$D77C
+		STA	valBenTmp3 + 2
+
+;	Round rather than truncate, for the same reason the note on
+;	rate does: an LSB is worth the most cents when the rate is
+;	small.  Carrying out of byte 2 means it wrapped.
+		LDA	$D779
+		BPL	@write
+
+		INC	valBenTmp3
+		BNE	@write
+		INC	valBenTmp3 + 1
+		BNE	@write
+		INC	valBenTmp3 + 2
+		BNE	@write
+
+@sat:
+		LDA	#$FF
+		STA	valBenTmp3
+		STA	valBenTmp3 + 1
+		STA	valBenTmp3 + 2
+
+@write:
+		TXA
+		ASL
+		ASL
+		ASL
+		ASL
+		TAY
+
+		LDA	valBenTmp3
+		STA	$D724, Y
+		LDA	valBenTmp3 + 1
+		STA	$D725, Y
+		LDA	valBenTmp3 + 2
+		STA	$D726, Y
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
 _benitoNoteOn:
 ;-----------------------------------------------------------
 		LDA	valBenBuf0 + 1
@@ -3132,6 +3437,11 @@ _benitoNoteOn:
 ;	Audio DMA voice, index in .X.  Push it the way the channel
 ;	number used to be pushed - the code below pops it for the
 ;	register offset.
+;
+;	And keep a copy somewhere the routines called in between can
+;	see, because they cannot see the stack.
+		STX	valBenCurDV
+
 		PHX
 
 		LDA	#VAL_BEN_DEV_DAC
@@ -3142,6 +3452,10 @@ _benitoNoteOn:
 ;	Work out the playback rate for this note from the patch's
 ;	root key and native sample rate.
 		JSR	_benitoCalcSmpRate
+
+;	Keep what a live rate will be rebuilt from, before anything
+;	below has a chance to reuse valBenTmp3.
+		JSR	_benitoDACKeep
 
 ;	Build the control byte before touching the hardware, so an
 ;	unsupported patch leaves the channel exactly as it was.
@@ -3276,6 +3590,12 @@ _benitoNoteOn:
 ;	enables it now.  _benitoSetDACLvl preserves .X.
 		TXA
 		JSR	_benitoSetDACLvl
+
+;	A note started with the wheel already off centre arrives
+;	bent, rather than jumping there on the next event - which is
+;	what the SID has always done, at the end of _benitoNoteOn's
+;	own path, and there is no reason for a sample to differ.
+		JSR	_benitoDACRate
 
 ;	And hand it over.  sandyStart primes the ring, points the
 ;	hardware at it and enables the channel last, so there is
@@ -3590,6 +3910,13 @@ _benitoNoteOff:
 ;	has to be left silent and the alarm disarmed as well as
 ;	the channel disabled.  .X is already the channel.
 		JSR	sandyStop
+
+;	Nothing sounding, so a bend arriving before the next note on
+;	has nothing to rebuild and must not write a rate to a voice
+;	that has been stopped.
+		LDA	#$FF
+		STA	valBenDKey0, X
+		STA	valBenDBas0, X
 
 		RTS
 
@@ -5478,9 +5805,9 @@ _benitoPBUpdate:
 		LDA	valBenTmp1 + 1
 		STA	valBenPBOf0 + 1, Y
 
-;	Only the SID voices follow the bend for now - a sample channel
-;	would have to redo its whole rate calculation.  Drums do not
-;	follow it at all, on either device.
+;	Drums do not follow the bend, on either device: the note
+;	picks the patch on a PERKEY channel, so bending it would be
+;	bending the choice of drum rather than a pitch.
 		LDA	valBenChFlg0, X
 		AND	#VAL_BEN_CHFLG_PKEY
 		BNE	@exit
@@ -5488,6 +5815,9 @@ _benitoPBUpdate:
 		TXA
 		JSR	_benitoChanDev
 		BCS	@exit
+
+		CMP	#VAL_BEN_DEV_DAC
+		BEQ	@dac0
 
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
@@ -5514,6 +5844,12 @@ _benitoPBUpdate:
 		JSR	_benitoWrSIDFrq
 
 		JMP	@loop0
+
+@dac0:
+;	One sample voice to a channel, and _benitoChanDev has just
+;	handed it over in .X.  No loop to walk: a DAC channel cannot
+;	be POLY, because there is one ring per audio DMA channel.
+		JSR	_benitoDACRate
 
 @exit:
 		RTS
