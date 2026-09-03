@@ -58,23 +58,30 @@ VAL_REN_KEYHELP		=	$1F
 ;Default tempo of 120bpm in microseconds
 VAL_REN_DEFTEMPO	=	500000
 
-;Where patch payloads are staged, which is now ATTIC RAM.
+;Where patch payloads are staged.
 ;
-;$08000000 is megabyte $80 - the same source megabyte the DMA
-;list has always carried - and there are eight of them, so the
-;ceiling goes from 256K of main memory to 8M.
+;BACK IN MAIN MEMORY, for now.  This was moved to attic RAM at
+;$08000000 and had to come back: with the payloads up there
+;every SID patch went silent, while samples - which are fetched
+;by DMA rather than by the CPU - carried on.
 ;
-;Nothing here had to learn a new trick for it.  felicity and
-;scott both already wrote payload bytes through 32 bit
-;indirects, NOP + STA (ptr),Z, because $00020000 was beyond
-;16 bit reach anyway; benitoAcceptPBPage already read them
-;back the same way.  Only the starting value changed.
+;That split is the evidence.  A voice patch is COPIED out of
+;the staging area by benitoAcceptPBPage, using the CPU's 32 bit
+;indirect (NOP + LDA (ptr),Z).  A sample is never copied by the
+;CPU at all; sandy hands its address to the DMA.  So the thing
+;that broke is exactly the thing only the CPU does, and the
+;working theory is that a CPU 32 bit indirect does not read
+;back attic RAM the way a DMA does.
 ;
-;The audio DMA still cannot see any of this - its address
-;registers are 24 bit and always were.  That is what sandy is
-;for: the sample is copied down into a ring in bank 1 that the
-;DMA can reach, and the DMA never learns where it came from.
-VAL_REN_PBNKSTRT	=	$08000000
+;That wants establishing on its own, with a test that writes a
+;known pattern and reads it back, rather than by moving a whole
+;patch bank and seeing what stops making a noise.  Until then
+;the payloads live where they have always lived.
+;
+;The audio DMA cannot see attic either - its address registers
+;are 24 bit and always were.  That is what sandy is for, and
+;none of it depends on where the staging area is.
+VAL_REN_PBNKSTRT	=	$00020000
 
 
 	.macro	.defPStr Arg

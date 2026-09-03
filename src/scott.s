@@ -81,14 +81,14 @@ SCO_TYP_SET			=	$50
 ;without this the twentieth revision of a filter walks into
 ;whatever lives above.  A DEVICE BEGIN is what reclaims it.
 ;
-;Eight megabytes, because the payloads live in attic RAM now -
-;see VAL_REN_PBNKSTRT.  Attic is $08000000 to $087FFFFF.
+;The full 256K of main memory, matching VAL_REN_PBNKSTRT.
 ;
-;This was 256K of main memory, and briefly 192K when the rings
-;were carved out of it before the payloads had actually left.
-;The rings ended up in bank 1 instead and the payloads ended
-;up here, so both of those numbers are history.
-VAL_SCO_PBNKEND		=	$08800000
+;It was briefly 8M with the payloads in attic RAM, and briefly
+;192K when the rings were carved out of main memory before the
+;payloads had left it.  Both reverted: the rings went to bank 1
+;where they cost this nothing, and attic turned out to need
+;more than a change of address.
+VAL_SCO_PBNKEND		=	$00060000
 
 
 ;Ticks - milliseconds - before an abandoned transaction is
