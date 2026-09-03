@@ -466,22 +466,39 @@ has several and the note may be on any of them.
 ### Staging layout - alignment and loop expansion
 
 Two changes that belong together: both decide where a sample sits in the
-staging area, and both are the loaders' job rather than `sandy`'s.
+staging area, and **both are the loaders' job** - `felicity` for the disk
+route and `scott` for SysEx - rather than `sandy`'s. `sandy` should be able
+to assume it, not arrange it.
 
-**Align each sample to a `$1000` boundary.** 64K is a multiple of 4K, so an
-aligned chunk-sized read can never cross a bank boundary - which removes the
-question of whether an F018 job carries into the next bank or wraps inside
-the current one, rather than having to answer it. Samples over 64KB cross
-bank boundaries constantly, so it stops being theoretical. It does not cover
-the read after a loop rewind, which starts at `lpsrc` and is unaligned.
+**Align each sample to a ring chunk boundary.** `SIZ_SND_CHUNK`, not a
+literal `$1000`: the chunk size is one of the Rene knobs, so writing the
+number down here would hard-code a configuration into the loaders.
+
+64K is a multiple of 4K, so an aligned chunk-sized read can never cross a
+bank boundary - which removes the question of whether an F018 job carries
+into the next bank or wraps inside the current one, rather than having to
+answer it. Samples over 64KB cross bank boundaries constantly, so it stops
+being theoretical. It does not cover the read after a loop rewind, which
+starts at `lpsrc` and is unaligned.
+
+**A bank does not have to know the target's chunk size.** Align and expand
+to the LARGEST chunk any configuration uses, and every smaller one is
+satisfied for free - alignment to 4K is alignment to 1K, and a loop expanded
+to fill 4K more than fills 1K. So this stays a property of the file rather
+than becoming a compatibility matrix.
 
 **Expand a short loop up to at least a chunk.** Not small SAMPLES - one
-under `$2000` is already resident, copied once, played by the hardware and
+under a ring is already resident, copied once, played by the hardware and
 optimal as it stands. It is short LOOPS on long samples that cost: a
 sustained instrument with a brief sustain loop streams, and every refill
 runs the doubling path at about nine jobs. Store the loop repeated until it
 reaches a chunk and multiply `llen` to match, and each refill becomes one.
 The audio is identical - a loop is a loop however many copies are kept.
+
+`_sandyDouble` stays either way. It is what covers a loop the loader did not
+expand - a bank built by an older tool, or one whose loop has data after it -
+and it was model-checked byte for byte against the ideal stream for lengths
+1 to 599. Expansion makes it rare, not unnecessary.
 
 Straightforward only when the loop runs to the end of the sample, the Amiga
 convention. A loop with data after it would have to be inserted rather than
@@ -503,6 +520,58 @@ The cost of both is padding, which is nothing once payloads are in attic.
    moves 4K at a time - is the fix if it proves slow enough to matter.
 5. `sandyShow` is now dead code - the routine survives, nothing calls it.
    Remove it or make it a proper panel.
+
+### Open question: does `$D720` read back?
+
+**To be settled on hardware, and the docs are wrong until it is.**
+
+`0b89ed1` removed the F5 MODE column's read of `$D720` bit 7, on the
+grounds that "the register does not read back what is written -
+`_benitoInitDACs` writes `$08` and it reads 4". That reasoning does not
+stand up. The two readings are from different moments: the `4 0 0 4` came
+from the CTL column *after* notes had played, so after `sandyStart` and
+`sandyStop` had both written the register, and **while the register-offset
+bug was still live** and scattering control bytes into `$D722`-`$D726`. One
+anomaly, taken through a machine that was corrupting those very registers,
+was generalised into a property of the core.
+
+The evidence the other way is much stronger. The fork's own meter,
+[_OLD/AnotherWorld/rene.s:2659-2675](_OLD/AnotherWorld/rene.s#L2659-L2675),
+reads `$D720,Y` at a correct `ch*16` offset and branches on bit 6 then bit 7
+to choose between `!`, `.`, `'` and `-`. That cannot have been useful unless
+EN and LOOP read back, and the author reports it was.
+
+The test needs no code: `m d720` on the COM4 debugger straight after boot,
+before any note. Nothing between `_benitoInitDACs` and there touches those
+four registers, so `$D720`/`$D730`/`$D740`/`$D750` should all read `08`.
+
+If they do:
+
+- Revert the MODE column to the hardware bit.
+- Fix the false comments in [sandy.s:1878](src/sandy.s#L1878) and the one
+  `0b89ed1` left in `delia.s`. They will cost somebody an hour otherwise.
+- [sandy.s:567](src/sandy.s#L567)'s read-modify-write is then **correct as
+  written** - it does preserve the bit depth, exactly as its comment claims.
+
+If they read `04`, then bit 3 is doing something on write, bit 2 is status,
+and that is worth establishing properly rather than by inference.
+
+### Open question: the STOP flag
+
+Related, and the author has already tried it: setting `VAL_BEN_ADCTL_STOP`
+and then changing the address before clearing it again does **not** appear
+to stall the channel. The suspicion is that it is only consulted when the
+next sample is fetched, which would make it useless as a fence.
+
+Not urgent - testing came back clear and nothing currently needs it. Worth
+retrying only if the torn rate write ever ticks audibly, and even then STOP
+is the wrong tool: halting a channel to write `$D724-$D726` puts a gap in
+the audio, which is worse than a torn low byte. The cheap fix there is to
+skip the write when the rate has not changed.
+
+Retest it after the readback question is settled, because a
+read-modify-write on a register that does not read back would explain the
+result without the core being at fault at all.
 6. ~~Exercise a 16-bit patch, looping and not.~~ **Done** - one-shot and
    looping, both at 44.1kHz, loop offset and length landing where asked.
    That was the last path the samples-versus-bytes doubling had never run on.
