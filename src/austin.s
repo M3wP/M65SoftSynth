@@ -58,7 +58,23 @@ VAL_REN_KEYHELP		=	$1F
 ;Default tempo of 120bpm in microseconds
 VAL_REN_DEFTEMPO	=	500000
 
-VAL_REN_PBNKSTRT	=	$00020000
+;Where patch payloads are staged, which is now ATTIC RAM.
+;
+;$08000000 is megabyte $80 - the same source megabyte the DMA
+;list has always carried - and there are eight of them, so the
+;ceiling goes from 256K of main memory to 8M.
+;
+;Nothing here had to learn a new trick for it.  felicity and
+;scott both already wrote payload bytes through 32 bit
+;indirects, NOP + STA (ptr),Z, because $00020000 was beyond
+;16 bit reach anyway; benitoAcceptPBPage already read them
+;back the same way.  Only the starting value changed.
+;
+;The audio DMA still cannot see any of this - its address
+;registers are 24 bit and always were.  That is what sandy is
+;for: the sample is copied down into a ring in bank 1 that the
+;DMA can reach, and the DMA never learns where it came from.
+VAL_REN_PBNKSTRT	=	$08000000
 
 
 	.macro	.defPStr Arg

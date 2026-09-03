@@ -278,7 +278,7 @@ ptrBenitoPBDes16=	$94
 		type	.byte
 		core	.tag	BEN_SPCH_CORE
 		ssiz	.word
-		psmp	.res	3
+		psmp	.res	4
 	.endstruct
 
 
@@ -1487,8 +1487,16 @@ benitoAcceptPBPage:
 		STA	ptrBenitoB32 + 2
 		STA	(ptrBenitoA32), Z
 
-		LDA	#$00
+;	The fourth byte is the whole point.  psmp used to be three
+;	bytes because the audio DMA could only address 24 bits and
+;	there was no sense holding what it could not use.  It does
+;	not address the sample at all now - sandy copies the sample
+;	down to a ring the DMA CAN see - so this can name attic RAM
+;	at $08000000, which is where the payload now lives.
+		INZ
+		LDA	ptrBenitoPBDat32 + 3
 		STA	ptrBenitoB32 + 3
+		STA	(ptrBenitoA32), Z
 
 		LDY	#BEN_PBHD_DESC::sizeBE + 1
 
@@ -2921,7 +2929,8 @@ _benitoNoteOn:
 		INY
 		LDA	(ptrBenitoA32 + 2), Y
 		STA	valSndPSrc + 2
-		LDA	#$00
+		INY
+		LDA	(ptrBenitoA32 + 2), Y
 		STA	valSndPSrc + 3
 
 ;	ssiz is a word, and that word is the cap this whole

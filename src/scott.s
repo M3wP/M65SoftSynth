@@ -81,14 +81,14 @@ SCO_TYP_SET			=	$50
 ;without this the twentieth revision of a filter walks into
 ;whatever lives above.  A DEVICE BEGIN is what reclaims it.
 ;
-;The full 256K again.  It briefly stopped at $00050000 to make
-;room for sandy's rings, on the reasoning that sample payloads
-;were moving to attic RAM and the bank would not need the
-;space.  True eventually, false right now - the payloads have
-;not moved, and 192K is not enough for a real drum kit.
+;Eight megabytes, because the payloads live in attic RAM now -
+;see VAL_REN_PBNKSTRT.  Attic is $08000000 to $087FFFFF.
 ;
-;The rings live in bank 1 instead, which costs this nothing.
-VAL_SCO_PBNKEND		=	$00060000
+;This was 256K of main memory, and briefly 192K when the rings
+;were carved out of it before the payloads had actually left.
+;The rings ended up in bank 1 instead and the payloads ended
+;up here, so both of those numbers are history.
+VAL_SCO_PBNKEND		=	$08800000
 
 
 ;Ticks - milliseconds - before an abandoned transaction is
