@@ -629,6 +629,37 @@ Both of those readings are provisional. The whole clock table is to be
 revisited once there is beta feedback to revisit it with, and none of it is
 hard to change: it is which counter a step hangs off.
 
+### What Rene is actually for
+
+Rene began as a game-music player. Its ancestor is the AnotherWorld branch,
+where the Amiga game's simple non-standard MOD routines were extracted and
+converted to MIDI, and the intent has always been a MEGA65 SMF player that
+other applications embed.
+
+That sets its requirements, and they are not Delia's:
+
+- **PPQN will be low.** 24 or 48, to keep CPU down. At 24 PPQN and 120bpm
+  `benitoPulse` runs at 48Hz - coarser than the 96Hz quoted elsewhere here.
+- **Sample rates will be low.** 11kHz is the expectation.
+- **Cheap beats smooth.** Grit is where game music goes anyway. Do not add
+  per-tick work to Rene to make something prettier.
+
+So the LFO decoupling below leaves Rene exactly as it is, deliberately, and
+that is not a compromise - it is the requirement.
+
+**And it reframes what `sandy` was for.** Large samples are the visible half.
+The other half is the **chip memory footprint**: streaming from attic means a
+game embedding this engine does not surrender 256K of main memory to its
+music. That is what makes the engine viable in an application rather than as
+a program in its own right.
+
+Which raises a follow-up worth doing for that audience: **the ring size
+should be a build constant.** `$1000` halves are sized for 44.1kHz 16-bit,
+where they buy a 46ms deadline. At 11kHz 8-bit a chunk lasts **372ms** -
+roughly eight times more headroom than anyone needs - and the four rings are
+holding 32K of bank 1 that an embedding application would rather have.
+`$400` halves would still leave 93ms at 11kHz and cost 8K instead of 32K.
+
 ### Decouple the LFO from the pulse - Delia's vibrato is chunky
 
 Vibrato in Delia steps at the 128th note, which is 66Hz at 125bpm and 32Hz
