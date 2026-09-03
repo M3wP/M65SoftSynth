@@ -671,6 +671,35 @@ Making `SIZ_SND_CHUNK` a build constant is still worth doing for an embedding
 application that knows it will never exceed 11kHz and wants the 24K back. It
 is a knob, not a default.
 
+### Rene should be configurable
+
+If applications are to embed it, they need to trim what they do not use.
+There are five build switches today - `DEF_RENE_USEMINI`, `DEF_RENE_IRQDBG`,
+`DEF_DELIA_USEDHCP`, `DEF_NIG_FLIPSVC`, `DEF_SND_USEALARM` - and they exist
+because somebody needed each one, not as a policy.
+
+Worth turning into one: a game embedding this wants to pay for what it plays
+and nothing else.
+
+Candidates, from what the code actually separates cleanly:
+
+| knob | why an embedder wants it |
+|---|---|
+| `SIZ_SND_CHUNK` | 4K is the sweet spot up to ~11kHz, but a player that never exceeds that can take the 24K back |
+| sample support at all | a game with no sample patches should not carry `sandy` or the rings |
+| the display | Rene draws every pass; an embedded player wants none of it and the CPU back |
+| the disk loader | a game that links its bank in does not need `bigglesworth`/`minime` |
+| number of DAC channels | four rings is 32K; two is 16K |
+| number of SID chips | not every machine or every score wants four |
+
+The display one is the least obvious and possibly the largest: it is
+unconditional work on a path that runs constantly, where an embedded player
+wants the frame back for the game.
+
+None of this is urgent and none of it is hard - it is `.if` around things
+that are already separate modules. The value is that it makes "use the engine
+in an application" a supported thing rather than a fork.
+
 ### Decouple the LFO from the pulse - Delia's vibrato is chunky
 
 Vibrato in Delia steps at the 128th note, which is 66Hz at 125bpm and 32Hz
