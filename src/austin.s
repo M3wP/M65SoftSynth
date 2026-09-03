@@ -58,30 +58,31 @@ VAL_REN_KEYHELP		=	$1F
 ;Default tempo of 120bpm in microseconds
 VAL_REN_DEFTEMPO	=	500000
 
-;Where patch payloads are staged.
+;Where patch payloads are staged: ATTIC RAM.
 ;
-;BACK IN MAIN MEMORY, for now.  This was moved to attic RAM at
-;$08000000 and had to come back: with the payloads up there
-;every SID patch went silent, while samples - which are fetched
-;by DMA rather than by the CPU - carried on.
+;$08000000 is megabyte $80 - the same source megabyte sandy's
+;DMA list has carried since it was extracted - and there are
+;eight of them, so the ceiling goes from 256K to 8M.
 ;
-;That split is the evidence.  A voice patch is COPIED out of
-;the staging area by benitoAcceptPBPage, using the CPU's 32 bit
-;indirect (NOP + LDA (ptr),Z).  A sample is never copied by the
-;CPU at all; sandy hands its address to the DMA.  So the thing
-;that broke is exactly the thing only the CPU does, and the
-;working theory is that a CPU 32 bit indirect does not read
-;back attic RAM the way a DMA does.
+;This was tried once before and reverted, because every SID
+;patch went silent while samples carried on.  The theory then
+;was that a CPU 32 bit indirect cannot read attic back the way
+;a DMA can, since voice patches are copied out by the CPU and
+;samples are fetched by the DMA.  Wrong, and a good lesson in
+;how well a false theory can fit: the reads were fine.
 ;
-;That wants establishing on its own, with a test that writes a
-;known pattern and reads it back, rather than by moving a whole
-;patch bank and seeing what stops making a noise.  Until then
-;the payloads live where they have always lived.
+;A voice patch keeps LIVE POINTERS into the staging area for
+;its wave and pulse tables - wtbl and ptbl - and those were
+;three bytes with the fourth forced to zero, exactly as psmp
+;used to be.  A table at $08xxxxxx came back as $00xxxxxx,
+;which is main memory and whatever is lying in it.  Not a
+;failure to read attic; a failure to ask for it.
 ;
-;The audio DMA cannot see attic either - its address registers
-;are 24 bit and always were.  That is what sandy is for, and
-;none of it depends on where the staging area is.
-VAL_REN_PBNKSTRT	=	$00020000
+;The audio DMA still cannot see any of this - its address
+;registers are 24 bit and always were.  That is what sandy is
+;for: the sample is copied down into a ring in bank 1 that the
+;DMA can reach, and the DMA never learns where it came from.
+VAL_REN_PBNKSTRT	=	$08000000
 
 
 	.macro	.defPStr Arg

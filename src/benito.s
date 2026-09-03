@@ -275,9 +275,9 @@ ptrBenitoPBDes16=	$94
 		type	.byte
 		core	.tag	BEN_VPCH_CORE
 		wsiz	.byte
-		wtbl	.res	3
+		wtbl	.res	4
 		psiz	.byte
-		ptbl	.res	3
+		ptbl	.res	4
 	.endstruct				;23
 
 
@@ -1864,6 +1864,12 @@ benitoAcceptPBPage:
 		LDA	ptrBenitoPBDat32 + 2
 		STA	(ptrBenitoA32), Z
 
+;	The fourth byte, without which a table staged in attic RAM
+;	is read back from main memory with its top byte missing.
+		INZ
+		LDA	ptrBenitoPBDat32 + 3
+		STA	(ptrBenitoA32), Z
+
 		LDY	#BEN_PBHD_DESC::sizeBE + 1
 
 		CLC
@@ -2437,7 +2443,14 @@ _benitoProcPWav:
 		INY
 		LDA	(ptrBenitoA32 + 2), Y
 		STA	ptrBenitoB32 + 2
-		LDA	#$00
+
+;	The top byte, not a forced zero.  Forcing it was harmless
+;	while every table lived below $01000000 and fatal the
+;	moment one did not - a table at $08xxxxxx read back as
+;	$00xxxxxx, which is main memory and whatever happens to be
+;	in it.
+		INY
+		LDA	(ptrBenitoA32 + 2), Y
 		STA	ptrBenitoB32 + 3
 
 		LDA	valBenVWti0, X
@@ -2639,7 +2652,14 @@ _benitoProcPPls:
 		INY
 		LDA	(ptrBenitoA32 + 2), Y
 		STA	ptrBenitoB32 + 2
-		LDA	#$00
+
+;	The top byte, not a forced zero.  Forcing it was harmless
+;	while every table lived below $01000000 and fatal the
+;	moment one did not - a table at $08xxxxxx read back as
+;	$00xxxxxx, which is main memory and whatever happens to be
+;	in it.
+		INY
+		LDA	(ptrBenitoA32 + 2), Y
 		STA	ptrBenitoB32 + 3
 
 		LDA	valBenVPli0, X
