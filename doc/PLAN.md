@@ -615,10 +615,48 @@ Both of those readings are provisional. The whole clock table is to be
 revisited once there is beta feedback to revisit it with, and none of it is
 hard to change: it is which counter a step hangs off.
 
+### A live DAC rate: the design
+
+Read out of what is already there, so most of it is reuse.
+
+`_benitoCalcSmpRate` is three math-unit passes:
+
+    R0    = srate * K                 depends only on the PATCH
+    ratio = NF[note] / NF[key]        depends on the note
+    rate  = R0 * ratio
+
+Pass 1 never changes while a note sounds, so **store the note-on rate per
+voice** and a live update becomes a scaling of it rather than a recompute.
+
+The SID bend path already carries the other half. `valBenFrL0`/`valBenFrH0`
+is a table of the amount **above 1.0** for each 256th of a semitone - which
+is dimensionless, so it applies to a sample rate exactly as it applies to a
+SID frequency register. `valBenPBOf0` is already a signed offset in 256ths,
+high byte whole semitones and low byte the fraction, and
+`_benitoPBUpdate` already maintains it per channel.
+
+That leaves one new table: the ratio for a whole number of semitones,
+`2^(n/12)`, about 25 entries to cover a bend range of an octave either way.
+Then
+
+    rate = rate_at_note * SemiRatio[whole] * (1 + Fr[frac])
+
+**two math passes**, which is what makes 200Hz across four channels
+affordable - the constraint that ruled out recomputing from scratch.
+
+New state, per DAC voice: the note-on rate (32 bit) and the key it was
+computed for. Everything else exists.
+
+The same routine serves all three effects. Bend moves `valBenPBOf0`,
+vibrato adds the LFO's swing to it, and portamento walks a current pitch
+toward a target - all of them end as an offset in 256ths of a semitone
+handed to one place.
+
 ### Order
 
-1. Velocity and expression into `_benitoSetDACLvl`. Self-contained, audible,
-   and needs no new machinery.
+1. ~~Velocity and expression into `_benitoSetDACLvl`.~~ **Done** - level is
+   volume, velocity and expression multiplied, then split by pan. Verified
+   in every combination, up and down.
 2. A live per-channel rate for the DAC, and pitch bend onto it. That is the
    piece everything else hangs off.
 3. Modulation onto the same rate.
