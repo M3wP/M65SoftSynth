@@ -216,10 +216,15 @@ valDelChnD:
 VAL_DEL_CHNHDR		=	$02
 VAL_DEL_CHNTOP		=	$04
 
-VAL_DEL_CHNCCH		=	$01
-VAL_DEL_CHNCDV		=	$05
+;numConvPRTINT always writes FIVE characters - it pads with
+;spaces rather than skipping - so every numeric field is five
+;wide and whatever follows must start at least five later.
+;Laid out four apart, "   13" lost its last digit to the mode
+;beside it and every DAC row read 1.
+VAL_DEL_CHNCCH		=	$00
+VAL_DEL_CHNCDV		=	$06
 VAL_DEL_CHNCVC		=	$0A
-VAL_DEL_CHNCEX		=	$0E
+VAL_DEL_CHNCEX		=	$10
 
 ;How often the channel page may redraw, in milliseconds.
 ;
@@ -231,11 +236,11 @@ VAL_DEL_CHNCEX		=	$0E
 VAL_DEL_CHNRATE		=	100
 
 VAL_DEL_RNGCOL		=	$22
-VAL_DEL_RNGCDA		=	$23
-VAL_DEL_RNGCMD		=	$27
-VAL_DEL_RNGCHF		=	$2E
+VAL_DEL_RNGCDA		=	$22
+VAL_DEL_RNGCMD		=	$28
+VAL_DEL_RNGCHF		=	$2D
 VAL_DEL_RNGCFL		=	$33
-VAL_DEL_RNGCUN		=	$3C
+VAL_DEL_RNGCUN		=	$3A
 
 ;Scratch for the subtraction.  Not shared with anything - it is
 ;written from the main loop with interrupts off and read one
@@ -340,10 +345,12 @@ strDelCK:
 strDelUp2:
 	.defPStr	"UPTIME/LOST"
 
+;The labels sit over five wide, right aligned number fields,
+;so they are right aligned too - see VAL_DEL_CHNCCH.
 strDelChanHd:
-	.defPStr	"CH  DEV  VCE  EXP"
+	.defPStr	"   CH DEV   VCE   EXP"
 strDelRingHd:
-	.defPStr	"DAC  MODE   HALF  FILLS     UNDER"
+	.defPStr	"  DAC MODE  HALF FILLS  UNDER"
 
 strDelDevSID:
 	.defPStr	"SID"

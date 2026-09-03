@@ -587,6 +587,30 @@ sandyPoll:
 ;	alarm has fired.  The play pointer cannot lie and the
 ;	alarm might, and four sixteen bit compares is a trivial
 ;	price for not depending on it.
+;
+;	INTERRUPTS OFF across the whole of it, and not for the
+;	usual reason.
+;
+;	benitoEvent runs in deliaIRQ - delia.s says as much, "the
+;	only place benitoEvent is ever called" - and Rene's
+;	handleEvent runs in plyrIRQ.  So a note on calls sandyStart
+;	from INSIDE the interrupt while this is running outside it,
+;	and the two share a DMA list, two zero page pointers and
+;	the want/take scratch.  A note arriving mid refill rewrote
+;	the request under this one, which then fired with somebody
+;	else's source or length.
+;
+;	A refill is one 4K DMA in the normal case, a few hundred
+;	microseconds, well inside a tick.  A sample whose loop is
+;	far shorter than a chunk is the bad case, because the fill
+;	goes round once per loop, and that wants a staging buffer
+;	rather than a longer mask - see the note in _sandyFill.
+;
+;	PHP/PLP rather than SEI/CLI: a caller who already had them
+;	off gets them back off.
+
+		PHP
+		SEI
 
 		PHX
 		PHY
@@ -608,6 +632,8 @@ sandyPoll:
 		PLZ
 		PLY
 		PLX
+
+		PLP
 
 		RTS
 
@@ -719,12 +745,20 @@ _sandyFill:
 		PHY
 		PHZ
 
+;	The half to fill is in .A and MUST be saved before anything
+;	else touches the accumulator.  It was not, and the clear
+;	below stood between them: half 1 was never written once,
+;	so it played whatever sandyInit left there - silence - and
+;	every refill rewrote half 0.  Sample, silence, sample,
+;	silence, which does not sound like a half filled ring, it
+;	sounds like the sample not playing.
+		PHA
+
 ;	Whatever the ring held as one piece, it does not any more.
 		LDA	#$00
 		STA	flgSndWhole0, X
 
 ;	Destination is the ring base plus the half.
-		PHA
 
 		JSR	_sandyRingBase
 
@@ -772,7 +806,23 @@ _sandyFill:
 @empty0:
 ;	The source is exhausted.  A looping sample goes back to
 ;	its loop point and keeps giving; a one shot one does not.
+;	A loop of no length would rewind to an empty run, find it
+;	empty, and rewind again for ever.  benito only sets the
+;	loop bit when llen is non zero so this should not arise -
+;	but "should not" and "cannot" are different things, and the
+;	difference here is a locked machine.
 		LDA	flgSndLoop0, X
+		BEQ	@silence0
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+		LDA	valSndLpLen0, Y
+		ORA	valSndLpLen0 + 1, Y
+		ORA	valSndLpLen0 + 2, Y
+		ORA	valSndLpLen0 + 3, Y
 		BEQ	@silence0
 
 		JSR	_sandyRewind
