@@ -2961,6 +2961,37 @@ _benitoNoteOn:
 		STA	valSndPLLen + 2
 		STA	valSndPLLen + 3
 
+;	lstrt and llen are counted in SAMPLES.  The audio DMA and
+;	the ring both work in BYTES, and sixteen bit data is two
+;	bytes to the sample - the same doubling _benitoCalcSmpRate
+;	already applies to the rate, and for the same reason.
+;
+;	Nothing did this before, here or on the old direct path,
+;	which added lstrt straight onto a byte address.  So a
+;	SIXTEEN BIT looping patch has been looping over half its
+;	intended region since long before any of this - inaudible
+;	on the eight bit material everything has been tested with,
+;	because there samples and bytes are the same thing.
+;
+;	It also removes the parity hazard rather than guarding it:
+;	a whole number of samples is always a whole number of
+;	frames, so a rewind can never shift the byte alignment.
+		LDA	valBenSmpCtl
+		AND	#VAL_BEN_ADCTL_BITS
+		CMP	#VAL_BEN_ADCTL_16BIT
+		BNE	@snd80
+
+		ASL	valSndPLStrt
+		ROL	valSndPLStrt + 1
+		ROL	valSndPLStrt + 2
+		ROL	valSndPLStrt + 3
+
+		ASL	valSndPLLen
+		ROL	valSndPLLen + 1
+		ROL	valSndPLLen + 2
+		ROL	valSndPLLen + 3
+
+@snd80:
 		LDA	valBenSmpCtl
 		STA	valSndPCtl
 
