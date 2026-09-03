@@ -38,3 +38,8 @@ __pycache__/
 # Free Pascal build artefacts that land beside the source.
 /tools/insdesigner/*.o
 /tools/insdesigner/*.ppu
+
+# Test material that is not ours to redistribute.  Untracked is not
+# enough - a git add -A would have swept these in.
+/test/children/
+/test/huge1/

@@ -452,14 +452,46 @@ The gate is built from the voices, because `valBenVChn0` says which channel
 owns a voice and nothing says which voices a channel owns - a POLY channel
 has several and the note may be on any of them.
 
+### Staging layout - alignment and loop expansion
+
+Two changes that belong together: both decide where a sample sits in the
+staging area, and both are the loaders' job rather than `sandy`'s.
+
+**Align each sample to a `$1000` boundary.** 64K is a multiple of 4K, so an
+aligned chunk-sized read can never cross a bank boundary - which removes the
+question of whether an F018 job carries into the next bank or wraps inside
+the current one, rather than having to answer it. Samples over 64KB cross
+bank boundaries constantly, so it stops being theoretical. It does not cover
+the read after a loop rewind, which starts at `lpsrc` and is unaligned.
+
+**Expand a short loop up to at least a chunk.** Not small SAMPLES - one
+under `$2000` is already resident, copied once, played by the hardware and
+optimal as it stands. It is short LOOPS on long samples that cost: a
+sustained instrument with a brief sustain loop streams, and every refill
+runs the doubling path at about nine jobs. Store the loop repeated until it
+reaches a chunk and multiply `llen` to match, and each refill becomes one.
+The audio is identical - a loop is a loop however many copies are kept.
+
+Straightforward only when the loop runs to the end of the sample, the Amiga
+convention. A loop with data after it would have to be inserted rather than
+appended.
+
+The cost of both is padding, which is nothing once payloads are in attic.
+
 ### Still to do
 
 1. Establish attic access with a deliberate test, then move payloads.
-2. The append rule and a 32-bit length, for samples over 64KB.
-3. Take `sandyShow`'s four debug rows out of Rene's main loop, or make them
+   `test/huge1` is 317,176 bytes in one sample and exceeds the whole 256K
+   main-memory staging area, so it cannot load until this is done.
+2. ~~The append rule and a 32-bit length, for samples over 64KB.~~ **Done** -
+   `ssiz` is a dword, consecutive page 1 records add up, and `mkbank.py` and
+   InsDesigner both split. Verified on a 317,176 byte 44.1kHz 16-bit sample.
+3. Alignment and loop expansion, above.
+4. Take `sandyShow`'s four debug rows out of Rene's main loop, or make them
    a proper panel.
-4. Exercise a 16-bit patch, looping and not.
-5. `doc/STRUCTURE.md` and `doc/DEVICEMAP.md`: the ring design, the memory
+5. Exercise a 16-bit patch, looping and not. `test/huge1` is 16-bit and is
+   the first material that would.
+6. `doc/STRUCTURE.md` and `doc/DEVICEMAP.md`: the ring design, the memory
    map, and the samples-versus-bytes distinction.
 
 ## Roadmap
