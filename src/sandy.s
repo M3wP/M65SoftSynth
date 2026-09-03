@@ -991,14 +991,25 @@ _sandyFill:
 ;	Pad the rest of the half with silence and arrange for the
 ;	channel to stop once the player has been through it.
 ;
-;	The drain is set to the OTHER half deliberately.  Silence
-;	may begin part way through this one, and there is still
-;	real audio in front of it, so stopping on entry to this
-;	half would cut the end off the sample.  Stopping when the
-;	player leaves it costs at most one chunk of silence, and
-;	silence is not audible.
+;	The drain is set to the half the player is in NOW, so it
+;	stops when the player comes back round to it - by which
+;	time it has been through the tail and the silence after it.
+;	Stopping on entry to the half being padded would cut the
+;	end off the sample, because there is still real audio in
+;	front of the silence.
+;
+;	ONLY IF IT IS NOT ALREADY SET.  Every refill after the data
+;	runs out pads more silence and used to re-arm the drain to
+;	the current half - so the test compared an old drain
+;	against a new half, never matched, and the channel circled
+;	the ring playing silence for ever while every counter said
+;	it was fine.
 		LDA	valSndSil0, X
 		JSR	_sandyPad
+
+		LDA	valSndDrain0, X
+		CMP	#VAL_SND_NODRAIN
+		BNE	@out0
 
 		LDA	valSndHalf0, X
 		STA	valSndDrain0, X
@@ -1177,10 +1188,17 @@ _sandyUnder:
 ;	since the last poll.  .X is the channel and .Y the register
 ;	offset.
 ;
-;	The subtraction is modulo 65536, which is the right
-;	arithmetic for a pointer that wraps - a ring end crossing
-;	comes out as the small forward step it really is rather
-;	than as a huge backward one.
+;	The subtraction is modulo the RING, not modulo 65536, and
+;	that distinction is the whole routine.
+;
+;	It was 65536, on the reasoning that a wrap comes out as the
+;	small forward step it really is.  True of a pointer that
+;	wraps at 65536.  This one wraps at $2000, so every single
+;	ring wrap read as a jump of $E001 and counted an underrun -
+;	about ten a second at 44.1kHz, climbing steadily, on a
+;	channel doing nothing wrong at all.
+;
+;	Masking to the ring size gives the real distance travelled.
 
 		PHY
 
@@ -1204,6 +1222,7 @@ _sandyUnder:
 
 ;	Under a chunk is the normal case and by far the common one.
 		LDA	valSndTmp0 + 1
+		AND	#>(VAL_SND_RING - 1)
 		CMP	#>SIZ_SND_CHUNK
 		BCC	@out0
 
