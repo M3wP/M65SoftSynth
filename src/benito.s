@@ -959,6 +959,16 @@ valBenLFOV0:
 valBenLFOS0:
 	.byte		$00
 
+;Non zero while ANY channel has its mod wheel off zero.  Recomputed by
+;_benitoModCheck wherever a depth is written, which is the wheel and the
+;two places that force it back down - never on a tick.
+;
+;benitoModulate walks twelve voices and asks each one's channel for its
+;depth, so the usual case of a synth with no modulation on it was paying
+;twelve channel lookups a call for the answer "no".  Now it pays a load.
+flgBenMod:
+	.byte		$00
+
 ;Fraction of a semitone as a frequency ratio:
 ;
 ;	valBenFrT0[f] = round((2^(f/3072) - 1) * 65536)
@@ -1340,10 +1350,15 @@ benitoEvent:
 ;-----------------------------------------------------------
 benitoPulse:
 ;-----------------------------------------------------------
-;	One LFO for the whole synth, so it steps once here rather
-;	than once per voice
-		JSR	_benitoStepLFO
-
+;	The LFO used to step at the top of this and the vibrato used
+;	to be applied inside the loop below.  Both now live in
+;	benitoModulate, which each program calls from the clock that
+;	suits it - see the comment there for why the pulse was the
+;	wrong clock for one of them.
+;
+;	Rene calls benitoModulate immediately after this, at the same
+;	rate, so nothing about Rene moved.
+;
 ;	.X is the voice for the whole loop now, so nothing has to be
 ;	pushed except around the ghost clear, which wants .X itself.
 		LDX	#$00
@@ -1351,9 +1366,6 @@ benitoPulse:
 		LDA	valBenVKey0, X
 		CMP	#$FF
 		LBEQ	@next0
-
-;	Vibrato runs every pulse, not on the wave table's 64th note
-		JSR	_benitoApplyVib
 
 		SEC
 		LDA	valBenVCrpL0, X
@@ -1444,6 +1456,114 @@ benitoPulse:
 		INX
 		CPX	#VAL_BEN_NUMSVCE
 		LBNE	@loop0
+
+		RTS
+
+
+;-----------------------------------------------------------
+benitoModulate:
+;-----------------------------------------------------------
+;	Step the shared vibrato LFO and swing every sounding voice
+;	around its base frequency.
+;
+;	This was the top and the middle of benitoPulse, which tied
+;	the LFO to the tempo in both programs.  Right for Rene: the
+;	pulse is its clock, benitoSetLFORate sizes the increment from
+;	exactly the period reneSetTimer was given, and the two agree.
+;
+;	Wrong for Delia, where they are different numbers.  Its
+;	reneSetTimer gets VAL_DEL_TICKUS - a millisecond - while
+;	benitoPulse runs off a countdown inside that tick, at the
+;	128th note, 15ms at the default tempo.  An increment sized
+;	for a 1kHz step taken at 66Hz is not a slightly coarse
+;	vibrato, it is a swing sixty six times too slow that also
+;	changes speed with the tempo.
+;
+;	So each program calls this from what it has.  Rene from
+;	plyrIRQ right after benitoPulse, unchanged.  Delia from the
+;	millisecond tick on a divider, fixed at 250Hz with a constant
+;	increment from benitoSetLFOStep.
+;
+;	The LFO steps whether or not anything is listening, so that a
+;	wheel pushed up joins the swing already in progress rather
+;	than starting it from wherever it was abandoned.
+
+		JSR	_benitoStepLFO
+
+		LDA	flgBenMod
+		BEQ	@exit
+
+		LDX	#$00
+@loop0:
+		LDA	valBenVKey0, X
+		CMP	#$FF
+		BEQ	@next0
+
+		JSR	_benitoApplyVib
+
+@next0:
+		INX
+		CPX	#VAL_BEN_NUMSVCE
+		BNE	@loop0
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+benitoSetLFOStep:
+;-----------------------------------------------------------
+;	Set the vibrato phase increment directly, low byte in .A and
+;	high byte in .X.
+;
+;	For a program whose modulation clock is a fixed rate rather
+;	than the tempo.  Delia's is, so benitoSetLFORate - which
+;	sizes the increment from the PULSE period and is called from
+;	inside reneSetTimer - must not have the last word there.
+
+		STA	valBenLFOI0
+		STX	valBenLFOI0 + 1
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoModCheck:
+;-----------------------------------------------------------
+;	Recompute flgBenMod from the sixteen channel depths.
+;
+;	Called wherever a depth is written - the mod wheel, and the
+;	two places that force it back to zero - so the scan is paid
+;	on a controller event and never on a tick.
+;
+;	.A and .X survive; every caller is in the middle of its own
+;	work and .Y in particular is holding a channel offset.
+
+		PHA
+		PHX
+
+		LDA	#$00
+		STA	flgBenMod
+
+		LDX	#(VAL_BEN_NUMMCHN * 2) - 2
+@loop0:
+		LDA	valBenMFac0, X
+		ORA	valBenMFac0 + 1, X
+		BEQ	@next0
+
+		LDA	#$01
+		STA	flgBenMod
+
+		BRA	@done0
+
+@next0:
+		DEX
+		DEX
+		BPL	@loop0
+
+@done0:
+		PLX
+		PLA
 
 		RTS
 
@@ -2312,6 +2432,8 @@ _benitoCCChange:
 		STA	valBenMFac0, Y
 		LDA	valBenTmp0 + 1
 		STA	valBenMFac0 + 1, Y
+
+		JSR	_benitoModCheck
 
 ;	The wheel coming back to zero stops the swing, but it would
 ;	otherwise leave the note wherever the last one put it
@@ -3640,6 +3762,8 @@ _benitoChanSilence:
 		STA	valBenMFac0, Y
 		STA	valBenMFac0 + 1, Y
 
+		JSR	_benitoModCheck
+
 		LDX	#$FF
 @loop0:
 		JSR	_benitoNextVoice
@@ -3730,6 +3854,8 @@ _benitoResetCtrl:
 		LDA	#$00
 		STA	valBenMFac0, Y
 		STA	valBenMFac0 + 1, Y
+
+		JSR	_benitoModCheck
 
 		JSR	_benitoPBUpdate
 
@@ -5462,6 +5588,7 @@ _benitoInitCtrl:
 		STA	valBenLFOP0 + 1
 		STA	valBenLFOV0
 		STA	valBenLFOS0
+		STA	flgBenMod
 
 		RTS
 

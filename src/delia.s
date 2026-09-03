@@ -43,6 +43,30 @@ VAL_DEL_TICKUS		=	1000
 ;tracker default of 125bpm is 15ms.
 VAL_DEL_PULSE		=	15
 
+;How often the vibrato LFO steps, in Hz, and the millisecond divider
+;that gets there from the tick.
+;
+;This used to ride on benitoPulse, at the 128th note - 32 to 66Hz, and
+;varying with the tempo.  A modulation clock that changes speed when the
+;tempo does is wrong on its own, but the increment was worse: it came
+;from reneSetTimer, sized for the millisecond period the CIA was given
+;rather than for the pulse it was actually taken at, so the swing ran
+;something like sixty six times too slow.
+;
+;250Hz is a flat divider off the tick, well past what an ear resolves as
+;steps on a 5.5Hz swing, and it costs twelve key tests and a flag test
+;when nothing is modulating.
+VAL_DEL_MODHZ		=	250
+VAL_DEL_MODMS		=	1000 / VAL_DEL_MODHZ
+
+;Phase increment for that rate: 5.5Hz of a 16 bit phase, rounded.
+;
+;	inc = 5.5 * 65536 / VAL_DEL_MODHZ
+;
+;A constant because the rate is a constant, which is the whole point of
+;moving off the pulse.
+VAL_DEL_MODINC		=	(11 * 65536 + VAL_DEL_MODHZ) / (2 * VAL_DEL_MODHZ)
+
 ;Clocks measured before the tempo is believed.  Twenty four is one
 ;quarter note, which is both the natural window and long enough that
 ;the millisecond tick's own resolution stops mattering.
@@ -183,6 +207,10 @@ cntDelPulse:
 ;clock, and stands on the 125bpm default until one arrives.
 valDelPulse:
 	.word		VAL_DEL_PULSE * 256
+
+;Milliseconds left until the LFO steps again.
+cntDelMod:
+	.byte		VAL_DEL_MODMS
 
 ;Clocks seen in the window being measured, and the tick the window
 ;started at.
@@ -1558,7 +1586,7 @@ deliaIRQ:
 		LDA	cntDelPulse + 1
 		SBC	#$01
 		STA	cntDelPulse + 1
-		BCS	@rest0
+		BCS	@mod0
 
 		CLC
 		LDA	cntDelPulse
@@ -1569,6 +1597,22 @@ deliaIRQ:
 		STA	cntDelPulse + 1
 
 		JSR	benitoPulse
+
+@mod0:
+;	Vibrato on its own clock rather than the tempo's - see
+;	VAL_DEL_MODHZ.  EVERY tick reaches here, pulse or not, which
+;	is the whole point: the label exists so the countdown above
+;	can skip the pulse without skipping this.
+;
+;	Inside the math unit's save and restore below, because
+;	_benitoApplyVib multiplies.
+		DEC	cntDelMod
+		BNE	@rest0
+
+		LDA	#VAL_DEL_MODMS
+		STA	cntDelMod
+
+		JSR	benitoModulate
 
 @rest0:
 ;	Put the math unit back exactly as it was found, lowest byte
@@ -1873,6 +1917,9 @@ _deliaStartIRQ:
 		STA	cntDelPulse + 1
 		STA	valDelPulse + 1
 
+		LDA	#VAL_DEL_MODMS
+		STA	cntDelMod
+
 		LDA	#$00
 		STA	cntDelClk
 		STA	flgDelClk
@@ -1888,6 +1935,14 @@ _deliaStartIRQ:
 		STA	$DC0D
 
 		JSR	reneSetTimer
+
+;	AFTER reneSetTimer, which ends by calling benitoSetLFORate
+;	and sizing the increment from the millisecond it was just
+;	handed.  That is the right answer for a program whose pulse
+;	and whose timer are the same thing.  Delia's are not.
+		LDA	#<VAL_DEL_MODINC
+		LDX	#>VAL_DEL_MODINC
+		JSR	benitoSetLFOStep
 
 		CLI
 

@@ -1052,6 +1052,16 @@ plyrIRQ:
 @skip0:
 		JSR	benitoPulse
 
+;	The vibrato used to step inside benitoPulse.  It steps here
+;	instead, at the same rate and in the same order, because
+;	Delia needed to clock it from somewhere else - see the
+;	comment on benitoModulate.
+;
+;	The pulse IS Rene's clock, so benitoSetLFORate has already
+;	sized the increment from the period reneSetTimer was given
+;	and the two still agree.
+		JSR	benitoModulate
+
 ;	Left over from bringing the player up.  The values behind these
 ;	are still live - the key loop edits them - it is only the display
 ;	of them that was debug.  Something more useful belongs here once
@@ -1094,7 +1104,7 @@ plyrIRQ:
 		STA	flgRenLate
 
 		DEC	cntRenCatch
-		BNE	@loop0
+		LBNE	@loop0
 
 @finish:
 ;		LDA	#%11111101
