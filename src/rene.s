@@ -194,6 +194,12 @@ init:
 		JSR	initIRQ
 
 main:
+;	Raw streamer state, four rows.  Temporary, and the fastest
+;	way to tell a copy that never happened from a copy that
+;	landed somewhere the audio DMA is not looking.
+		LDA	#$14
+		JSR	sandyShow
+
 ;	Refill any sample that needs it.  This is a spin while the
 ;	song plays from the IRQ, so a chunk that comes due is
 ;	picked up within microseconds of coming due.

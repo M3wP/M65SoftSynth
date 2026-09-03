@@ -1537,6 +1537,187 @@ _sandyTakeParams:
 
 
 ;-----------------------------------------------------------
+sandyShow:
+;-----------------------------------------------------------
+;	Four rows of raw state, one per channel, from .A down.
+;
+;	Diagnostic, and deliberately raw.  The question it exists
+;	to answer is which half of the streamer is broken when no
+;	sound comes out, and the answer is in the third column:
+;
+;	  CTL	 what is actually in $D720 - enable, loop, depth
+;	  DAT	 the first byte sitting in the ring
+;	  FIL	 refills done
+;
+;	If DAT is silence - 0, or 128 for unsigned - the DMA copy
+;	never landed and the fault is upstream of the hardware.
+;	If DAT holds sample data and CTL says enabled, the bytes
+;	are there and the audio DMA is being pointed somewhere
+;	wrong.  Those two want completely different fixes and
+;	guessing between them has already cost a session.
+
+		STA	valSndTmp1
+
+		PHX
+		PHY
+		PHZ
+
+		LDX	#$00
+
+@loop0:
+		PHX
+
+;	$D720 for this channel
+		TXA
+		ASL
+		ASL
+		ASL
+		ASL
+		TAY
+
+		LDA	$D720, Y
+		STA	numConvVALUE
+		LDA	#$00
+		STA	numConvVALUE + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	valSndTmp1
+		LDX	#$00
+		JSR	_deliaRow0
+
+		JSR	numConvPRTINT
+
+;	The first byte in the ring
+		PLX
+		PHX
+
+		JSR	_sandyRingBase
+
+		LDZ	#$00
+		NOP
+		LDA	(ptrSndDst), Z
+		STA	numConvVALUE
+		LDA	#$00
+		STA	numConvVALUE + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	valSndTmp1
+		LDX	#$06
+		JSR	_deliaRow0
+
+		JSR	numConvPRTINT
+
+;	Refills
+		PLX
+		PHX
+
+		TXA
+		ASL
+		TAY
+
+		LDA	cntSndFill0, Y
+		STA	numConvVALUE
+		LDA	cntSndFill0 + 1, Y
+		STA	numConvVALUE + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	valSndTmp1
+		LDX	#$0C
+		JSR	_deliaRow0
+
+		JSR	numConvPRTINT
+
+		PLX
+		INX
+		CPX	#VAL_SND_NUMCHAN
+		LBNE	@loop0
+
+		PLZ
+		PLY
+		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+_deliaRow0:
+;-----------------------------------------------------------
+;	.A	IN	Row
+;	.X	IN	Column
+;
+;	Local copy of the row arithmetic, because sandy is built
+;	into Rene too and Rene has none of delia's screen code.
+
+		PHX
+
+		STA	valSndTmp0
+
+		LDA	#$00
+		STA	numConvHeapPtr + 1
+		LDA	valSndTmp0
+		STA	numConvHeapPtr
+
+		ASL	numConvHeapPtr
+		ROL	numConvHeapPtr + 1
+		ASL	numConvHeapPtr
+		ROL	numConvHeapPtr + 1
+		ASL	numConvHeapPtr
+		ROL	numConvHeapPtr + 1
+		ASL	numConvHeapPtr
+		ROL	numConvHeapPtr + 1
+
+		LDA	numConvHeapPtr
+		STA	valSndTmp0
+		LDA	numConvHeapPtr + 1
+		STA	valSndTmp0 + 1
+
+		ASL	numConvHeapPtr
+		ROL	numConvHeapPtr + 1
+		ASL	numConvHeapPtr
+		ROL	numConvHeapPtr + 1
+
+		CLC
+		LDA	numConvHeapPtr
+		ADC	valSndTmp0
+		STA	numConvHeapPtr
+		LDA	numConvHeapPtr + 1
+		ADC	valSndTmp0 + 1
+		STA	numConvHeapPtr + 1
+
+		CLC
+		LDA	numConvHeapPtr
+		ADC	#<ADDR_SCREEN
+		STA	numConvHeapPtr
+		LDA	numConvHeapPtr + 1
+		ADC	#>ADDR_SCREEN
+		STA	numConvHeapPtr + 1
+
+		PLX
+
+		TXA
+		CLC
+		ADC	numConvHeapPtr
+		STA	numConvHeapPtr
+		LDA	numConvHeapPtr + 1
+		ADC	#$00
+		STA	numConvHeapPtr + 1
+
+		RTS
+
+
+;-----------------------------------------------------------
 _sandyArm:
 ;-----------------------------------------------------------
 ;	Interrupt when the player next crosses a half boundary,
