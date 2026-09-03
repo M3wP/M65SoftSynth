@@ -843,6 +843,21 @@ valBenPPtr0:
 ;CC 7 and CC 10.  Channel controllers that happen to be answered by a
 ;DAC channel today; the level has to follow the channel, not the
 ;hardware that is currently playing it.
+;Note on velocity, per DAC voice.
+;
+;The SID seats velocity into the sustain at note on and cannot
+;raise it afterwards, because a SID sustain is a ceiling.  A
+;sample channel has no such constraint - its level is a
+;multiply, recomputed whenever anything moves - so velocity is
+;kept here and folded in alongside volume and expression.
+;
+;$7F so that _benitoInitDACs, which sets a level before any
+;note exists, does not seat silence.
+valBenDVel0:
+	.repeat	VAL_BEN_NUMDVCE
+	.byte		$7F
+	.endrepeat
+
 valBenVol0:
 	.repeat	VAL_BEN_NUMMCHN
 	.byte		VAL_BEN_DACVOLDEF
@@ -2205,8 +2220,26 @@ _benitoCCChange:
 		BCS	@exit2
 
 		CMP	#VAL_BEN_DEV_SID
+		BEQ	@exsid
+
+		CMP	#VAL_BEN_DEV_DAC
 		BNE	@exit2
 
+;	A sample channel's level is a multiply that is recomputed
+;	whenever anything moves it, so expression can LIFT as well
+;	as pull down here - the refusal below is a property of the
+;	SID's sustain register, not of expression.
+;
+;	_benitoChanDev leaves the voice in .X.
+		LDY	valBenCurCh
+		LDA	valBenBuf0 + 2
+		AND	#$7F
+		STA	valBenExpr0, Y
+
+		TXA
+		JMP	_benitoSetDACLvl
+
+@exsid:
 		LDY	valBenCurCh
 		LDA	valBenBuf0 + 2
 		STA	valBenExpr0, Y
@@ -3103,20 +3136,7 @@ _benitoNoteOn:
 		STA	valSndPCtl
 
 @finish:
-;	Volume and pan BEFORE the channel is enabled rather than
-;	after, because sandyStart is what enables it now.  .X is
-;	the channel times 16 here and _benitoSetDACLvl leaves it
-;	that way.
-		TXA
-		LSR
-		LSR
-		LSR
-		LSR
-		JSR	_benitoSetDACLvl
-
-;	And hand it over.  sandyStart primes the ring, points the
-;	hardware at it and enables the channel last, so there is
-;	no moment where a half described ring is playing.
+;	Down to the voice number once, rather than shifting twice.
 		TXA
 		LSR
 		LSR
@@ -3124,6 +3144,20 @@ _benitoNoteOn:
 		LSR
 		TAX
 
+;	Velocity, which the level below folds in.
+		LDA	valBenBuf0 + 2
+		AND	#$7F
+		STA	valBenDVel0, X
+
+;	Volume, velocity, expression and pan BEFORE the channel is
+;	enabled rather than after, because sandyStart is what
+;	enables it now.  _benitoSetDACLvl preserves .X.
+		TXA
+		JSR	_benitoSetDACLvl
+
+;	And hand it over.  sandyStart primes the ring, points the
+;	hardware at it and enables the channel last, so there is
+;	no moment where a half described ring is playing.
 		JSR	sandyStart
 
 ;		TXA
@@ -4160,6 +4194,20 @@ _benitoSetDACLvl:
 
 		LDA	valBenVol0, Y
 		AND	#$7F
+		STA	valBenTmp0
+
+;	Velocity and expression scale the channel volume before the
+;	pan splits it, so all three multiply rather than one of them
+;	winning.  _benitoDACGain is (valBenTmp0 * .A) >> 7 and
+;	touches neither index register, so .X stays the voice and
+;	.Y the channel across both.
+		LDA	valBenDVel0, X
+		JSR	_benitoDACGain
+		STA	valBenTmp0
+
+		LDA	valBenExpr0, Y
+		AND	#$7F
+		JSR	_benitoDACGain
 		STA	valBenTmp0
 
 		LDA	valBenPan0, Y
