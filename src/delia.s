@@ -985,17 +985,19 @@ _deliaRingRefresh:
 		LDA	flgSndActv0, X
 		BNE	@strm0
 
-;	Not streaming - but is it sounding?  The enable bit says
-;	so, and a resident sample is enabled without being active.
-		TXA
-		ASL
-		ASL
-		ASL
-		ASL
-		TAY
-
-		LDA	$D720, Y
-		AND	#VAL_BEN_ADCTL_EN
+;	Not streaming - but is it sounding?
+;
+;	This used to ask $D720 for its enable bit, which does not
+;	work: the audio DMA control register does NOT read back
+;	what is written to it.  _benitoInitDACs writes $08 and it
+;	reads 4, so it is reporting status of some kind and every
+;	resident sample would have shown OFF while playing
+;	perfectly well.
+;
+;	flgSndWhole0 is our own state and says the same thing
+;	honestly - the ring holds one whole sample, which is only
+;	ever true when a resident one was put there.
+		LDA	flgSndWhole0, X
 		BEQ	@off0
 
 		LDA	#<strDelModRes
