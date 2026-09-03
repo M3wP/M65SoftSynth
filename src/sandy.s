@@ -159,6 +159,16 @@ flgSndNeed0:
 flgSndPrime0:
 	.res	VAL_SND_NUMCHAN, $00
 
+;A note is gated on this channel.
+;
+;Not the same as "sound is coming out".  A resident sample runs
+;to its end in hardware and tells nobody, and $D720 does not
+;read back, so there is no way to ask.  This is the GATE - set
+;at note on, cleared at note off - which is what a channel
+;display is actually reporting.
+flgSndGate0:
+	.res	VAL_SND_NUMCHAN, $00
+
 ;The ring half the player must reach before the channel stops,
 ;or VAL_SND_NODRAIN.  Set when silence has been written, so a
 ;one shot sample stops one chunk after its data ran out rather
@@ -338,6 +348,7 @@ sandyInit:
 		STA	flgSndLoop0, X
 		STA	flgSndWhole0, X
 		STA	flgSndPrime0, X
+		STA	flgSndGate0, X
 
 		LDA	#VAL_SND_NODRAIN
 		STA	valSndDrain0, X
@@ -542,6 +553,9 @@ sandyStart:
 		ORA	#(VAL_BEN_ADCTL_EN | VAL_BEN_ADCTL_LOOP)
 		STA	$D720, Y
 
+		LDA	#$01
+		STA	flgSndGate0, X
+
 		PLZ
 		PLY
 		PLX
@@ -585,6 +599,7 @@ sandyStop:
 		STA	flgSndActv0, X
 		STA	flgSndNeed0, X
 		STA	flgSndPrime0, X
+		STA	flgSndGate0, X
 
 		LDA	#VAL_SND_NODRAIN
 		STA	valSndDrain0, X
@@ -1377,6 +1392,9 @@ _sandyResident:
 		AND	#(VAL_BEN_ADCTL_BITS | VAL_BEN_ADCTL_USGN | VAL_BEN_ADCTL_LOOP)
 		ORA	#VAL_BEN_ADCTL_EN
 		STA	$D720, Y
+
+		LDA	#$01
+		STA	flgSndGate0, X
 
 		RTS
 

@@ -212,6 +212,17 @@ valDelChnTick:
 valDelChnD:
 	.word	$0000
 
+;A note is gated on each MIDI channel, as the screen code to
+;draw for it - a reverse space when it is, a plain one when it
+;is not.
+;
+;Built per pass rather than kept up to date, because the
+;ownership runs the wrong way: a voice knows its channel and a
+;channel does not know its voices, and a POLY channel has
+;several of them.
+valDelGate0:
+	.res	VAL_BEN_NUMMCHN, $20
+
 ;Where the channel page puts things.
 VAL_DEL_CHNHDR		=	$02
 VAL_DEL_CHNTOP		=	$04
@@ -225,6 +236,7 @@ VAL_DEL_CHNCCH		=	$00
 VAL_DEL_CHNCDV		=	$06
 VAL_DEL_CHNCVC		=	$0A
 VAL_DEL_CHNCEX		=	$10
+VAL_DEL_CHNCGT		=	$17
 
 ;How often the channel page may redraw, in milliseconds.
 ;
@@ -348,7 +360,7 @@ strDelUp2:
 ;The labels sit over five wide, right aligned number fields,
 ;so they are right aligned too - see VAL_DEL_CHNCCH.
 strDelChanHd:
-	.defPStr	"   CH DEV   VCE   EXP"
+	.defPStr	"   CH DEV   VCE   EXP  ON"
 strDelRingHd:
 	.defPStr	"  DAC MODE  HALF FILLS  UNDER"
 
@@ -880,6 +892,57 @@ _deliaChanRefresh:
 		LDA	cntDelTick + 1
 		STA	valDelChnTick + 1
 
+;	Which channels are gated.  Walked from the VOICES, because
+;	that is the direction the map runs - valBenVChn0 says who
+;	owns a voice, and a POLY channel owns several, so asking
+;	the channel would miss whichever one actually took the note.
+		LDX	#(VAL_BEN_NUMMCHN - 1)
+		LDA	#$20
+
+@gate0:
+		STA	valDelGate0, X
+		DEX
+		BPL	@gate0
+
+		LDX	#$00
+
+@gate1:
+		LDA	valBenVKey0, X
+		CMP	#$FF
+		BEQ	@gate2
+
+		LDY	valBenVChn0, X
+		CPY	#VAL_BEN_NUMMCHN
+		BCS	@gate2
+
+		LDA	#$A0
+		STA	valDelGate0, Y
+
+@gate2:
+		INX
+		CPX	#VAL_BEN_NUMSVCE
+		BNE	@gate1
+
+;	The DAC voices keep their own gate - a sample that ends in
+;	hardware never says so, and $D720 does not read back.
+		LDX	#$00
+
+@gate3:
+		LDA	flgSndGate0, X
+		BEQ	@gate4
+
+		LDY	valBenDChn0, X
+		CPY	#VAL_BEN_NUMMCHN
+		BCS	@gate4
+
+		LDA	#$A0
+		STA	valDelGate0, Y
+
+@gate4:
+		INX
+		CPX	#VAL_SND_NUMCHAN
+		BNE	@gate3
+
 		LDX	#$00
 
 @chan0:
@@ -957,6 +1020,25 @@ _deliaChanRefresh:
 		JSR	_deliaAtRC
 
 		JSR	numConvPRTINT
+
+;	And whether anything is sounding on it.  Written straight
+;	to the screen as a code rather than through a string,
+;	because it is one character and half of them are reversed.
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	#VAL_DEL_CHNTOP
+		LDX	#VAL_DEL_CHNCGT
+		JSR	_deliaAtRC
+
+		PLX
+		PHX
+
+		LDA	valDelGate0, X
+		LDY	#$00
+		STA	(numConvHeapPtr), Y
 
 		PLX
 		INX
