@@ -116,10 +116,12 @@ One voice per channel means the synth is monophonic per channel. Chip-wide SID
 settings (filter, master volume, `$D415-$D418`) exist once per SID and so belong to
 channels 0, 3, 6 and 9 - the first voice of each chip.
 
-Samples are played directly out of chip RAM from `$00020000` with 3 byte pointers,
-which caps them at 64K each. The AnotherWorld fork instead streams from attic RAM
-at `$08000000` in `$1000` chunks refilled from the audio DMA IRQ (`sully.s` and
-`sandy.s`); that engine is parked in `_OLD/` for a later milestone.
+Samples are **streamed from attic RAM** by `sandy.s`. See "Sample streaming" below
+for how, and why the audio DMA never sees a sample address at all.
+
+    $08000000 - $087FFFFF   sample payloads, 8M
+    $00010000 - $00017FFF   four streaming rings, bank 1
+    $00020000 - $0005FFFF   patch descriptors
 
 ## Channel state
 
@@ -128,6 +130,61 @@ registers are write only, so note off cannot read the control register back to
 clear GATE - it takes the current waveform from this shadow instead. Anything that
 writes offset 4 of a SID voice must keep the shadow in step: `_benitoNoteOn`
 (`@updatesid`), `benitoPulse` (wavetable step) and `_benitoInitSIDs`.
+
+## Sample streaming
+
+The audio DMA's address registers are 24 bit and attic RAM starts at `$08000000`,
+so the hardware cannot see the sample data. `sandy.s` copies it down into somewhere
+the DMA can see, continuously.
+
+Each channel owns a **ring** of two `$1000` chunks in bank 1. The channel is set to
+loop over the whole ring for ever and never stops of its own accord; the sample is
+fed through it underneath the player, one half refilled while the other plays. That
+is why the 16 bit end address at `$D727/$D728` stopped being a limit on the sample -
+it now describes the ring, which is 8K, and the sample can be as long as attic
+allows.
+
+All four rings sit inside **one 64K bank** deliberately: a channel's start and end
+must share one, because the end register is 16 bit and start is 24.
+
+**The alarm says when.** `$D714 + channel` interrupts when the player crosses a half
+boundary. The value is an offset back from the END of the buffer counted in
+**pages**, which is why one pair of values (`$00` and `$10`) suits all four channels
+wherever their rings sit - being relative is the whole trick. There is only one
+alarm per channel, so it alternates between the two boundaries.
+
+The interrupt acknowledges `$D713`, notes which half the player moved into, re-arms,
+and sets a flag. **`sandyPoll` does the copy on the main loop and reads no hardware
+at all** - a 4K DMA has no business under Delia's millisecond tick, which is what
+the AppleMIDI session clock is built from.
+
+An underrun is the flag still being set when the next alarm arrives: a whole half
+went by unrefilled and the player read bytes nobody wrote. Known as a fact rather
+than inferred from a threshold.
+
+### Loops live in the data
+
+The ring is a sliding window over a stream that is already logically infinite -
+attack, loop, loop, loop. `_sandyFill` rewinds the SOURCE when it runs out and keeps
+copying, so no pointer is ever moved to handle a loop and loop position and boundary
+alignment stop mattering.
+
+A short loop is filled by **doubling the ring onto itself** rather than copying the
+loop repeatedly: 16, 32, 64 and on to 4096. Nine DMA jobs for a sixteen byte loop
+instead of 256, and it improves as the loop shortens. Only valid when the half
+begins on a loop boundary, because only then is everything in it whole iterations.
+
+### The end of a one-shot
+
+When the data runs out the rest of the half is padded with silence and a **drain**
+is armed: the half the player is in now, so the channel stops when it comes back
+round to it, by which time the tail and the silence have both been through. Armed
+once, not on every subsequent fill - re-arming it each time compares an old drain
+against a new half, never matches, and leaves the channel circling the ring playing
+silence for ever.
+
+Cost is the padding in the final partial chunk only: 704 bytes on a 200,000 byte
+sample.
 
 ## Sample playback rate
 
@@ -196,22 +253,35 @@ the note is dropped with the channel left untouched, rather than played as noise
 InsDesigner still offers both in `ComboBox5` (`FrameInsDesignerSample.pas:150`) and
 should be changed to stop producing them.
 
-Looping is driven by the patch's `LoopLen`: non-zero means loop. Because the channel
-restarts from the **start** address rather than the play offset, a looping patch is
-set up as
+Looping is driven by the patch's `LoopLen`: non-zero means loop.
 
-    play  = psmp                  (note begins at the top of the sample)
-    start = psmp + LoopStart      (where it returns to at the end)
-    end   = psmp + LoopStart + LoopLen
+**A sample smaller than the ring** is copied into it once and the hardware plays it
+directly, which is the arrangement this document used to describe for every sample:
 
-and a one-shot as `play = start = psmp`, `end = psmp + ssiz`. `LoopStart`/`LoopLen`
-are treated as **byte** offsets, matching `ssiz`, which comes from `Length(Data)`.
+    play  = ring base                 (note begins at the top)
+    start = ring base + LoopStart     (where it returns to at the end)
+    end   = start + LoopLen
 
-The end address registers (`$D727/$D728`) are only 16 bits while start and play are
-24, so the end comparison wraps within a 64K page - existing behaviour, retained.
+and a one-shot as `play = start = ring base`, `end = ring base + ssiz`. Copied once
+per patch, not once per note - a drum kit costs four copies at the top of a song and
+nothing after.
 
-Note off for a sample channel writes `$00`, an immediate stop. `CH0STP` may be the
-better choice once its "naturally end" behaviour is pinned down.
+**A larger sample streams**, and then start and end bracket the whole ring rather
+than anything about the sample. The loop is handled in the DATA, by where the refill
+goes back to, and the hardware never learns where it is. See below.
+
+Note off writes the control register without its enable bit, an immediate stop.
+
+**`LoopStart` and `LoopLen` are counted in SAMPLES. `ssiz` is counted in BYTES.**
+They are not the same unit and nothing enforces the distinction - InsDesigner takes
+whatever numbers it is given. `_benitoNoteOn` doubles the loop fields for a 16 bit
+patch when handing them to `sandy`, which is the same doubling
+`_benitoCalcSmpRate` applies to the rate and for the same reason.
+
+Nothing did this before the streaming work, here or on the old direct path, which
+added `LoopStart` straight onto a byte address - so **16 bit looping patches looped
+over half their intended region** and nobody noticed, because every test until then
+was 8 bit material where a sample and a byte are the same thing.
 
 ### 16 bit samples and the rate
 
@@ -221,9 +291,15 @@ against it. Two bytes per sample therefore needs **twice the rate**, and
 `_benitoCalcSmpRate` doubles it for a 16 bit patch after rounding and before the
 saturation check. Confirmed against a separate WAV player program.
 
-This affects the rate only. `ssiz`, `LoopStart` and `LoopLen` are byte quantities
-compared against a byte pointer, so the end and loop addresses are the same
-regardless of sample depth.
+The rate is not the only thing depth affects, despite what this section used to
+say. `ssiz` is a byte count and depth-independent, but `LoopStart` and `LoopLen`
+are SAMPLE counts and are doubled for 16 bit data before use - see "Sample format
+and looping" above.
+
+Counting the loop in samples is also what keeps a 16 bit loop safe under streaming.
+A whole number of samples is a whole number of frames, so a refill that rewinds to
+the loop point can never shift the byte alignment. An odd BYTE length would put the
+frames out of step after one iteration and turn the sample to noise.
 
 ## Testing
 

@@ -227,6 +227,12 @@ high, length low:
 | $40 | 0 | 32 | the channel map, 16 entries of 2 bytes |
 | $40 | 1 | 128 | the drum map |
 
+The length field is **16 bit**, which binds every record type. A sample larger
+than 65,535 bytes arrives as several consecutive page 1 records that the
+engine adds together — see "The size field is 16 bit" in `DELIA.md`. Nothing
+in the map is anywhere near that, but the limit is a property of the frame and
+not of any one type, so it is worth knowing here too.
+
 
 ## Built and verified
 
@@ -309,6 +315,26 @@ Since the synth validates nothing, this is InsDesigner's to catch - it is
 exactly the kind of mistake a tool can explain and a loader cannot. The OPL is
 not being built yet, only allowed for, but the encoding above must not make the
 situation impossible to express later.
+
+
+## Sample fields carry two different units
+
+`ssiz` is a **byte** count. `LoopStart` and `LoopLen` are **sample** counts.
+
+They are doubled for 16-bit data where the record is read, the same doubling
+the playback rate needs and for the same reason — the audio DMA steps in
+bytes. Counting the loop in samples is also what keeps a 16-bit loop safe
+under streaming: a whole number of samples is a whole number of frames, so a
+refill that rewinds to the loop point cannot shift the byte alignment.
+
+**Nothing enforces this.** InsDesigner takes whatever numbers it is given, and
+until the streaming work nothing applied the doubling at all — on any path —
+so 16-bit looping patches looped over half their intended region. Every test
+until then was 8-bit material, where a sample and a byte are the same thing
+and the bug is invisible.
+
+`ssiz` and `psmp` are filled in by the LOADER and never written by a tool,
+which is why widening them cost the format nothing.
 
 
 ## Bad data is the tool's problem, not the synth's

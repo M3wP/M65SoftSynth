@@ -197,8 +197,31 @@ descriptor and a 32-bit pointer — so the whole of `scott.s` is transport and
 none of it is engine.
 
 `ptrPatchData` only advances when a record is **accepted**, which is what lets
-a 27KB sample stream straight into bank RAM with no buffer at all: a refused
-record costs nothing but the bytes it overwrote.
+a sample stream straight into staging with no buffer at all: a refused record
+costs nothing but the bytes it overwrote. Staging is attic RAM from
+`$08000000`, and both loaders already wrote through 32-bit indirects, so
+moving it there changed only the starting value.
+
+### The size field is 16 bit, so big samples arrive in pieces
+
+`size(BE16)` caps one record at 65,535 bytes on the card and on the wire
+alike. A larger sample is split across **consecutive page 1 records for the
+same index**, and `benitoAcceptPBPage` adds them up rather than letting each
+replace the last: the first sets `psmp`, the rest only grow `ssiz`, which is
+correct because the loader wrote the bytes contiguously. A page 0 record
+resets the tracker, so reloading a bank starts the length afresh instead of
+doubling it.
+
+`mkbank.py` and InsDesigner both split at 32K. Nothing else needs to know —
+`scott.s` is type- and page-agnostic and carries the pieces without being
+told what they are.
+
+Two silent failures were removed when this went in, both the same shape.
+`rec()` used to shift an oversized length into sixteen bits, which does not
+fail: it writes a record whose length is the low half of the truth and whose
+tail is read as the next record's header. And InsDesigner's file loader
+refused anything over 65,535 bytes by doing **nothing at all** — file chosen,
+no change, no message. Both now say so.
 
 ### The messages
 
