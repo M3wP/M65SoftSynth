@@ -177,6 +177,13 @@ cntSndFill0:
 cntSndUndr0:
 	.res	VAL_SND_NUMCHAN * 2, $00
 
+;Where the play pointer was at the last poll, low sixteen bits.
+;An underrun is not visible in valSndHalf0 - that is one bit and
+;cannot tell one crossing from three - but it is plain in how
+;far the pointer has moved since we last looked.
+valSndSeen0:
+	.res	VAL_SND_NUMCHAN * 2, $00
+
 
 ;-----------------------------------------------------------
 ;Parameters for sandyStart
@@ -442,6 +449,18 @@ sandyStart:
 		LDA	#$01
 		STA	flgSndActv0, X
 
+;	Seed the underrun watch with where the player is about to
+;	start, or the first poll measures the distance from zero
+;	and reports a stutter that never happened.
+		TXA
+		ASL
+		TAY
+
+		LDA	ptrSndDst
+		STA	valSndSeen0, Y
+		LDA	ptrSndDst + 1
+		STA	valSndSeen0 + 1, Y
+
 		JSR	_sandyArm
 
 ;	Enabled last, and always looping - the RING loops even
@@ -604,6 +623,14 @@ _sandyChan:
 		ASL
 		ASL
 		TAY
+
+;	How far has the player moved since the last look?  A whole
+;	chunk or more means a boundary went by without a refill
+;	behind it, and everything between was data nobody wrote.
+;
+;	valSndHalf0 cannot answer this.  It is one bit, so one
+;	crossing and three crossings both read as "changed".
+		JSR	_sandyUnder
 
 ;	Which half is the player in?  The ring is $2000 and the
 ;	halves are $1000, so bit 12 of the play pointer against
@@ -772,6 +799,57 @@ _sandyFill:
 		PLZ
 		PLY
 		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyUnder:
+;-----------------------------------------------------------
+;	Count an underrun if the player has run more than a chunk
+;	since the last poll.  .X is the channel and .Y the register
+;	offset.
+;
+;	The subtraction is modulo 65536, which is the right
+;	arithmetic for a pointer that wraps - a ring end crossing
+;	comes out as the small forward step it really is rather
+;	than as a huge backward one.
+
+		PHY
+
+		TXA
+		ASL
+		TAX
+
+		SEC
+		LDA	$D72A, Y
+		SBC	valSndSeen0, X
+		STA	valSndTmp0
+		LDA	$D72B, Y
+		SBC	valSndSeen0 + 1, X
+		STA	valSndTmp0 + 1
+
+;	Remember where it is now, whatever we conclude.
+		LDA	$D72A, Y
+		STA	valSndSeen0, X
+		LDA	$D72B, Y
+		STA	valSndSeen0 + 1, X
+
+;	Under a chunk is the normal case and by far the common one.
+		LDA	valSndTmp0 + 1
+		CMP	#>SIZ_SND_CHUNK
+		BCC	@out0
+
+		INC	cntSndUndr0, X
+		BNE	@out0
+		INC	cntSndUndr0 + 1, X
+
+@out0:
+		TXA
+		LSR
+		TAX
+
+		PLY
 
 		RTS
 

@@ -191,6 +191,52 @@ cntDelClk:
 valDelClkT:
 	.dword		$00000000
 
+;Which page is on the screen.
+;
+;OFF is not a third page, it is the absence of one - and it is
+;the headless mode from the roadmap.  Only the DRAWING stops:
+;deliaIRQ keeps ticking, because the session clock is built on
+;it and stopping that would drop the connection rather than
+;merely tidy the screen.
+VAL_DEL_PGSTAT		=	$00
+VAL_DEL_PGCHAN		=	$01
+VAL_DEL_PGOFF		=	$02
+
+valDelPage:
+	.byte	VAL_DEL_PGSTAT
+
+;When the channel page was last drawn, and scratch for the
+;subtraction that decides whether it is due again.
+valDelChnTick:
+	.word	$0000
+valDelChnD:
+	.word	$0000
+
+;Where the channel page puts things.
+VAL_DEL_CHNHDR		=	$02
+VAL_DEL_CHNTOP		=	$04
+
+VAL_DEL_CHNCCH		=	$01
+VAL_DEL_CHNCDV		=	$05
+VAL_DEL_CHNCVC		=	$0A
+VAL_DEL_CHNCEX		=	$0E
+
+;How often the channel page may redraw, in milliseconds.
+;
+;Not a cosmetic limit.  The main loop is what refills sandy's
+;rings, and a page that took long enough to miss a chunk would
+;produce underruns and then display them - a diagnostic that
+;manufactures the fault it reports is worse than none, because
+;the number it shows is real.
+VAL_DEL_CHNRATE		=	100
+
+VAL_DEL_RNGCOL		=	$22
+VAL_DEL_RNGCDA		=	$23
+VAL_DEL_RNGCMD		=	$27
+VAL_DEL_RNGCHF		=	$2E
+VAL_DEL_RNGCFL		=	$33
+VAL_DEL_RNGCUN		=	$3C
+
 ;Scratch for the subtraction.  Not shared with anything - it is
 ;written from the main loop with interrupts off and read one
 ;instruction later.
@@ -293,6 +339,27 @@ strDelCK:
 
 strDelUp2:
 	.defPStr	"UPTIME/LOST"
+
+strDelChanHd:
+	.defPStr	"CH  DEV  VCE  EXP"
+strDelRingHd:
+	.defPStr	"DAC  MODE   HALF  FILLS     UNDER"
+
+strDelDevSID:
+	.defPStr	"SID"
+strDelDevDAC:
+	.defPStr	"DAC"
+strDelDevOff:
+	.defPStr	"---"
+
+;All one length, so a shorter mode never leaves the tail of a
+;longer one behind it.
+strDelModStrm:
+	.defPStr	"STRM"
+strDelModRes:
+	.defPStr	"RES "
+strDelModOff:
+	.defPStr	"OFF "
 
 strDelTempo:
 	.defPStr	"TEMPO"
@@ -474,9 +541,27 @@ main:
 ;	other people are asked to run and a second way in is the
 ;	difference between a report and a shrug.
 		CMP	#$F1
-		BNE	@tstclock
+		BNE	@tstpage
 
 		JSR	_deliaLoadBank
+
+		JMP	main
+
+@tstpage:
+		CMP	#$F5
+		BNE	@tstf7
+
+		LDA	#VAL_DEL_PGCHAN
+		JSR	_deliaPage
+
+		JMP	main
+
+@tstf7:
+		CMP	#$F7
+		BNE	@tstclock
+
+		LDA	#VAL_DEL_PGSTAT
+		JSR	_deliaPage
 
 		JMP	main
 
@@ -561,11 +646,85 @@ deliaUDPRecv:
 
 
 ;-----------------------------------------------------------
+_deliaPage:
+;-----------------------------------------------------------
+;	.A	IN	The page this key asks for.
+;
+;	Asking for the page you are already looking at turns the
+;	display off instead.  One key per page and no separate
+;	key for "off" - which also means there is no way to end up
+;	on a page you did not ask for.
+
+		CMP	valDelPage
+		BNE	@set0
+
+		LDA	#VAL_DEL_PGOFF
+
+@set0:
+		STA	valDelPage
+
+		JSR	initScreen
+
+		LDA	valDelPage
+		CMP	#VAL_DEL_PGOFF
+		BEQ	@out0
+
+		JMP	_deliaRedraw
+
+@out0:
+		RTS
+
+
+;-----------------------------------------------------------
+_deliaAtRC:
+;-----------------------------------------------------------
+;	.A	IN	Row
+;	.X	IN	Column
+;
+;	_deliaRow only reaches the start of a line, and the channel
+;	page is two columns of things rather than one.
+
+		PHX
+
+		JSR	_deliaRow
+
+		PLX
+
+		TXA
+		CLC
+		ADC	numConvHeapPtr
+		STA	numConvHeapPtr
+		LDA	numConvHeapPtr + 1
+		ADC	#$00
+		STA	numConvHeapPtr + 1
+
+		RTS
+
+
+;-----------------------------------------------------------
+_deliaSayRC:
+;-----------------------------------------------------------
+;	.A	IN	Row
+;	.X	IN	Column
+;	ptrTemp0 IN	Pascal string
+
+		JSR	_deliaAtRC
+
+		JMP	_deliaSay
+
+
+;-----------------------------------------------------------
 _deliaRedraw:
 ;-----------------------------------------------------------
 ;	Everything on the screen, from scratch.  Used once at
 ;	startup and again after the clock test has taken the
 ;	display over.
+
+		LDA	valDelPage
+		CMP	#VAL_DEL_PGCHAN
+		LBEQ	_deliaChanDraw
+		CMP	#VAL_DEL_PGOFF
+		BEQ	@off0
 
 		JSR	_deliaBanner
 
@@ -583,6 +742,355 @@ _deliaRedraw:
 		JSR	scottShow
 
 		JMP	_deliaCounters
+
+@off0:
+		RTS
+
+
+;-----------------------------------------------------------
+_deliaChanDraw:
+;-----------------------------------------------------------
+;	The channel page, from scratch.  Only what never changes -
+;	the headings and the channel numbers - because everything
+;	else is redrawn every lap anyway.
+
+		JSR	_deliaBanner
+
+		LDA	#<strDelChanHd
+		STA	ptrTemp0
+		LDA	#>strDelChanHd
+		STA	ptrTemp0 + 1
+		LDA	#VAL_DEL_CHNHDR
+		LDX	#$00
+		JSR	_deliaSayRC
+
+		LDA	#<strDelRingHd
+		STA	ptrTemp0
+		LDA	#>strDelRingHd
+		STA	ptrTemp0 + 1
+		LDA	#VAL_DEL_CHNHDR
+		LDX	#VAL_DEL_RNGCOL
+		JSR	_deliaSayRC
+
+;	Channel numbers, one based, because that is what a DAW
+;	shows and arguing with the DAW helps nobody.
+		LDX	#$00
+
+@chan0:
+		PHX
+
+		TXA
+		CLC
+		ADC	#$01
+		STA	numConvVALUE
+		LDA	#$00
+		STA	numConvVALUE + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	#VAL_DEL_CHNTOP
+		LDX	#VAL_DEL_CHNCCH
+		JSR	_deliaAtRC
+
+		JSR	numConvPRTINT
+
+		PLX
+		INX
+		CPX	#VAL_BEN_NUMMCHN
+		BNE	@chan0
+
+;	And the four DAC numbers, which are MIDI channels 13 to 16
+;	however they are addressed here.
+		LDX	#$00
+
+@ring0:
+		PHX
+
+		TXA
+		CLC
+		ADC	#(VAL_BEN_NUMSVCE + 1)
+		STA	numConvVALUE
+		LDA	#$00
+		STA	numConvVALUE + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	#VAL_DEL_CHNTOP
+		LDX	#VAL_DEL_RNGCDA
+		JSR	_deliaAtRC
+
+		JSR	numConvPRTINT
+
+		PLX
+		INX
+		CPX	#VAL_SND_NUMCHAN
+		BNE	@ring0
+
+		RTS
+
+
+;-----------------------------------------------------------
+_deliaChanRefresh:
+;-----------------------------------------------------------
+;	The live half of the channel page.
+;
+;	Rate limited, and for a real reason rather than tidiness -
+;	see VAL_DEL_CHNRATE.  Sixteen channels and four rings come
+;	to sixty four decimal conversions, and this loop is also
+;	what keeps the rings fed.
+;
+;	The tick is read without SEI.  A torn read of a millisecond
+;	counter being compared against a hundred costs one frame
+;	drawn early, which is a better trade than stalling the
+;	interrupt that the session clock is built on.
+
+		SEC
+		LDA	cntDelTick
+		SBC	valDelChnTick
+		STA	valDelChnD
+		LDA	cntDelTick + 1
+		SBC	valDelChnTick + 1
+		STA	valDelChnD + 1
+
+		LDA	valDelChnD + 1
+		BNE	@draw0
+
+		LDA	valDelChnD
+		CMP	#VAL_DEL_CHNRATE
+		BCS	@draw0
+
+		RTS
+
+@draw0:
+		LDA	cntDelTick
+		STA	valDelChnTick
+		LDA	cntDelTick + 1
+		STA	valDelChnTick + 1
+
+		LDX	#$00
+
+@chan0:
+		PHX
+
+;	What is driving this channel
+		LDA	valBenChDev0, X
+		CMP	#VAL_BEN_DEV_SID
+		BEQ	@sid0
+		CMP	#VAL_BEN_DEV_DAC
+		BEQ	@dac0
+
+		LDA	#<strDelDevOff
+		LDY	#>strDelDevOff
+		BRA	@dev0
+
+@sid0:
+		LDA	#<strDelDevSID
+		LDY	#>strDelDevSID
+		BRA	@dev0
+
+@dac0:
+		LDA	#<strDelDevDAC
+		LDY	#>strDelDevDAC
+
+@dev0:
+		STA	ptrTemp0
+		STY	ptrTemp0 + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	#VAL_DEL_CHNTOP
+		LDX	#VAL_DEL_CHNCDV
+		JSR	_deliaSayRC
+
+;	Which voice it holds
+		PLX
+		PHX
+
+		LDA	valBenChVce0, X
+		STA	numConvVALUE
+		LDA	#$00
+		STA	numConvVALUE + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	#VAL_DEL_CHNTOP
+		LDX	#VAL_DEL_CHNCVC
+		JSR	_deliaAtRC
+
+		JSR	numConvPRTINT
+
+;	And how hard it is being asked to play
+		PLX
+		PHX
+
+		LDA	valBenExpr0, X
+		STA	numConvVALUE
+		LDA	#$00
+		STA	numConvVALUE + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	#VAL_DEL_CHNTOP
+		LDX	#VAL_DEL_CHNCEX
+		JSR	_deliaAtRC
+
+		JSR	numConvPRTINT
+
+		PLX
+		INX
+		CPX	#VAL_BEN_NUMMCHN
+		LBNE	@chan0
+
+;	falls into the rings
+
+
+;-----------------------------------------------------------
+_deliaRingRefresh:
+;-----------------------------------------------------------
+;	What the four streaming rings are doing.
+;
+;	MODE is the one that matters while this is being brought
+;	up.  RES means the whole sample is in the ring and the
+;	hardware is playing it unaided - no refills, no poll, and
+;	the same path samples took before any of this existed.
+;	STRM means it is too big for that and is being fed.
+
+		LDX	#$00
+
+@ring0:
+		PHX
+
+		LDA	flgSndActv0, X
+		BNE	@strm0
+
+;	Not streaming - but is it sounding?  The enable bit says
+;	so, and a resident sample is enabled without being active.
+		TXA
+		ASL
+		ASL
+		ASL
+		ASL
+		TAY
+
+		LDA	$D720, Y
+		AND	#VAL_BEN_ADCTL_EN
+		BEQ	@off0
+
+		LDA	#<strDelModRes
+		LDY	#>strDelModRes
+		BRA	@mode0
+
+@off0:
+		LDA	#<strDelModOff
+		LDY	#>strDelModOff
+		BRA	@mode0
+
+@strm0:
+		LDA	#<strDelModStrm
+		LDY	#>strDelModStrm
+
+@mode0:
+		STA	ptrTemp0
+		STY	ptrTemp0 + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	#VAL_DEL_CHNTOP
+		LDX	#VAL_DEL_RNGCMD
+		JSR	_deliaSayRC
+
+;	Which half the player is in
+		PLX
+		PHX
+
+		LDA	valSndHalf0, X
+		STA	numConvVALUE
+		LDA	#$00
+		STA	numConvVALUE + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	#VAL_DEL_CHNTOP
+		LDX	#VAL_DEL_RNGCHF
+		JSR	_deliaAtRC
+
+		JSR	numConvPRTINT
+
+;	Refills done
+		PLX
+		PHX
+
+		TXA
+		ASL
+		TAY
+
+		LDA	cntSndFill0, Y
+		STA	numConvVALUE
+		LDA	cntSndFill0 + 1, Y
+		STA	numConvVALUE + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	#VAL_DEL_CHNTOP
+		LDX	#VAL_DEL_RNGCFL
+		JSR	_deliaAtRC
+
+		JSR	numConvPRTINT
+
+;	And refills that came too late, which should be nought
+		PLX
+		PHX
+
+		TXA
+		ASL
+		TAY
+
+		LDA	cntSndUndr0, Y
+		STA	numConvVALUE
+		LDA	cntSndUndr0 + 1, Y
+		STA	numConvVALUE + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	#VAL_DEL_CHNTOP
+		LDX	#VAL_DEL_RNGCUN
+		JSR	_deliaAtRC
+
+		JSR	numConvPRTINT
+
+		PLX
+		INX
+		CPX	#VAL_SND_NUMCHAN
+		LBNE	@ring0
+
+		RTS
 
 
 ;-----------------------------------------------------------
@@ -1744,6 +2252,12 @@ _deliaRefresh:
 ;	of them has actually shifted - five decimal conversions a lap
 ;	would be most of what this loop did.
 
+		LDA	valDelPage
+		CMP	#VAL_DEL_PGCHAN
+		LBEQ	_deliaChanRefresh
+		CMP	#VAL_DEL_PGOFF
+		BEQ	@off0
+
 		JSR	_deliaEthRegs
 
 ;	The address only moves once, when DHCP binds, so it is
@@ -1779,6 +2293,7 @@ _deliaRefresh:
 		DEX
 		BPL	@loop0
 
+@off0:
 		RTS
 
 @draw0:
