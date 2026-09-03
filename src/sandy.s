@@ -72,6 +72,20 @@ VAL_SND_SILUSG		=	$80
 ;has to reach before the channel is stopped.
 VAL_SND_NODRAIN		=	$FF
 
+;Arm the audio DMA's alarm interrupt.  OFF, and deliberately.
+;
+;Arming raises a status bit in $D713 that something then has
+;to acknowledge.  If the audio DMA asserts the CPU interrupt
+;line - and nothing here has established whether it does -
+;then an unacknowledged one does not merely go unnoticed, it
+;re-enters for ever and the machine stops.
+;
+;sandyPoll reads the play pointer and does not need any of it,
+;so there is nothing to win by finding out the hard way.  Turn
+;this on in the same change that hooks sandyIRQ into a handler
+;and tests the two together.
+DEF_SND_USEALARM	=	0
+
 
 ;A 32 bit pointer of our own.  $88 to $8F sits between
 ;benito's A32/B32 pair and its patch bank pointers, and is
@@ -1154,6 +1168,7 @@ _sandyArm:
 ;	instead.  All the alarm buys is the poll not having to
 ;	look - so a mistake here costs cycles, never audio.
 
+	.if	DEF_SND_USEALARM
 		PHY
 
 		LDA	valSndHalf0, X
@@ -1174,6 +1189,7 @@ _sandyArm:
 		TSB	$D713
 
 		PLY
+	.endif
 
 		RTS
 
@@ -1183,10 +1199,12 @@ _sandyDisarm:
 ;-----------------------------------------------------------
 ;	Stop channel .X's alarm.
 
+	.if	DEF_SND_USEALARM
 		LDA	valSndIrqBit0, X
 		TRB	$D713
 
 		LDA	#$00
 		STA	$D714, X
+	.endif
 
 		RTS

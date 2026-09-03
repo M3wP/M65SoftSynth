@@ -11,6 +11,14 @@ CC65BIN = C:/cc65/bin
 AS      = $(CC65BIN)/ca65
 LD      = $(CC65BIN)/cl65
 
+# none.cfg puts MAIN between the load address and __STACKSTART__ less
+# __STACKSIZE__, which defaults to $8000 - $800 and caps a program at
+# $6800.  Neither program has a cc65 runtime or a C stack, so that 2K is
+# reserved for something that does not exist, and the real ceiling is the
+# $C000 the documentation has always claimed.  Both symbols are weak so
+# that a program can say so.
+LDFLAGS = -t none -Wl -D,__STACKSTART__=0xC000
+
 SRCDIR  = src
 OBJDIR  = obj
 
@@ -41,6 +49,7 @@ SOURCESD = \
 	$(SRCDIR)/delia.s \
 	$(SRCDIR)/austin.s \
 	$(SRCDIR)/felicity.s \
+	$(SRCDIR)/sandy.s \
 	$(SRCDIR)/nigel.s \
 	$(SRCDIR)/mustafa.s \
 	$(SRCDIR)/foxxy.s \
@@ -65,14 +74,14 @@ $(OBJECT): $(SOURCES)
 	cd $(SRCDIR) && $(AS) -o ../$(OBJECT) rene.s
 
 $(TARGET): $(OBJECT)
-	$(LD) -t none -o $(TARGET) $(OBJECT)
+	$(LD) $(LDFLAGS) -o $(TARGET) $(OBJECT)
 
 $(OBJECTD): $(SOURCESD)
 	@mkdir -p $(OBJDIR)
 	cd $(SRCDIR) && $(AS) -o ../$(OBJECTD) delia.s
 
 $(TARGETD): $(OBJECTD)
-	$(LD) -t none -o $(TARGETD) $(OBJECTD)
+	$(LD) $(LDFLAGS) -o $(TARGETD) $(OBJECTD)
 
 #-----------------------------------------------------------
 # InsDesigner - the patch bank editor (Lazarus / FPC)

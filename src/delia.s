@@ -122,6 +122,8 @@ bootstrap:
 
 	.include	"felicity.s"
 
+	.include	"sandy.s"
+
 	.include	"nigel.s"
 
 	.include	"mustafa.s"
@@ -411,6 +413,7 @@ init:
 		JSR	quincyAutoCal
 
 		JSR	benitoInit
+		JSR	sandyInit
 
 ;	Four and a half seconds of it, nearly all waiting for the
 ;	PHY, so say so first - silence that long is indistinguishable
@@ -447,6 +450,8 @@ init:
 main:
 ;-----------------------------------------------------------
 		JSR	nigelPoll
+
+		JSR	sandyPoll
 
 	.if	DEF_DELIA_USEDHCP
 		JSR	mustafaPoll
@@ -761,6 +766,8 @@ felicityIdle:
 ;	connection gone would be a poor sort of instrument.
 
 		JSR	nigelPoll
+
+		JSR	sandyPoll
 
 	.if	DEF_DELIA_USEDHCP
 		JSR	mustafaPoll

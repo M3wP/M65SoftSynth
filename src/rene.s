@@ -189,10 +189,16 @@ init:
 		JSR	quincyAutoCal
 
 		JSR	benitoInit
+		JSR	sandyInit
 
 		JSR	initIRQ
 
 main:
+;	Refill any sample that needs it.  This is a spin while the
+;	song plays from the IRQ, so a chunk that comes due is
+;	picked up within microseconds of coming due.
+		JSR	sandyPoll
+
 ;		LDA	#$03
 ;		STA	$D020
 ;

@@ -2908,92 +2908,67 @@ _benitoNoteOn:
 		LDA	valBenTmp3 + 2
 		STA	$D726, X
 
-;	Play offset is always the top of the sample.  valBenTmp0 is
-;	the sample base from here on.
+;	Everything the streamer needs, out of the patch record.
+;	sandy never reads a patch - it is handed a parameter block
+;	- so the record's shape stays this module's business, which
+;	matters because the record is what changes.
 		LDY	#BEN_SPCH_REF::psmp
 		LDA	(ptrBenitoA32 + 2), Y
-		STA	$D72A, X
-		STA	valBenTmp0
+		STA	valSndPSrc
 		INY
 		LDA	(ptrBenitoA32 + 2), Y
-		STA	$D72B, X
-		STA	valBenTmp0 + 1
+		STA	valSndPSrc + 1
 		INY
 		LDA	(ptrBenitoA32 + 2), Y
-		STA	$D72C, X
-		STA	valBenTmp0 + 2
+		STA	valSndPSrc + 2
+		LDA	#$00
+		STA	valSndPSrc + 3
 
-;	The start address is where the channel restarts from when it
-;	hits the end, so for a looping patch it is the loop point
-;	rather than the top of the sample.  valBenTmp1 is start,
-;	valBenTmp2 is end.
-		LDA	valBenSmpCtl
-		AND	#VAL_BEN_ADCTL_LOOP
-		BEQ	@noloop
+;	ssiz is a word, and that word is the cap this whole
+;	exercise exists to lift.  Widened to the streamer's 32
+;	bits here; the record catches up separately.
+		LDY	#BEN_SPCH_REF::ssiz
+		LDA	(ptrBenitoA32 + 2), Y
+		STA	valSndPLen
+		INY
+		LDA	(ptrBenitoA32 + 2), Y
+		STA	valSndPLen + 1
+		LDA	#$00
+		STA	valSndPLen + 2
+		STA	valSndPLen + 3
 
-;	start = psmp + lstrt,  end = start + llen
+;	Loop start and length, as offsets from the sample.  Read
+;	whether or not the patch loops - sandy ignores them if it
+;	does not, and a branch to save four reads would cost more
+;	in label than it saves in cycles.
 		LDY	#BEN_SPCH_REF::core + BEN_SPCH_CORE::lstrt
-		CLC
 		LDA	(ptrBenitoA32 + 2), Y
-		ADC	valBenTmp0
-		STA	valBenTmp1
+		STA	valSndPLStrt
 		INY
 		LDA	(ptrBenitoA32 + 2), Y
-		ADC	valBenTmp0 + 1
-		STA	valBenTmp1 + 1
-		LDA	valBenTmp0 + 2
-		ADC	#$00
-		STA	valBenTmp1 + 2
+		STA	valSndPLStrt + 1
+		LDA	#$00
+		STA	valSndPLStrt + 2
+		STA	valSndPLStrt + 3
 
 		LDY	#BEN_SPCH_REF::core + BEN_SPCH_CORE::llen
-		CLC
 		LDA	(ptrBenitoA32 + 2), Y
-		ADC	valBenTmp1
-		STA	valBenTmp2
+		STA	valSndPLLen
 		INY
 		LDA	(ptrBenitoA32 + 2), Y
-		ADC	valBenTmp1 + 1
-		STA	valBenTmp2 + 1
+		STA	valSndPLLen + 1
+		LDA	#$00
+		STA	valSndPLLen + 2
+		STA	valSndPLLen + 3
 
-		JMP	@setaddr
-
-@noloop:
-;	start = psmp,  end = psmp + ssiz
-		LDA	valBenTmp0
-		STA	valBenTmp1
-		LDA	valBenTmp0 + 1
-		STA	valBenTmp1 + 1
-		LDA	valBenTmp0 + 2
-		STA	valBenTmp1 + 2
-
-		LDY	#BEN_SPCH_REF::ssiz
-		CLC
-		LDA	(ptrBenitoA32 + 2), Y
-		ADC	valBenTmp0
-		STA	valBenTmp2
-		INY
-		LDA	(ptrBenitoA32 + 2), Y
-		ADC	valBenTmp0 + 1
-		STA	valBenTmp2 + 1
-
-@setaddr:
-;	Sample start
-		LDA	valBenTmp1
-		STA	$D721, X
-		LDA	valBenTmp1 + 1
-		STA	$D722, X
-		LDA	valBenTmp1 + 2
-		STA	$D723, X
-
-;	Sample end
-		LDA	valBenTmp2
-		STA	$D727, X
-		LDA	valBenTmp2 + 1
-		STA	$D728, X
+		LDA	valBenSmpCtl
+		STA	valSndPCtl
 
 @finish:
-;	Volume and pan.  .X is the channel times 16 here, and
-;	_benitoSetDACLvl leaves it that way for the enable below.
+;	Volume and pan BEFORE the channel is enabled rather than
+;	after, because sandyStart is what enables it now.  .X is
+;	the channel times 16 here and _benitoSetDACLvl leaves it
+;	that way.
 		TXA
 		LSR
 		LSR
@@ -3001,9 +2976,17 @@ _benitoNoteOn:
 		LSR
 		JSR	_benitoSetDACLvl
 
-;	Enable the channel last, once it is fully described
-		LDA	valBenSmpCtl
-		STA	$D720, X
+;	And hand it over.  sandyStart primes the ring, points the
+;	hardware at it and enables the channel last, so there is
+;	no moment where a half described ring is playing.
+		TXA
+		LSR
+		LSR
+		LSR
+		LSR
+		TAX
+
+		JSR	sandyStart
 
 ;		TXA
 ;		LSR
@@ -3308,16 +3291,11 @@ _benitoNoteOff:
 		CMP	#VAL_BEN_DEV_DAC
 		BNE	@exit
 
-;	Audio DMA voice.  There is no release phase, so it just stops.
-		TXA
-		ASL
-		ASL
-		ASL
-		ASL
-		TAX
-
-		LDA	#$00
-		STA	$D720, X
+;	Audio DMA voice.  There is no release phase, so it just
+;	stops - but stopping is sandy's job now, because the ring
+;	has to be left silent and the alarm disarmed as well as
+;	the channel disabled.  .X is already the channel.
+		JSR	sandyStop
 
 		RTS
 
