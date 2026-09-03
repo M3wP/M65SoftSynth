@@ -222,6 +222,15 @@ cntSndUndr0:
 valSndSeen0:
 	.res	VAL_SND_NUMCHAN * 2, $00
 
+;The furthest the play pointer has moved between two polls,
+;masked to the ring.  This is what UNDER is thresholding, so
+;when UNDER climbs and nothing sounds wrong, this says whether
+;the gaps are real - a value near or above SIZ_SND_CHUNK means
+;the poll is genuinely being starved, and a small one means the
+;detector is at fault rather than the timing.
+valSndMaxD0:
+	.res	VAL_SND_NUMCHAN * 2, $00
+
 
 ;-----------------------------------------------------------
 ;Parameters for sandyStart
@@ -1223,6 +1232,25 @@ _sandyUnder:
 ;	Under a chunk is the normal case and by far the common one.
 		LDA	valSndTmp0 + 1
 		AND	#>(VAL_SND_RING - 1)
+		STA	valSndTmp0 + 1
+
+;	Keep the worst gap seen, so the threshold can be judged
+;	against the thing it is thresholding.
+		CMP	valSndMaxD0 + 1, X
+		BCC	@thr0
+		BNE	@max0
+		LDA	valSndTmp0
+		CMP	valSndMaxD0, X
+		BCC	@thr0
+
+@max0:
+		LDA	valSndTmp0
+		STA	valSndMaxD0, X
+		LDA	valSndTmp0 + 1
+		STA	valSndMaxD0 + 1, X
+
+@thr0:
+		LDA	valSndTmp0 + 1
 		CMP	#>SIZ_SND_CHUNK
 		BCC	@out0
 
