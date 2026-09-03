@@ -335,10 +335,14 @@ handles exactly one controller — CC#74, channel 0 only, hardcoded to `$D415/$D
 
 ## Milestone — sample streaming, and attic RAM
 
-**The streaming engine is built, working and on branch `sandy`.  Attic RAM
-itself is not done** - it was attempted, it broke, and it was reverted.  So
-the machinery that makes 8MB possible exists and is proven, and the 8MB does
-not yet.
+**Done.** The streaming engine and attic RAM both, on branch `sandy`.
+
+    per sample    65,535 bytes  ->  bounded only by attic
+    in total         256 KB     ->  8 MB
+
+Verified on 8-bit 22kHz drum material, and on a 317,176 byte 44.1kHz 16-bit
+sample - larger than the whole former staging area - as a one-shot and with
+a loop, over both the `.mma` and `.syx` routes, in both programs.
 
 ### What was wrong, and what turned out to be wrong about it
 
@@ -499,11 +503,12 @@ The cost of both is padding, which is nothing once payloads are in attic.
    moves 4K at a time - is the fix if it proves slow enough to matter.
 5. `sandyShow` is now dead code - the routine survives, nothing calls it.
    Remove it or make it a proper panel.
-6. ~~Exercise a 16-bit patch.~~ **Done** for a one-shot - `test/huge1` is
-   44.1kHz 16-bit. A 16-bit LOOPING patch is still untested, and that is
-   where the samples-versus-bytes doubling actually bites.
-7. `doc/STRUCTURE.md` and `doc/DEVICEMAP.md`: the ring design, the memory
-   map, the samples-versus-bytes distinction and the record-splitting rule.
+6. ~~Exercise a 16-bit patch, looping and not.~~ **Done** - one-shot and
+   looping, both at 44.1kHz, loop offset and length landing where asked.
+   That was the last path the samples-versus-bytes doubling had never run on.
+7. ~~`doc/STRUCTURE.md`, `doc/DEVICEMAP.md` and `doc/DELIA.md`.~~ **Done** -
+   the ring and the alarm, the memory map, the units, and the
+   record-splitting rule with the two silent failures it removed.
 
 ## Roadmap
 
