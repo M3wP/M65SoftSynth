@@ -832,6 +832,19 @@ valBenMFac0:
 	.word		$0000
 	.endrepeat
 
+;The same depth again, pre-scaled for the sample voices instead.
+;
+;A SID wants the swing as a frequency ratio, because it is handed a
+;frequency; a sample wants it as a pitch offset, because the rate is
+;rebuilt from a note.  Both come from one controller value and both are
+;zero together, so flgBenMod covers the pair.
+;
+;Held as depth * 260 - see _benitoDACSwing for why 260 and not 520.
+valBenMDep0:
+	.repeat	VAL_BEN_NUMMCHN
+	.word		$0000
+	.endrepeat
+
 ;The channel's current patch.  Program change writes it, note on reads
 ;it, and the wave table follows it live - which is why a program change
 ;part way through a note still changes the sound, exactly as before.
@@ -1537,6 +1550,22 @@ benitoModulate:
 		INX
 		CPX	#VAL_BEN_NUMSVCE
 		BNE	@loop0
+
+;	And the sample voices.  There is one ring per audio DMA
+;	channel, so one voice to a channel and no map to walk - and
+;	an idle voice says so in its base note.
+		LDX	#$00
+@loop1:
+		LDA	valBenDBas0, X
+		CMP	#$FF
+		BEQ	@next1
+
+		JSR	_benitoDACRate
+
+@next1:
+		INX
+		CPX	#VAL_BEN_NUMDVCE
+		BNE	@loop1
 
 @exit:
 		RTS
@@ -2420,7 +2449,15 @@ _benitoCCChange:
 		LBCS	@exit2
 
 		CMP	#VAL_BEN_DEV_SID
+		BEQ	@moddev
+
+		CMP	#VAL_BEN_DEV_DAC
 		LBNE	@exit2
+
+@moddev:
+;	Which of the two it is decides how the wheel coming back to
+;	zero re-seats, at the bottom of this
+		STA	valBenTmp3
 
 ;	Drums do not wobble
 		LDY	valBenCurCh
@@ -2465,6 +2502,32 @@ _benitoCCChange:
 		LDA	valBenTmp0 + 1
 		STA	valBenMFac0 + 1, Y
 
+;	And the same depth as a pitch offset for the sample voices:
+;	depth * 260, which is (d << 8) + (d << 2) and no multiply
+;	here either.  See _benitoDACSwing.
+		LDA	valBenBuf0 + 2
+		STA	valBenTmp1 + 1
+		LDA	#$00
+		STA	valBenTmp1
+
+		LDA	valBenBuf0 + 2
+		STA	valBenTmp2
+		LDA	#$00
+		STA	valBenTmp2 + 1
+
+	.repeat	2
+		ASL	valBenTmp2
+		ROL	valBenTmp2 + 1
+	.endrepeat
+
+		CLC
+		LDA	valBenTmp1
+		ADC	valBenTmp2
+		STA	valBenMDep0, Y
+		LDA	valBenTmp1 + 1
+		ADC	valBenTmp2 + 1
+		STA	valBenMDep0 + 1, Y
+
 		JSR	_benitoModCheck
 
 ;	The wheel coming back to zero stops the swing, but it would
@@ -2473,6 +2536,18 @@ _benitoCCChange:
 		ORA	valBenTmp0 + 1
 		LBNE	@exit2
 
+		LDA	valBenTmp3
+		CMP	#VAL_BEN_DEV_DAC
+		BNE	@zsid
+
+;	A sample voice re-seats through the one routine that knows
+;	how, which now finds a depth of zero and gives back whatever
+;	bend is standing on its own
+		JSR	_benitoDACRate
+
+		RTS
+
+@zsid:
 		LDA	valBenVKey0, X
 		CMP	#$FF
 		LBEQ	@exit2
@@ -3176,6 +3251,84 @@ _benitoDACKeep:
 
 
 ;-----------------------------------------------------------
+_benitoDACSwing:
+;-----------------------------------------------------------
+;	Add the shared LFO's current swing to the offset already in
+;	valBenTmp1, for the channel whose depth sits at .Y.
+;
+;		swing = |lfo| * (depth * 260) / 2^15
+;
+;	Full wheel and full swing is 128, which is half a semitone -
+;	the same 50 cents the SID gets, and by the same reasoning
+;	that a span that small needs no table.
+;
+;	260 with a shift of fifteen rather than 520 with a shift of
+;	sixteen, because 127 * 520 does not fit in the sixteen bits
+;	the depth is kept in.
+;
+;	.X and .Y survive, and so does valBenTmp1 + 2 - the caller is
+;	keeping its base note there.  valBenTmp0 and valBenTmp2 do
+;	not survive.
+
+		LDA	valBenMDep0, Y
+		STA	valBenTmp0
+		LDA	valBenMDep0 + 1, Y
+		STA	valBenTmp0 + 1
+		LDA	#$00
+		STA	valBenTmp0 + 2
+		STA	valBenTmp0 + 3
+
+		LDA	valBenLFOV0
+		STA	valBenTmp2
+		LDA	#$00
+		STA	valBenTmp2 + 1
+		STA	valBenTmp2 + 2
+		STA	valBenTmp2 + 3
+
+		__BEN_MATH_MEM32_MEM32	valBenTmp0, valBenTmp2
+
+;	The product cannot pass 127 * 33020, so >> 15 is byte 2
+;	shifted up once with the top bit of byte 1 coming in under
+;	it - and the bit below THAT is the rounding one.
+		LDA	$D779
+		ASL
+		LDA	$D77A
+		ROL
+		STA	valBenTmp0
+
+		LDA	$D779
+		AND	#$40
+		BEQ	@sign0
+
+		INC	valBenTmp0
+
+@sign0:
+		LDA	valBenLFOS0
+		BNE	@down0
+
+		CLC
+		LDA	valBenTmp1
+		ADC	valBenTmp0
+		STA	valBenTmp1
+		LDA	valBenTmp1 + 1
+		ADC	#$00
+		STA	valBenTmp1 + 1
+
+		RTS
+
+@down0:
+		SEC
+		LDA	valBenTmp1
+		SBC	valBenTmp0
+		STA	valBenTmp1
+		LDA	valBenTmp1 + 1
+		SBC	#$00
+		STA	valBenTmp1 + 1
+
+		RTS
+
+
+;-----------------------------------------------------------
 _benitoDACRate:
 ;-----------------------------------------------------------
 ;	Rebuild audio DMA voice .X's playback rate from the pitch
@@ -3216,10 +3369,23 @@ _benitoDACRate:
 		LDA	valBenPBOf0 + 1, Y
 		STA	valBenTmp1 + 1
 
+;	The vibrato rides on top of the bend.  Both are offsets in
+;	256ths of a semitone, so they add, and one call then carries
+;	whatever combination happens to be standing - which is the
+;	reason for putting the bend in these units in the first
+;	place.  Portamento will arrive the same way.
+		LDA	valBenMDep0, Y
+		ORA	valBenMDep0 + 1, Y
+		BEQ	@off0
+
+		JSR	_benitoDACSwing
+
+@off0:
 ;	Nothing standing on the channel, so the rate is the one the
 ;	note started on and no arithmetic is worth doing to arrive
-;	back at it.  This is the usual case for a wheel at centre.
-		ORA	valBenTmp1
+;	back at it.  This is the usual case: no wheel, no bend.
+		LDA	valBenTmp1
+		ORA	valBenTmp1 + 1
 		BNE	@bend0
 
 		TXA
@@ -4088,6 +4254,8 @@ _benitoChanSilence:
 		LDA	#$00
 		STA	valBenMFac0, Y
 		STA	valBenMFac0 + 1, Y
+		STA	valBenMDep0, Y
+		STA	valBenMDep0 + 1, Y
 
 		JSR	_benitoModCheck
 
@@ -4181,6 +4349,8 @@ _benitoResetCtrl:
 		LDA	#$00
 		STA	valBenMFac0, Y
 		STA	valBenMFac0 + 1, Y
+		STA	valBenMDep0, Y
+		STA	valBenMDep0 + 1, Y
 
 		JSR	_benitoModCheck
 
@@ -5915,6 +6085,8 @@ _benitoInitCtrl:
 		STA	valBenPedal0, X
 		STA	valBenMFac0, Y
 		STA	valBenMFac0 + 1, Y
+		STA	valBenMDep0, Y
+		STA	valBenMDep0 + 1, Y
 
 		DEX
 		BPL	@loop0
