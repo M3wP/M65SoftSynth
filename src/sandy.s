@@ -452,6 +452,16 @@ sandyStart:
 ;	Seed the underrun watch with where the player is about to
 ;	start, or the first poll measures the distance from zero
 ;	and reports a stutter that never happened.
+;
+;	.Y is the REGISTER offset either side of this - the channel
+;	times sixteen - and the seed wants the channel times two.
+;	Put it back afterwards.  It was not, and the enable below
+;	then went to $D720 + channel * 2: channel 0 by luck, then
+;	channel 0's own start address, then its rate.  Three
+;	channels never enabled and the one that was had its rate
+;	overwritten by a control byte.
+		PHY
+
 		TXA
 		ASL
 		TAY
@@ -460,6 +470,8 @@ sandyStart:
 		STA	valSndSeen0, Y
 		LDA	ptrSndDst + 1
 		STA	valSndSeen0 + 1, Y
+
+		PLY
 
 		JSR	_sandyArm
 
@@ -1545,10 +1557,21 @@ sandyShow:
 ;	to answer is which half of the streamer is broken when no
 ;	sound comes out, and the answer is in the third column:
 ;
-;	  CTL	 what is actually in $D720 - enable, loop, depth
+;	  RAT	 the play RATE, low sixteen bits of $D724
 ;	  DAT	 the first byte sitting in the ring
 ;	  FIL	 refills done
 ;	  PLY	 the play pointer, low sixteen bits
+;
+;	CTL used to be the first column and was worse than
+;	useless.  $D720 does not read back what is written to it -
+;	_benitoInitDACs writes $08 and it reads 4 and 0 - so it
+;	reports status, not the control byte, and reading it told
+;	us nothing while looking like it did.
+;
+;	RAT replaces it because a play pointer that never advances
+;	has one obvious cause, and this is it: the audio DMA steps
+;	the pointer by rate/2^24 per clock, so a rate of zero is a
+;	channel that is enabled, fed, and standing still.
 ;
 ;	If DAT is silence - 0, or 128 for unsigned - the DMA copy
 ;	never landed and the fault is upstream of the hardware.
@@ -1576,9 +1599,9 @@ sandyShow:
 		ASL
 		TAY
 
-		LDA	$D720, Y
+		LDA	$D724, Y
 		STA	numConvVALUE
-		LDA	#$00
+		LDA	$D725, Y
 		STA	numConvVALUE + 1
 
 		PLX
