@@ -510,6 +510,65 @@ The cost of both is padding, which is nothing once payloads are in attic.
    the ring and the alarm, the memory map, the units, and the
    record-splitting rule with the two silent failures it removed.
 
+## Milestone — the DAC channels are deaf to almost everything
+
+The sample channels play the right sample at the right pitch and stop when
+told. Nearly every expressive control does nothing to them, and the reason is
+the same one in every case, so it is worth stating once:
+
+**`$D724-$D726` — the DAC playback rate — is written in exactly ONE place,
+`_benitoNoteOn`, and never touched again for the life of the note.** Anything
+that wants to bend, vibrato or glide a sample has nowhere to put the answer.
+
+Established by reading the code, not by guessing:
+
+| control | SID | DAC | why |
+|---|---|---|---|
+| note-on velocity | seats the sustain | **nothing** | `_benitoSetDACLvl` reads `valBenVol0` and `valBenPan0` only |
+| expression, CC 11 | pulls the sustain down | **nothing** | `valBenExpr0` is read once, in the SID note-on path |
+| volume CC 7, pan CC 10 | — | works | the two things `_benitoSetDACLvl` does read |
+| pitch bend | works | **nothing** | `_benitoPBUpdate` computes an offset nothing applies to the rate |
+| modulation, CC 1 | LFO to pitch | **nothing** | same: no live rate |
+| portamento | absent | absent | nothing anywhere; not a DAC-specific gap |
+
+### What that implies about the shape of the work
+
+Velocity and expression are the cheap half. They are level, `_benitoSetDACLvl`
+already computes a level from two inputs, and it becomes four. The only real
+decision is how velocity and expression combine with CC 7 - multiplicative is
+the conventional answer and the sin/cos pan maths is already there to borrow
+from.
+
+Pitch bend, modulation and portamento are the other half, and they are all one
+problem wearing three hats: **a DAC channel needs its rate recomputed while it
+sounds.** `_benitoCalcSmpRate` already does the arithmetic from a note number,
+and it is three math-unit passes - too much to run per tick on four channels
+without measuring first. The likely shape is a per-channel current-rate value
+updated when something moves it, rather than recomputed from scratch.
+
+Where that update runs wants deciding deliberately, not by default. The
+millisecond tick is what the AppleMIDI session clock is built from, and
+`sandy` has already been moved out of it once for exactly this reason.
+
+### Portamento, both engines
+
+Not a DAC gap - there is no portamento anywhere, for SID either. Worth taking
+together, because both need the same thing: a target pitch, a current pitch,
+and a rate to walk one to the other. SID has the easier end, since it already
+rewrites its frequency registers continuously for vibrato and the wave table.
+
+CC 5 is portamento time and CC 65 the on/off switch; neither is handled today.
+
+### Order
+
+1. Velocity and expression into `_benitoSetDACLvl`. Self-contained, audible,
+   and needs no new machinery.
+2. A live per-channel rate for the DAC, and pitch bend onto it. That is the
+   piece everything else hangs off.
+3. Modulation onto the same rate.
+4. Portamento, SID and DAC together.
+
+
 ## Roadmap
 
 Direction set by the author, recorded so it is not lost:
