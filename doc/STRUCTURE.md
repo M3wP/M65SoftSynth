@@ -775,6 +775,29 @@ the comparison, so the ratchet dies with the note but the fader position
 survives it - a note started after an ignored upward sweep comes in at the new
 high value, not at the ratcheted-down one.
 
+### The DAC channels behave differently, and correctly
+
+Everything above is a SID limitation. On the four sample channels expression
+**lifts as well as pulls**, which is what the MIDI specification asks for.
+
+A sample channel's level is not a register that decays toward a floor, it is a
+multiply:
+
+    level = volume * velocity * expression, then split by pan
+
+recomputed by `_benitoSetDACLvl` whenever any of the three moves. There is
+nothing to ratchet and nothing to refuse.
+
+So a tester riding CC 11 hears one thing on channels 1-12 and another on
+13-16, and will reasonably report it as a bug. It is not, and the direction
+matters: **the DAC channels are the conformant ones and the SID is the
+exception.** Copying the ratchet across for consistency would mean breaking
+the spec on hardware that has no reason to break it.
+
+Velocity divides the same way and for the same reason. The SID seats it into
+the sustain at note on and cannot revisit it; the DAC simply keeps it per
+voice in `valBenDVel0` and folds it into every level it computes.
+
 ## Channel mode messages
 
 Per channel, as the MIDI spec has them - a sequencer emits them on every
