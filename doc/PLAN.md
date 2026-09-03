@@ -653,12 +653,23 @@ game embedding this engine does not surrender 256K of main memory to its
 music. That is what makes the engine viable in an application rather than as
 a program in its own right.
 
-Which raises a follow-up worth doing for that audience: **the ring size
-should be a build constant.** `$1000` halves are sized for 44.1kHz 16-bit,
-where they buy a 46ms deadline. At 11kHz 8-bit a chunk lasts **372ms** -
-roughly eight times more headroom than anyone needs - and the four rings are
-holding 32K of bank 1 that an embedding application would rather have.
-`$400` halves would still leave 93ms at 11kHz and cost 8K instead of 32K.
+The obvious follow-up from that would be to shrink the rings, since a chunk
+lasts **372ms** at 11kHz 8-bit against the 46ms it buys at 44.1kHz 16-bit -
+eight times more headroom than anyone needs, holding 32K of bank 1.
+
+**Already measured, and the answer is no.** `$400` halves were tried and work,
+but above about 11kHz the extra DMA jobs cost more time than the memory is
+worth. **`$1000` is the sweet spot** and stays the default.
+
+The reason is the same one that made the loop-doubling fix worthwhile: with
+these transfers **the cost is the job count, not the bytes**. The DMA
+streamlines sequential fetches, so a larger job is disproportionately cheaper
+than several small ones, and halving the chunk does not halve the work - it
+roughly doubles the setups.
+
+Making `SIZ_SND_CHUNK` a build constant is still worth doing for an embedding
+application that knows it will never exceed 11kHz and wants the 24K back. It
+is a knob, not a default.
 
 ### Decouple the LFO from the pulse - Delia's vibrato is chunky
 
