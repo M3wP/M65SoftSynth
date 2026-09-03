@@ -333,88 +333,134 @@ handles exactly one controller — CC#74, channel 0 only, hardcoded to `$D415/$D
 5. `majere.s` (CIA timing harness) and `senora.s` (sample-player harness) in `_OLD/` are
    available as isolated test rigs if timing or DMA behaviour needs cornering.
 
-## Milestone — attic-RAM sample streaming
+## Milestone — sample streaming, and attic RAM
 
-Sample space is the hard ceiling on this synth, and there are **two** limits
-behind it that are easy to mistake for one:
+**The streaming engine is built, working and on branch `sandy`.  Attic RAM
+itself is not done** - it was attempted, it broke, and it was reverted.  So
+the machinery that makes 8MB possible exists and is proven, and the 8MB does
+not yet.
+
+### What was wrong, and what turned out to be wrong about it
+
+Two limits, easy to mistake for one, and only one of them has moved:
 
 - **64KB per sample.** The audio DMA's end address at `$D727/$D728` is
-  **16 bits**, compared against the low half of the play pointer at
-  `$D72A/$D72B`, so a channel's start and end must share one 64K bank. `ssiz`
-  in `BEN_SPCH_REF` is a `.word` for the same reason.
-- **256KB for everything.** Patch payloads land in main RAM between
-  `VAL_REN_PBNKSTRT` (`$00020000`) and `VAL_SCO_PBNKEND` (`$00060000`) - and
-  `$00060000` is the top of the machine's 384KB, so there is nothing above it
-  to take.
+  **16 bits**. **Lifted** - `sandy` runs each channel as a fixed hardware
+  loop over an 8K ring and feeds the sample through it, so that register now
+  bounds the *ring* and not the sample. But see the record-size cap below,
+  which now binds instead.
+- **256KB for everything.** Payloads live between `VAL_REN_PBNKSTRT` and
+  `VAL_SCO_PBNKEND` in main memory. **Not lifted.** This is what attic was
+  for.
 
-`test/demo1.mma` spends 49,982 bytes on three drum samples; one kick is 27,600.
-A usable kit does not fit and a multisampled instrument is not close.
+### The engine, as built
 
-The 8MB of attic RAM at `$08000000` is the answer, but **the audio DMA cannot
-reach it** - the channel address registers are 24 bit. So the data has to be
-copied, in `$1000` chunks, into a double buffer the DMA can see, refilling each
-half while the other plays. That engine exists and works in the AnotherWorld
-fork (`_OLD/AnotherWorld/sandy.s`), written for a 4-channel MOD player and
-entangled with `sully.s`, so this is an extraction rather than a copy.
+`src/sandy.s`, extracted from the AnotherWorld fork rather than transliterated
+- the hardware protocol came over, the Amiga MOD player it was welded to did
+not.
 
-**Streaming replaces direct playback rather than sitting beside it.** One path,
-not two.
+- **A ring per channel**, two `$1000` halves, at `$00010000`-`$00017FFF` in
+  bank 1. Not carved out of the patch bank: doing that cost 64KB of bank
+  before the payloads had left it, and a 219KB kit that had loaded for weeks
+  started answering "bank full".
+- **Refills on the main loop**, not in the interrupt. The alarm - `$D714 +
+  channel`, an offset back from the buffer end counted in **pages**, which is
+  why one pair of values suits all four channels - only sets a flag. The play
+  pointer is the source of truth, so a wrong or absent alarm costs cycles and
+  never audio.
+- **Loops live in the DATA, not the hardware.** The ring is a sliding window
+  over a stream that is already logically infinite, so no pointer fix-ups are
+  needed for loop position or boundary alignment. This is the biggest
+  departure from the fork and it holds up on real material.
+- **Short loops fill by doubling** the ring onto itself - 9 jobs for a 16
+  byte loop instead of 256, and better as the loop shortens.
+- **A sample that fits in the ring is copied once** and replayed from there,
+  so a drum kit costs four copies at the top of a song and none after.
+- **One half is primed in the interrupt, the other on the main loop**, which
+  halves the DMA done with the tick held off.
 
-Three things follow that are worth writing down before the work starts:
+Measured: DMA moves ~64KB in a quarter of an NTSC frame, so a 4K chunk is
+about **260us**. A chunk lasts **186ms** at 22kHz. Roughly three orders of
+magnitude of margin.
 
-- **The size cap moves rather than lifting.** Once every sample streams, the DMA
-  only ever points at a chunk buffer, so the 16-bit end register stops bounding
-  the sample and starts bounding the buffer. The sample's real extent then needs
-  somewhere 32-bit wide to live, which is what the new page is for.
-- **A new page 2 on the `$20` record** carries a `flags` byte, a `.dword` attic
-  base and a `.dword` true length, superseding `psmp` and `ssiz`. Page 0 and
-  page 1 do not move, so every existing `.mma` and `.syx` still loads - and note
-  **page 1 is already the audio payload**, handled at `@valsdat` in
-  `benitoAcceptPBPage`, which is why the new one is 2.
-- **A sample over 64KB arrives as consecutive page-1 records**, because the
-  record frame's size field is BE16 on disk and on the wire alike. Today a
-  second page-1 record for an index overwrites the first; it has to **append**.
-  That change is what actually lifts the cap.
+### Attic RAM - attempted, reverted, still open
 
-### The IRQ cost, which is the real risk
+`VAL_REN_PBNKSTRT` was moved to `$08000000` and `psmp` widened to four bytes.
+The result: **every SID patch went silent while samples kept playing.**
 
-The fork does the 4KB refill **inside** the interrupt. Delia must not: the
-millisecond tick is what the AppleMIDI session clock is built from, and
-`deliaIRQ` is deliberately short.
+The tempting reading was that a CPU 32-bit indirect cannot read attic back -
+voice patches are copied out of staging by the CPU, samples are fetched by
+the DMA, and only the CPU path broke. **The author says a 32-bit `LDA` reads
+`$08000000` perfectly well**, so that reading is wrong and the real cause is
+still unidentified.
 
-So the interrupt only reads `$D713`, acks, and sets a per-channel "needs refill"
-flag - a dozen instructions - and `sandyPoll` does the copy on the main loop
-beside `nigelPoll` and `scottPoll`. The deadline is generous: worst case is
-16-bit at 32kHz, 64KB/s, so a `$1000` chunk lasts **64ms**, and the main loop
-turns over far faster than that even mid-transaction.
+What is known:
 
-What that leaves, stated rather than hidden: the ADMA interrupt shares the CPU
-line with the CIA, so the CIA's own interrupt stays *latched* while ADMA is
-serviced. A tick is therefore **delayed, not lost** - the count does not drift,
-only the timestamp jitters, and drift is what a peer notices. That is the thing
-to measure at the far end rather than assume.
+- `psmp` is four bytes now and stayed that way. It is loader-assigned, never
+  written by any tool, so widening it is invisible to the format.
+- Both loaders already write payload bytes through 32-bit indirects, and
+  `benitoAcceptPBPage` already reads them back the same way. No new
+  mechanism was needed and none was added.
+- `scott`'s floor and ceiling checks were re-derived against `$08000000` and
+  `$08800000` and both pass.
 
-**Underruns are the number that matters** and must be counted and shown, not
-inferred from how it sounds.
+**Next step is a test, not another attempt**: write a known pattern to attic
+through `NOP + STA (ptr),Z`, read it back, compare, report. Thirty lines.
+Moving a whole patch bank and listening to what stops is not a diagnostic.
 
-### Order, and where it happens
+### The per-sample cap that now binds
 
-Rene first, then Delia. Rene has ~21,000 cycles of IRQ headroom and no session
-clock to keep, so the streamer can be brought up somewhere a stall is audible
-without being destabilising. `rene.s` already carries the hook comment for it:
-*"Something more useful belongs here once the DACs are on ring buffers and their
-own IRQs"*.
+A record's size field is **BE16** on disk and on the wire, and `ssiz` is a
+word, so **one sample cannot exceed 65,535 bytes** however much attic there
+is. A genuinely large sample needs consecutive page-1 records for the same
+index to **append** rather than overwrite - the first sets `psmp`, each
+advances the cursor, and the length accumulates into a 32-bit field.
 
-Buffers go at `$00050000`-`$00057FFF`, all inside one 64K bank because of the
-16-bit end register, and `VAL_SCO_PBNKEND` drops to `$00050000`. The bank loses
-64K and does not care - with payloads gone to attic it holds descriptors only.
+Attic lifts the total. The append rule lifts the individual. A massive
+sample needs both, and neither is done.
 
-It touches the bank format, both loaders, benito's note-on, both IRQ paths and
-both tools, so it lives on branch **`sandy`** until it plays.
+### Things established along the way, worth not rediscovering
 
-The per-channel buffer detail - control register, which half is playing, play
-pointer against end, refills, underruns - is the whole debugging surface for the
-port, and folds into the F5 channel page below rather than needing its own.
+- **`$D720` does not read back what is written to it.**
+  `_benitoInitDACs` writes `$08` and it reads 4. It reports status of some
+  kind. Any display or logic that asks it for the control byte is reading
+  fiction.
+- **The `$C000` ceiling was never told to the linker.** Plain `cl65 -t none`
+  caps `MAIN` at `__STACKSTART__` less `__STACKSIZE__` - `$6800`, 26,624
+  bytes - and Delia was at 25,860 of it. Neither program has a cc65 runtime,
+  so `__STACKSTART__` now says `$C000` and `MAIN` is `$A800`.
+- **`lstrt` and `llen` are counted in SAMPLES**, not bytes, and are doubled
+  for 16-bit data where the record is read. Nothing did this before, on any
+  path, so 16-bit looping patches looped over half their region. `ssiz`
+  stays in bytes. Nothing enforces the distinction and InsDesigner does no
+  checking.
+- **16-bit sample patches are entirely untested.** Every test has been 8-bit
+  material, where a sample and a byte are the same thing.
+
+### The screen
+
+`F5` the channel page, `F7` the status page, either key again for neither -
+which is the headless mode. Only the drawing stops; the tick keeps running,
+because the session clock is built on it.
+
+The channel page carries device, voice, expression and a gate block per
+channel, and the four rings with mode, half, fills and underruns. It is rate
+limited to 10Hz: sixty four decimal conversions a pass on the loop that also
+feeds the rings would have manufactured the underruns it reports.
+
+The gate is built from the voices, because `valBenVChn0` says which channel
+owns a voice and nothing says which voices a channel owns - a POLY channel
+has several and the note may be on any of them.
+
+### Still to do
+
+1. Establish attic access with a deliberate test, then move payloads.
+2. The append rule and a 32-bit length, for samples over 64KB.
+3. Take `sandyShow`'s four debug rows out of Rene's main loop, or make them
+   a proper panel.
+4. Exercise a 16-bit patch, looping and not.
+5. `doc/STRUCTURE.md` and `doc/DEVICEMAP.md`: the ring design, the memory
+   map, and the samples-versus-bytes distinction.
 
 ## Roadmap
 
