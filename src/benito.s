@@ -230,6 +230,22 @@ valBenCalOK:
 VAL_BEN_DEFPPQNT	=	48
 
 
+;Which sample patch the last page 1 record belonged to, and
+;its size while that is being worked out.
+;
+;A record's size field is sixteen bits, on disk and on the
+;wire alike, so a sample bigger than 65,535 bytes cannot
+;arrive as one record - it comes as several, and they have to
+;ADD UP rather than each replacing the last.  $FF is "none
+;yet", which a page 0 record restores.
+valBenLastSmp:
+	.byte	$FF
+valBenSmpIx:
+	.byte	$00
+valBenSmpSz:
+	.word	$0000
+
+
 ptrBenitoA32	=	$80
 ptrBenitoB32	=	$84
 
@@ -277,7 +293,7 @@ ptrBenitoPBDes16=	$94
 	.struct	BEN_SPCH_REF
 		type	.byte
 		core	.tag	BEN_SPCH_CORE
-		ssiz	.word
+		ssiz	.dword
 		psmp	.res	4
 	.endstruct
 
@@ -1446,6 +1462,8 @@ benitoAcceptPBPage:
 		LDA	(ptrBenitoPBDes16), Y
 		AND	#$1F
 
+		STA	valBenSmpIx
+
 		ASL
 		TAX
 		LDA	idxBenSPc0, X
@@ -1464,13 +1482,35 @@ benitoAcceptPBPage:
 
 
 @valsdat:
-		LDZ	#BEN_SPCH_REF::ssiz + 1
+;	This record's size, little endian, where the frame carries
+;	it big endian.
 		LDY	#BEN_PBHD_DESC::sizeBE
 		LDA	(ptrBenitoPBDes16), Y
-		STA	(ptrBenitoA32), Z
+		STA	valBenSmpSz + 1
 		INY
-		DEZ
 		LDA	(ptrBenitoPBDes16), Y
+		STA	valBenSmpSz
+
+;	Same sample as the last data record?  Then this one
+;	CONTINUES it - the loader wrote the bytes straight after
+;	the ones before, so the address stands and only the length
+;	grows.  That is what carries a sample past 65,535 bytes.
+		LDA	valBenSmpIx
+		CMP	valBenLastSmp
+		BEQ	@valsapp
+
+		STA	valBenLastSmp
+
+		LDZ	#BEN_SPCH_REF::ssiz
+		LDA	valBenSmpSz
+		STA	(ptrBenitoA32), Z
+		INZ
+		LDA	valBenSmpSz + 1
+		STA	(ptrBenitoA32), Z
+		INZ
+		LDA	#$00
+		STA	(ptrBenitoA32), Z
+		INZ
 		STA	(ptrBenitoA32), Z
 
 		LDZ	#BEN_SPCH_REF::psmp
@@ -1498,6 +1538,34 @@ benitoAcceptPBPage:
 		STA	ptrBenitoB32 + 3
 		STA	(ptrBenitoA32), Z
 
+		JMP	@valsadv
+
+
+@valsapp:
+;	A continuation.  Only the length moves; the data is
+;	contiguous with what came before it, so psmp still names
+;	the first byte of the whole sample.
+		LDZ	#BEN_SPCH_REF::ssiz
+
+		CLC
+		LDA	(ptrBenitoA32), Z
+		ADC	valBenSmpSz
+		STA	(ptrBenitoA32), Z
+		INZ
+		LDA	(ptrBenitoA32), Z
+		ADC	valBenSmpSz + 1
+		STA	(ptrBenitoA32), Z
+		INZ
+		LDA	(ptrBenitoA32), Z
+		ADC	#$00
+		STA	(ptrBenitoA32), Z
+		INZ
+		LDA	(ptrBenitoA32), Z
+		ADC	#$00
+		STA	(ptrBenitoA32), Z
+
+
+@valsadv:
 		LDY	#BEN_PBHD_DESC::sizeBE + 1
 
 		CLC
@@ -1572,6 +1640,13 @@ benitoAcceptPBPage:
 ;		JMP	@next4
 
 @valscore:
+;	A core record starts a sample afresh, so the next data
+;	record for it begins rather than continues.  Without this
+;	a second load of the same bank would append to the length
+;	the first one left behind.
+		LDA	#$FF
+		STA	valBenLastSmp
+
 		INY
 		LDA	(ptrBenitoPBDes16), Y
 		CMP	#>.sizeof(BEN_SPCH_CORE)
@@ -2942,8 +3017,11 @@ _benitoNoteOn:
 		INY
 		LDA	(ptrBenitoA32 + 2), Y
 		STA	valSndPLen + 1
-		LDA	#$00
+		INY
+		LDA	(ptrBenitoA32 + 2), Y
 		STA	valSndPLen + 2
+		INY
+		LDA	(ptrBenitoA32 + 2), Y
 		STA	valSndPLen + 3
 
 ;	Loop start and length, as offsets from the sample.  Read

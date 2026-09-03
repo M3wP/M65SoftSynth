@@ -74,12 +74,21 @@ procedure TInsDesignerSampleFrame.SpeedButton2Click(Sender: TObject);
         try
            	m.LoadFromFile(InsDesignerMainDMod.OpenDialog2.FileName);
 
-            if  m.Size <= 65535 then
+{           There used to be a 65,535 byte limit here, and worse than the
+            limit was that it failed SILENTLY - the file was chosen, nothing
+            happened, and nothing said why.
+
+            The limit came from the record size field being sixteen bits.
+            That is still true of one RECORD, but a sample is now split
+            across as many as it needs, so it no longer binds the sample. }
+            if  m.Size > 0 then
                 begin
             	SetLength(FSPatch.Data, m.Size);
             	Move(PByte(m.Memory)[0], FSPatch.Data[0], m.Size);
 
                 Edit2.Text:= IntToStr(m.Size);
+
+                FSPatch.Dirty:= True;
                 end;
 
         	finally

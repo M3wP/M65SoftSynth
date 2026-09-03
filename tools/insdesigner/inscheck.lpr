@@ -54,16 +54,28 @@ procedure Report(const AName, AProblem: string);
         end;
     end;
 
-function Find(const AList: TInsRecordList; const ARec: TInsRecord): Integer;
+{   Find one unclaimed record with this type, index and page.
+
+    AUsed marks the ones already spoken for, which matters now that a
+    sample larger than the sixteen bit size field arrives as SEVERAL page 1
+    records under one key.  Returning the first match every time compared
+    all ten of them against the same one and reported nine differences at
+    byte 0 - a fault in the comparison, dressed up as a fault in the data. }
+function Find(const AList: TInsRecordList; const ARec: TInsRecord;
+        var AUsed: array of Boolean): Integer;
     var
     i: Integer;
 
     begin
     for i:= 0 to AList.Count - 1 do
-        if  (AList[i].RType = ARec.RType)
+        if  (not AUsed[i])
+        and (AList[i].RType = ARec.RType)
         and (AList[i].Index = ARec.Index)
         and (AList[i].Page = ARec.Page) then
+            begin
+            AUsed[i]:= True;
             Exit(i);
+            end;
 
     Result:= -1;
     end;
@@ -73,11 +85,23 @@ function Find(const AList: TInsRecordList; const ARec: TInsRecord): Integer;
 function SameSet(const A, B: TInsRecordList): string;
     var
     i, j, k: Integer;
+    used: array of Boolean;
 
     begin
+{   A multiset, not a set.  Several records can share a key and each of
+    them has to be matched exactly once. }
+    SetLength(used, B.Count);
+
+    for i:= 0 to B.Count - 1 do
+        used[i]:= False;
+
+{   NOT a count check.  B legitimately holds more than A - a bank that
+    leaned on the engine to default its device map gains a 40/0/0 on the
+    way out, which Added reports as a note because it is information
+    gained rather than lost. }
     for i:= 0 to A.Count - 1 do
         begin
-        j:= Find(B, A[i]);
+        j:= Find(B, A[i], used);
 
         if  j < 0 then
             Exit(Format('%.2x/%d/%d is missing',
@@ -106,12 +130,20 @@ function SameSet(const A, B: TInsRecordList): string;
 function Added(const A, B: TInsRecordList): string;
     var
     i: Integer;
+    used: array of Boolean;
 
     begin
     Result:= '';
 
+{   Its own claim list, so that N records under one key report as added
+    only when A has fewer than N of them - not the moment A has any. }
+    SetLength(used, A.Count);
+
+    for i:= 0 to A.Count - 1 do
+        used[i]:= False;
+
     for i:= 0 to B.Count - 1 do
-        if  Find(A, B[i]) < 0 then
+        if  Find(A, B[i], used) < 0 then
             Result:= Result + Format(' %.2x/%d/%d',
                     [B[i].RType, B[i].Index, B[i].Page]);
     end;

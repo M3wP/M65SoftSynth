@@ -37,6 +37,17 @@ const
     lost on a round trip through either file format. }
     VAL_META_LEN    = 8;
 
+{   How much sample data goes in one record.
+
+    The size field on the wire is sixteen bits, so no single record can
+    carry more than 65,535 bytes however large the sample is.  A bigger one
+    is split across consecutive page 1 records for the same patch, which the
+    synth adds together rather than letting each replace the last.
+
+    32K rather than the full 65,535 because a round number is easier to
+    recognise in a hex dump, and nothing is gained by the last 32K. }
+    VAL_INS_SPLIT   = $8000;
+
 {   One place.  Shown in the title bar and in Help / About. }
     LIT_INS_VERSION = '0.00.76B';
 
@@ -544,6 +555,7 @@ constructor TSamplePatch.Create;
 procedure TSamplePatch.AddRecords(const AList: TInsRecordList);
     var
     r: TInsRecord;
+    o, n: Integer;
 
     begin
     r:= TInsRecord.Create(VAL_BENO_STYP, Index, 0, 16);
@@ -566,17 +578,31 @@ procedure TSamplePatch.AddRecords(const AList: TInsRecordList);
 
     AList.Add(r);
 
-    if  Length(Data) > 0 then
-        begin
-        r:= TInsRecord.Create(VAL_BENO_STYP, Index, 1, Length(Data));
+{   Split across as many records as it takes.  One record cannot hold more
+    than the sixteen bit size field allows, and a sample can. }
+    o:= 0;
 
-        Move(Data[0], r.Data[0], Length(Data));
+    while o < Length(Data) do
+        begin
+        n:= Length(Data) - o;
+
+        if  n > VAL_INS_SPLIT then
+            n:= VAL_INS_SPLIT;
+
+        r:= TInsRecord.Create(VAL_BENO_STYP, Index, 1, n);
+
+        Move(Data[o], r.Data[0], n);
 
         AList.Add(r);
+
+        Inc(o, n);
         end;
     end;
 
 function TSamplePatch.ReadRecord(const ARec: TInsRecord): Boolean;
+    var
+    o: Integer;
+
     begin
     Result:= True;
 
@@ -597,13 +623,23 @@ function TSamplePatch.ReadRecord(const ARec: TInsRecord): Boolean;
 
             LoopStart:= (ARec.Data[12] shl 8) or ARec.Data[13];
             LoopLen:= (ARec.Data[14] shl 8) or ARec.Data[15];
+
+{           A core record starts the sample afresh.  Data records APPEND
+            now, so without this a second read would add to whatever the
+            first one left behind. }
+            SetLength(Data, 0);
             end;
 
         1:  begin
-            SetLength(Data, Length(ARec.Data));
+{           Append rather than replace.  A sample larger than the sixteen
+            bit size field arrives as several of these and they have to add
+            up - see VAL_INS_SPLIT. }
+            o:= Length(Data);
+
+            SetLength(Data, o + Length(ARec.Data));
 
             if  Length(ARec.Data) > 0 then
-                Move(ARec.Data[0], Data[0], Length(ARec.Data));
+                Move(ARec.Data[0], Data[o], Length(ARec.Data));
             end;
 
         else

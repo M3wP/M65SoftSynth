@@ -128,7 +128,23 @@ def meta8(name):
     return s.encode('latin-1')
 
 
+#  How much sample data goes in one record.  The size field is sixteen
+#  bits, so a bigger sample is split across consecutive page 1 records for
+#  the same patch and the synth adds them up.  32K rather than the full
+#  65,535 because a round number is easier to spot in a dump, and matches
+#  VAL_INS_SPLIT in InsDesignerTypes.pas.
+SPLIT = 0x8000
+
+
 def rec(typ, idx, sub, payload):
+    #  The size field is sixteen bits and this used to shift a larger
+    #  number into it, which does not fail - it writes a record whose
+    #  length is the low half of the truth and whose tail is read as the
+    #  next record's header.  Refuse instead.
+    if len(payload) > 0xFFFF:
+        raise ValueError('record %02X/%d/%d is %d bytes, size field is 16 bit'
+                         % (typ, idx, sub, len(payload)))
+
     return (bytes([typ, idx, sub, (len(payload) >> 8) & 0xFF,
                    len(payload) & 0xFF]) + payload)
 
@@ -143,7 +159,19 @@ def sample_patch(idx, name, data, key=60, rate=RATE, signed=True,
                    (loopstart >> 8) & 0xFF, loopstart & 0xFF,
                    (looplen >> 8) & 0xFF, looplen & 0xFF]))
     assert len(head) == 16, len(head)
-    return rec(VAL_STYP, idx, 0, head) + rec(VAL_STYP, idx, 1, data)
+
+    out = rec(VAL_STYP, idx, 0, head)
+
+    #  As many data records as it takes.  benitoAcceptPBPage adds
+    #  consecutive page 1 records for one index together rather than
+    #  letting each replace the last, which is what carries a sample past
+    #  the sixteen bit size field.
+    off = 0
+    while off < len(data):
+        out += rec(VAL_STYP, idx, 1, data[off:off + SPLIT])
+        off += SPLIT
+
+    return out
 
 
 # SID control bytes, GATE already in them.  The wave table hands its
