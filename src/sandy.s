@@ -158,6 +158,17 @@ valSndLpLen0:
 valSndSil0:
 	.res	VAL_SND_NUMCHAN, VAL_SND_SILSGN
 
+;The ring holds one whole sample, and this is where it came
+;from.  Together they are what lets a repeated note skip the
+;copy: same source, still whole, nothing to do but rewind.
+;
+;Streaming clears the flag, because streaming is exactly the
+;case where the ring stops holding one whole anything.
+flgSndWhole0:
+	.res	VAL_SND_NUMCHAN, $00
+valSndHave0:
+	.res	VAL_SND_NUMCHAN * 4, $00
+
 ;Refills done, and refills that arrived too late.  The second
 ;is the number that matters and the reason it is counted here
 ;rather than inferred from how it sounds.
@@ -214,6 +225,8 @@ valSndTake:
 
 valSndTmp0:
 	.dword	$00000000
+valSndTmp1:
+	.dword	$00000000
 
 
 ;-----------------------------------------------------------
@@ -266,6 +279,7 @@ sandyInit:
 		STA	valSndHalf0, X
 		STA	flgSndNeed0, X
 		STA	flgSndLoop0, X
+		STA	flgSndWhole0, X
 
 		LDA	#VAL_SND_NODRAIN
 		STA	valSndDrain0, X
@@ -325,6 +339,23 @@ sandyStart:
 
 		JSR	sandyStop
 
+;	A sample with no bytes in it cannot be played, and must
+;	not reach the DMA: F018 reads a count of zero as SIXTY
+;	FOUR KILOBYTES, so an empty patch would not fail quietly -
+;	it would spray 64K of attic RAM over low memory.
+		LDA	valSndPLen
+		ORA	valSndPLen + 1
+		ORA	valSndPLen + 2
+		ORA	valSndPLen + 3
+		BNE	@take0
+
+		PLZ
+		PLY
+		PLX
+
+		RTS
+
+@take0:
 ;	Take a copy of everything, because the parameter block
 ;	belongs to the caller and will be overwritten by the next
 ;	note on - which may well arrive before this channel has
@@ -341,6 +372,22 @@ sandyStart:
 		STA	valSndHalf0, X
 		STA	flgSndNeed0, X
 
+;	Does the whole thing fit in the ring?  Then it is not a
+;	streaming job at all - load it once, point the hardware
+;	at it, and let the DMA loop or stop on its own exactly as
+;	it did before any of this existed.
+		JSR	_sandyIsWhole
+		BCC	@stream0
+
+		JSR	_sandyResident
+
+		PLZ
+		PLY
+		PLX
+
+		RTS
+
+@stream0:
 ;	Fill both halves before anything is enabled.  If the
 ;	sample is shorter than the ring this writes silence into
 ;	the tail and arms the drain, which is exactly right.
@@ -417,10 +464,16 @@ sandyStop:
 ;-----------------------------------------------------------
 ;	Channel .X stops now.
 ;
-;	Silence is written into the ring as well as the channel
-;	being disabled.  Belt and braces, but a channel that is
-;	re-enabled by a note on before its first refill would
-;	otherwise play whatever the last sample left there.
+;	The ring is deliberately left ALONE.  It would be tidier
+;	to silence it, and it would also defeat the whole resident
+;	path: a drum that is still sitting in the ring is exactly
+;	what lets the next hit skip the copy, and note off happens
+;	between every pair of hits.
+;
+;	Nothing can be heard out of a disabled channel, and
+;	sandyStart overwrites or re-points the ring before it
+;	enables anything, so there is no window where the leftovers
+;	are audible.
 
 		PHX
 		PHY
@@ -639,6 +692,10 @@ _sandyFill:
 		PHY
 		PHZ
 
+;	Whatever the ring held as one piece, it does not any more.
+		LDA	#$00
+		STA	flgSndWhole0, X
+
 ;	Destination is the ring base plus the half.
 		PHA
 
@@ -715,6 +772,216 @@ _sandyFill:
 		PLZ
 		PLY
 		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyIsWhole:
+;-----------------------------------------------------------
+;	Carry set if the sample fits inside the ring entire.
+;
+;	Exactly the ring counts as fitting - the last byte lands
+;	on the last byte of the ring, which is fine, because
+;	nothing after it is ever read.
+
+		LDA	valSndPLen + 2
+		ORA	valSndPLen + 3
+		BNE	@no0
+
+		LDA	valSndPLen + 1
+		CMP	#>VAL_SND_RING
+		BCC	@yes0
+		BNE	@no0
+
+		LDA	valSndPLen
+		CMP	#<VAL_SND_RING
+		BEQ	@yes0
+		BCS	@no0
+
+@yes0:
+		SEC
+		RTS
+
+@no0:
+		CLC
+		RTS
+
+
+;-----------------------------------------------------------
+_sandySameSrc:
+;-----------------------------------------------------------
+;	Carry set if channel .X's ring already holds this very
+;	sample, whole.
+
+		LDA	flgSndWhole0, X
+		BEQ	@no0
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+		LDA	valSndHave0, Y
+		CMP	valSndPSrc
+		BNE	@no0
+		LDA	valSndHave0 + 1, Y
+		CMP	valSndPSrc + 1
+		BNE	@no0
+		LDA	valSndHave0 + 2, Y
+		CMP	valSndPSrc + 2
+		BNE	@no0
+		LDA	valSndHave0 + 3, Y
+		CMP	valSndPSrc + 3
+		BNE	@no0
+
+		SEC
+		RTS
+
+@no0:
+		CLC
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyResident:
+;-----------------------------------------------------------
+;	Play channel .X's sample straight out of the ring.
+;
+;	No refills, so flgSndActv0 stays clear and sandyPoll
+;	never looks at this channel again.  That is the whole
+;	prize: a drum kit costs four copies at the top of a song
+;	and nothing at all after it.
+
+		JSR	_sandySameSrc
+		BCS	@point0
+
+		JSR	_sandyLoadWhole
+
+@point0:
+		JSR	_sandyRingBase
+
+		TXA
+		ASL
+		ASL
+		ASL
+		ASL
+		TAY
+
+;	Play from the top of the sample, always.
+		LDA	ptrSndDst
+		STA	$D72A, Y
+		LDA	ptrSndDst + 1
+		STA	$D72B, Y
+		LDA	ptrSndDst + 2
+		STA	$D72C, Y
+
+		LDA	valSndPCtl
+		AND	#VAL_BEN_ADCTL_LOOP
+		BEQ	@flat0
+
+;	start = base + lstrt,  end = start + llen
+		CLC
+		LDA	ptrSndDst
+		ADC	valSndPLStrt
+		STA	valSndTmp0
+		LDA	ptrSndDst + 1
+		ADC	valSndPLStrt + 1
+		STA	valSndTmp0 + 1
+		LDA	ptrSndDst + 2
+		ADC	#$00
+		STA	valSndTmp0 + 2
+
+		CLC
+		LDA	valSndTmp0
+		ADC	valSndPLLen
+		STA	valSndTmp1
+		LDA	valSndTmp0 + 1
+		ADC	valSndPLLen + 1
+		STA	valSndTmp1 + 1
+
+		BRA	@set0
+
+@flat0:
+;	start = base,  end = base + len
+		LDA	ptrSndDst
+		STA	valSndTmp0
+		LDA	ptrSndDst + 1
+		STA	valSndTmp0 + 1
+		LDA	ptrSndDst + 2
+		STA	valSndTmp0 + 2
+
+		CLC
+		LDA	ptrSndDst
+		ADC	valSndPLen
+		STA	valSndTmp1
+		LDA	ptrSndDst + 1
+		ADC	valSndPLen + 1
+		STA	valSndTmp1 + 1
+
+@set0:
+		LDA	valSndTmp0
+		STA	$D721, Y
+		LDA	valSndTmp0 + 1
+		STA	$D722, Y
+		LDA	valSndTmp0 + 2
+		STA	$D723, Y
+
+		LDA	valSndTmp1
+		STA	$D727, Y
+		LDA	valSndTmp1 + 1
+		STA	$D728, Y
+
+;	Not streaming.  Nothing to poll, nothing to refill and no
+;	drain to wait for - the hardware finishes this one.
+		LDA	#$00
+		STA	flgSndActv0, X
+		STA	flgSndNeed0, X
+
+		LDA	#VAL_SND_NODRAIN
+		STA	valSndDrain0, X
+
+;	The patch's own loop bit is honoured here, unlike the
+;	streaming path where the RING loops regardless.
+		LDA	valSndPCtl
+		AND	#(VAL_BEN_ADCTL_BITS | VAL_BEN_ADCTL_USGN | VAL_BEN_ADCTL_LOOP)
+		ORA	#VAL_BEN_ADCTL_EN
+		STA	$D720, Y
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyLoadWhole:
+;-----------------------------------------------------------
+;	Copy the whole sample to the top of channel .X's ring and
+;	remember where it came from.
+
+		JSR	_sandyRingBase
+
+		LDA	valSndPLen
+		STA	valSndTake
+		LDA	valSndPLen + 1
+		STA	valSndTake + 1
+
+		JSR	_sandyCopy
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+		LDA	valSndPSrc
+		STA	valSndHave0, Y
+		LDA	valSndPSrc + 1
+		STA	valSndHave0 + 1, Y
+		LDA	valSndPSrc + 2
+		STA	valSndHave0 + 2, Y
+		LDA	valSndPSrc + 3
+		STA	valSndHave0 + 3, Y
+
+		LDA	#$01
+		STA	flgSndWhole0, X
 
 		RTS
 
