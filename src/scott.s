@@ -81,15 +81,14 @@ SCO_TYP_SET			=	$50
 ;without this the twentieth revision of a filter walks into
 ;whatever lives above.  A DEVICE BEGIN is what reclaims it.
 ;
-;It stops at $00050000 rather than $00060000 because that is
-;where sandy puts the streaming rings - see VAL_SND_CHNKBAS.
-;They have to be in one 64K bank and this is the bank they are
-;in, so the bank gives up its top 64K to them.
+;The full 256K again.  It briefly stopped at $00050000 to make
+;room for sandy's rings, on the reasoning that sample payloads
+;were moving to attic RAM and the bank would not need the
+;space.  True eventually, false right now - the payloads have
+;not moved, and 192K is not enough for a real drum kit.
 ;
-;It can afford to.  Sample payloads are moving to attic RAM,
-;which is the whole point of the exercise, and what is left
-;here is descriptors measured in tens of bytes.
-VAL_SCO_PBNKEND		=	VAL_SND_CHNKBAS
+;The rings live in bank 1 instead, which costs this nothing.
+VAL_SCO_PBNKEND		=	$00060000
 
 
 ;Ticks - milliseconds - before an abandoned transaction is

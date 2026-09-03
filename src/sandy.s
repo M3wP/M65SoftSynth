@@ -53,14 +53,26 @@ VAL_SND_RING		=	SIZ_SND_CHUNK * VAL_SND_HALVES
 ;The four audio DMA channels, which are MIDI channels 12-15.
 VAL_SND_NUMCHAN		=	4
 
-;Where the rings live.  Above the patch bank, which now holds
-;descriptors only and has lost its need for the space - see
-;VAL_SCO_PBNKEND in scott.s, which moved down to meet this.
+;Where the rings live.  The BOTTOM half of bank 1.
 ;
-;All four rings are inside bank $0005 ON PURPOSE.  A channel's
-;start and end must share a 64K bank because the end register
-;is 16 bit, and four rings of $2000 come to $8000, so they do.
-VAL_SND_CHNKBAS		=	$00050000
+;They started at $00050000, inside the patch bank, and the
+;bank gave up its top 64K to them.  That was a bad trade made
+;in the wrong order: sample payloads have not moved to attic
+;RAM yet, so the bank still holds all of them, and taking 64K
+;away turned 256K into 192K.  A 219K drum kit that had loaded
+;for weeks started answering "bank full" - capacity got
+;strictly worse in the gap between paying the cost and
+;collecting the benefit.
+;
+;Bank 1 costs the bank nothing.  The rings need $8000 and the
+;C65 colour RAM mirror sits at $1F800, the TOP 2K of the bank,
+;so $10000 to $17FFF is clear with 32K to spare below it - and
+;no colour RAM has to move to make room.
+;
+;All four rings are inside one 64K bank ON PURPOSE.  A
+;channel's start and end must share one because the end
+;register is 16 bit, and four rings of $2000 come to $8000.
+VAL_SND_CHNKBAS		=	$00010000
 
 ;What silence is, for padding the tail of a sample that does
 ;not fill its last chunk.  Signed data is silent at zero and
