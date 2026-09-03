@@ -1,0 +1,1192 @@
+;	SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual
+;	Copyright (c) 2026 M3wP
+;
+;	All rights reserved pending commercial terms.  Intended to be
+;	dual licensed - free for non-commercial use, separate terms
+;	for commercial.  See LICENSE.  Ask; for anything
+;	non-commercial the answer is very likely yes.
+
+;===========================================================
+;Sandy
+;===========================================================
+;
+;Sample streaming.  The audio DMA's address registers are 24
+;bit and attic RAM starts at $08000000, so the hardware simply
+;cannot see the sample data.  The only way to play out of
+;attic is to keep copying it down into somewhere the DMA CAN
+;see, which is what this module is.
+;
+;Each channel owns a RING of two $1000 chunks.  The channel is
+;set to loop over the whole ring for ever and never stops of
+;its own accord; the sample is fed through the ring underneath
+;it, one half refilled while the other plays.  That is why the
+;16 bit end address at $D727/$D728 stops mattering - it now
+;describes the RING, which is 8K, and not the sample, which
+;can be as long as attic RAM allows.
+;
+;The refill is done from the MAIN LOOP, in sandyPoll, and not
+;from the interrupt.  Delia's millisecond tick is what the
+;AppleMIDI session clock is built from and a 4K copy has no
+;business happening underneath it.  The deadline is generous:
+;worst case is 16 bit at 32kHz, 64K a second, so a chunk lasts
+;64ms and the main loop turns over far faster than that.
+;
+;THE PLAY POINTER IS THE SOURCE OF TRUTH.  sandyPoll works out
+;which half needs filling by reading $D72A/$D72B, not by being
+;told.  The audio DMA's alarm interrupt is an optimisation on
+;top of that - it saves the poll from having to look every
+;pass - and if it fires late, early, or never, the streamer
+;still runs correctly.  That is deliberate: see _sandyArm.
+;
+;===========================================================
+
+
+;Half the ring.  Big enough that refills are rare - 64ms at
+;the worst sample rate we support - and small enough that four
+;channels of double buffer still fit in one 64K bank, which
+;they must, because $D727/$D728 is 16 bits.
+SIZ_SND_CHUNK		=	$1000
+
+VAL_SND_HALVES		=	2
+VAL_SND_RING		=	SIZ_SND_CHUNK * VAL_SND_HALVES
+
+;The four audio DMA channels, which are MIDI channels 12-15.
+VAL_SND_NUMCHAN		=	4
+
+;Where the rings live.  Above the patch bank, which now holds
+;descriptors only and has lost its need for the space - see
+;VAL_SCO_PBNKEND in scott.s, which moved down to meet this.
+;
+;All four rings are inside bank $0005 ON PURPOSE.  A channel's
+;start and end must share a 64K bank because the end register
+;is 16 bit, and four rings of $2000 come to $8000, so they do.
+VAL_SND_CHNKBAS		=	$00050000
+
+;What silence is, for padding the tail of a sample that does
+;not fill its last chunk.  Signed data is silent at zero and
+;unsigned data at the middle of its range.
+VAL_SND_SILSGN		=	$00
+VAL_SND_SILUSG		=	$80
+
+;Not draining.  Any other value is the ring half the player
+;has to reach before the channel is stopped.
+VAL_SND_NODRAIN		=	$FF
+
+
+;A 32 bit pointer of our own.  $88 to $8F sits between
+;benito's A32/B32 pair and its patch bank pointers, and is
+;unclaimed - see the equates in austin.s and benito.s.
+ptrSndSrc			=	$88
+ptrSndDst			=	$8C
+
+
+;-----------------------------------------------------------
+;State
+;-----------------------------------------------------------
+
+;Where each channel's ring starts.  A table rather than a
+;shift, because the base is wanted as a full 32 bit address
+;far more often than as a channel number.
+valSndRingAdr0:
+	.repeat	VAL_SND_NUMCHAN, I
+	.dword	VAL_SND_CHNKBAS + (I * VAL_SND_RING)
+	.endrepeat
+
+;Each channel's bit in $D713.  The low nibble is the interrupt
+;enables and the high nibble the status, channel zero at the
+;top of each - so channel zero is bit 3 to enable and bit 7 to
+;read back.
+valSndIrqBit0:
+	.byte	$08, $04, $02, $01
+
+;The channel is streaming.  Note that the hardware channel can
+;be enabled while this is clear - that is the moment between
+;the last of the data and the poll noticing.
+flgSndActv0:
+	.res	VAL_SND_NUMCHAN, $00
+
+;Which half of the ring the player was in when we last looked.
+;A refill is due when this changes.
+valSndHalf0:
+	.res	VAL_SND_NUMCHAN, $00
+
+;Set by the alarm interrupt to say "look at me".  Advisory
+;only: sandyPoll looks at every active channel regardless, and
+;this exists so it can stop doing that later if the packet
+;rate ever makes the poll worth shortening.
+flgSndNeed0:
+	.res	VAL_SND_NUMCHAN, $00
+
+;The ring half the player must reach before the channel stops,
+;or VAL_SND_NODRAIN.  Set when silence has been written, so a
+;one shot sample stops one chunk after its data ran out rather
+;than cutting its own tail off.
+valSndDrain0:
+	.res	VAL_SND_NUMCHAN, VAL_SND_NODRAIN
+
+;Where the next byte comes from, and how many are left before
+;the end of the sample or the end of the loop.
+valSndSrc0:
+	.res	VAL_SND_NUMCHAN * 4, $00
+valSndRem0:
+	.res	VAL_SND_NUMCHAN * 4, $00
+
+;Where a looping sample goes back to, and for how long.
+flgSndLoop0:
+	.res	VAL_SND_NUMCHAN, $00
+valSndLpSrc0:
+	.res	VAL_SND_NUMCHAN * 4, $00
+valSndLpLen0:
+	.res	VAL_SND_NUMCHAN * 4, $00
+
+;What silence is for this channel's data, which depends on
+;whether the patch is signed.
+valSndSil0:
+	.res	VAL_SND_NUMCHAN, VAL_SND_SILSGN
+
+;Refills done, and refills that arrived too late.  The second
+;is the number that matters and the reason it is counted here
+;rather than inferred from how it sounds.
+cntSndFill0:
+	.res	VAL_SND_NUMCHAN * 2, $00
+cntSndUndr0:
+	.res	VAL_SND_NUMCHAN * 2, $00
+
+
+;-----------------------------------------------------------
+;Parameters for sandyStart
+;-----------------------------------------------------------
+;
+;Filled by the caller before the JSR.  A block rather than a
+;pile of registers because there are five of them, and keeping
+;it here means sandy never has to know the shape of a patch
+;record - which is benito's business and changes more often
+;than this does.
+
+;Where the sample data starts, as a full 32 bit address.
+valSndPSrc:
+	.dword	$00000000
+
+;How many bytes of it there are.  32 bit, which is the whole
+;point of the exercise - ssiz in the patch record is a word
+;and that is the cap being lifted.
+valSndPLen:
+	.dword	$00000000
+
+;Loop start as an OFFSET from valSndPSrc, and loop length.
+;Both ignored unless the control byte says the patch loops.
+valSndPLStrt:
+	.dword	$00000000
+valSndPLLen:
+	.dword	$00000000
+
+;The $D720 control byte the caller worked out - bit depth and
+;signedness.  The enable and loop bits are put in here; the
+;ring always loops whatever the patch says.
+valSndPCtl:
+	.byte	$00
+
+
+;-----------------------------------------------------------
+;Scratch
+;-----------------------------------------------------------
+
+;How many bytes this pass of the fill still wants, and how
+;many of them the current run of source data can supply.
+valSndWant:
+	.word	$0000
+valSndTake:
+	.word	$0000
+
+valSndTmp0:
+	.dword	$00000000
+
+
+;-----------------------------------------------------------
+;The DMA list
+;-----------------------------------------------------------
+;
+;F018B, because the megabyte options are wanted - the source
+;is in attic RAM at MB $80 and the destination is in low
+;memory at MB $00, and a 20 bit list address cannot say that
+;on its own.
+
+lstSndDMA:
+	.byte	$0B				;Request format is F018B
+adrSndSMB:
+	.byte	$80, $00		;Source megabyte
+adrSndDMB:
+	.byte	$81, $00		;Destination megabyte
+	.byte	$00				;End of options
+cmdSndDMA:
+	.byte	$00				;Copy, last request in the chain
+sizSndDMA:
+	.word	$0000
+adrSndSrc:
+	.word	$0000
+bnkSndSrc:
+	.byte	$00
+adrSndDst:
+	.word	$0000
+bnkSndDst:
+	.byte	$00
+	.byte	$00				;Command MSB
+	.word	$0000			;Modulo, unused
+
+
+;-----------------------------------------------------------
+sandyInit:
+;-----------------------------------------------------------
+;	Nothing is streaming and every ring is silent.
+;
+;	The rings are cleared rather than left as they were
+;	because a channel is enabled before its first refill has
+;	necessarily happened, and whatever the loader left in low
+;	memory is not something anybody wants to hear.
+
+		LDX	#$00
+
+@loop0:
+		LDA	#$00
+		STA	flgSndActv0, X
+		STA	valSndHalf0, X
+		STA	flgSndNeed0, X
+		STA	flgSndLoop0, X
+
+		LDA	#VAL_SND_NODRAIN
+		STA	valSndDrain0, X
+
+		LDA	#VAL_SND_SILSGN
+		STA	valSndSil0, X
+
+		INX
+		CPX	#VAL_SND_NUMCHAN
+		BNE	@loop0
+
+;	Counters are a separate loop because they are words.
+		LDX	#((VAL_SND_NUMCHAN * 2) - 1)
+		LDA	#$00
+
+@loop1:
+		STA	cntSndFill0, X
+		STA	cntSndUndr0, X
+
+		DEX
+		BPL	@loop1
+
+;	Silence every ring, and stop every channel while we are
+;	here - benito's _benitoInitDACs has already put $08 in
+;	the control registers, and this does not disturb that.
+		LDX	#$00
+
+@loop2:
+		PHX
+
+		LDA	#VAL_SND_SILSGN
+		JSR	_sandySilence
+
+		PLX
+		INX
+		CPX	#VAL_SND_NUMCHAN
+		BNE	@loop2
+
+		RTS
+
+
+;-----------------------------------------------------------
+sandyStart:
+;-----------------------------------------------------------
+;	Begin streaming on channel .X, from the parameter block
+;	above.
+;
+;	The channel is set up while it is DISABLED and enabled
+;	last, so there is no window in which the hardware is
+;	playing a half described ring.  That also means the play
+;	pointer can be written without the read back wait a
+;	running channel needs.
+
+		PHX
+		PHY
+		PHZ
+
+		JSR	sandyStop
+
+;	Take a copy of everything, because the parameter block
+;	belongs to the caller and will be overwritten by the next
+;	note on - which may well arrive before this channel has
+;	streamed a single chunk.
+		JSR	_sandyTakeParams
+
+;	The player will start at the top of the ring, in half
+;	zero.  This has to be said BEFORE the priming fills below
+;	and not after: a sample too short to fill the ring makes
+;	_sandyFill set the drain, and _sandyFill reads the drain
+;	half from here.  Left until later it would be read as
+;	whatever the last note on this channel finished in.
+		LDA	#$00
+		STA	valSndHalf0, X
+		STA	flgSndNeed0, X
+
+;	Fill both halves before anything is enabled.  If the
+;	sample is shorter than the ring this writes silence into
+;	the tail and arms the drain, which is exactly right.
+		LDA	#$00
+		JSR	_sandyFill
+
+		LDA	valSndDrain0, X
+		CMP	#VAL_SND_NODRAIN
+		BNE	@ready
+
+		LDA	#$01
+		JSR	_sandyFill
+
+@ready:
+;	Point the hardware at the ring.  .Y is the register
+;	offset, the channel times sixteen, from here on.
+		TXA
+		ASL
+		ASL
+		ASL
+		ASL
+		TAY
+
+		JSR	_sandyRingBase
+
+;	Start of the ring
+		LDA	ptrSndDst
+		STA	$D721, Y
+		LDA	ptrSndDst + 1
+		STA	$D722, Y
+		LDA	ptrSndDst + 2
+		STA	$D723, Y
+
+;	Play from the top of it
+		LDA	ptrSndDst
+		STA	$D72A, Y
+		LDA	ptrSndDst + 1
+		STA	$D72B, Y
+		LDA	ptrSndDst + 2
+		STA	$D72C, Y
+
+;	End of the ring.  Sixteen bits, which is why all four
+;	rings live in one bank.
+		CLC
+		LDA	ptrSndDst
+		ADC	#<VAL_SND_RING
+		STA	$D727, Y
+		LDA	ptrSndDst + 1
+		ADC	#>VAL_SND_RING
+		STA	$D728, Y
+
+		LDA	#$01
+		STA	flgSndActv0, X
+
+		JSR	_sandyArm
+
+;	Enabled last, and always looping - the RING loops even
+;	when the sample does not.  The sample's own loop flag is
+;	handled in the refill, by where the source goes back to.
+		LDA	valSndPCtl
+		AND	#(VAL_BEN_ADCTL_BITS | VAL_BEN_ADCTL_USGN)
+		ORA	#(VAL_BEN_ADCTL_EN | VAL_BEN_ADCTL_LOOP)
+		STA	$D720, Y
+
+		PLZ
+		PLY
+		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+sandyStop:
+;-----------------------------------------------------------
+;	Channel .X stops now.
+;
+;	Silence is written into the ring as well as the channel
+;	being disabled.  Belt and braces, but a channel that is
+;	re-enabled by a note on before its first refill would
+;	otherwise play whatever the last sample left there.
+
+		PHX
+		PHY
+
+		TXA
+		ASL
+		ASL
+		ASL
+		ASL
+		TAY
+
+;	Disable, keeping the bit depth so the register is never
+;	left describing something impossible.
+		LDA	$D720, Y
+		AND	#VAL_BEN_ADCTL_BITS
+		STA	$D720, Y
+
+		LDA	#$00
+		STA	flgSndActv0, X
+		STA	flgSndNeed0, X
+
+		LDA	#VAL_SND_NODRAIN
+		STA	valSndDrain0, X
+
+		JSR	_sandyDisarm
+
+		PLY
+		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+sandyIRQ:
+;-----------------------------------------------------------
+;	The audio DMA's alarm, from the interrupt.
+;
+;	This is as short as it is on purpose.  It acknowledges
+;	the hardware and sets a flag, and the copy happens later
+;	on the main loop - see the note at the top of the file
+;	about the millisecond tick.
+;
+;	Carry is returned SET if this interrupt was ours, so the
+;	caller can tell an audio DMA alarm from the CIA and stop
+;	looking.
+
+		LDA	$D713
+		AND	#$F0
+		BNE	@ours
+
+		CLC
+		RTS
+
+@ours:
+		PHA
+
+;	Acknowledge every channel that fired, in one write.
+		LDA	#$F0
+		TRB	$D713
+
+;	Status is the top nibble, channel zero at bit 7.
+		PLA
+		LDX	#$00
+
+@loop0:
+		ASL
+		BCC	@next0
+
+		PHA
+
+		LDA	#$01
+		STA	flgSndNeed0, X
+
+		PLA
+
+@next0:
+		INX
+		CPX	#VAL_SND_NUMCHAN
+		BNE	@loop0
+
+		SEC
+		RTS
+
+
+;-----------------------------------------------------------
+sandyPoll:
+;-----------------------------------------------------------
+;	Refill whatever needs refilling.  Called from the main
+;	loop beside nigelPoll and scottPoll.
+;
+;	Every active channel is looked at, whether or not its
+;	alarm has fired.  The play pointer cannot lie and the
+;	alarm might, and four sixteen bit compares is a trivial
+;	price for not depending on it.
+
+		PHX
+		PHY
+		PHZ
+
+		LDX	#$00
+
+@loop0:
+		LDA	flgSndActv0, X
+		BEQ	@next0
+
+		JSR	_sandyChan
+
+@next0:
+		INX
+		CPX	#VAL_SND_NUMCHAN
+		LBNE	@loop0
+
+		PLZ
+		PLY
+		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyChan:
+;-----------------------------------------------------------
+;	One channel of the poll.  .X is the channel.
+
+		TXA
+		ASL
+		ASL
+		ASL
+		ASL
+		TAY
+
+;	Which half is the player in?  The ring is $2000 and the
+;	halves are $1000, so bit 12 of the play pointer against
+;	bit 12 of the ring base answers it.
+		LDA	$D72B, Y
+		STA	valSndTmp0
+
+		JSR	_sandyRingBase
+
+		SEC
+		LDA	valSndTmp0
+		SBC	ptrSndDst + 1
+		AND	#>SIZ_SND_CHUNK
+		BEQ	@low0
+
+		LDA	#$01
+		BRA	@test0
+
+@low0:
+		LDA	#$00
+
+@test0:
+		CMP	valSndHalf0, X
+		BEQ	@out0
+
+;	It has moved.  Whatever half it is in now, the other one
+;	is finished with and is what gets refilled.
+		STA	valSndHalf0, X
+
+		LDA	#$00
+		STA	flgSndNeed0, X
+
+;	Draining, and the player has reached the half that was
+;	only ever silence?  Then the sample is genuinely over.
+		LDA	valSndDrain0, X
+		CMP	valSndHalf0, X
+		BNE	@fill0
+
+		JSR	sandyStop
+
+		RTS
+
+@fill0:
+;	Move the alarm on to the next boundary before the copy,
+;	so a slow refill cannot make us miss the crossing that
+;	comes after it.
+		JSR	_sandyArm
+
+		LDA	valSndHalf0, X
+		EOR	#$01
+
+		JSR	_sandyFill
+
+;	Count it.  .X is doubled for the word counters and put
+;	back afterwards, because the caller's loop owns it.
+		TXA
+		ASL
+		TAX
+
+		INC	cntSndFill0, X
+		BNE	@done0
+		INC	cntSndFill0 + 1, X
+
+@done0:
+		TXA
+		LSR
+		TAX
+
+@out0:
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyFill:
+;-----------------------------------------------------------
+;	Fill half .A of channel .X's ring from the sample.
+;
+;	The loop below is what makes a loop shorter than a chunk
+;	work: it takes as much as the current run of source data
+;	can give, goes back to the loop point, and takes more,
+;	as many times as it needs to.  A sixteen byte loop in a
+;	4K chunk goes round two hundred and fifty six times and
+;	comes out right.
+
+		PHX
+		PHY
+		PHZ
+
+;	Destination is the ring base plus the half.
+		PHA
+
+		JSR	_sandyRingBase
+
+		PLA
+		BEQ	@want0
+
+		CLC
+		LDA	ptrSndDst
+		ADC	#<SIZ_SND_CHUNK
+		STA	ptrSndDst
+		LDA	ptrSndDst + 1
+		ADC	#>SIZ_SND_CHUNK
+		STA	ptrSndDst + 1
+		LDA	ptrSndDst + 2
+		ADC	#$00
+		STA	ptrSndDst + 2
+
+@want0:
+		LDA	#<SIZ_SND_CHUNK
+		STA	valSndWant
+		LDA	#>SIZ_SND_CHUNK
+		STA	valSndWant + 1
+
+@loop0:
+;	Nothing left to want - the half is full and we are done.
+		LDA	valSndWant
+		ORA	valSndWant + 1
+		LBEQ	@out0
+
+;	How much can the source give before it runs out?  Only
+;	the low sixteen bits of what remains can matter, since
+;	the most we can want is $1000.
+		JSR	_sandySrcTake
+
+		LDA	valSndTake
+		ORA	valSndTake + 1
+		BEQ	@empty0
+
+;	Copy it, then walk everything on by what was copied.
+		JSR	_sandyCopy
+		JSR	_sandyAdvance
+
+		BRA	@loop0
+
+@empty0:
+;	The source is exhausted.  A looping sample goes back to
+;	its loop point and keeps giving; a one shot one does not.
+		LDA	flgSndLoop0, X
+		BEQ	@silence0
+
+		JSR	_sandyRewind
+
+		BRA	@loop0
+
+@silence0:
+;	Pad the rest of the half with silence and arrange for the
+;	channel to stop once the player has been through it.
+;
+;	The drain is set to the OTHER half deliberately.  Silence
+;	may begin part way through this one, and there is still
+;	real audio in front of it, so stopping on entry to this
+;	half would cut the end off the sample.  Stopping when the
+;	player leaves it costs at most one chunk of silence, and
+;	silence is not audible.
+		LDA	valSndSil0, X
+		JSR	_sandyPad
+
+		LDA	valSndHalf0, X
+		STA	valSndDrain0, X
+
+@out0:
+		PLZ
+		PLY
+		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandySrcTake:
+;-----------------------------------------------------------
+;	How many bytes to move this time round: the smaller of
+;	what is wanted and what is left.  Channel in .X, answer
+;	in valSndTake.
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+;	Anything in the top two bytes of the remainder means it
+;	is bigger than anything we could want, so take the lot.
+		LDA	valSndRem0 + 2, Y
+		ORA	valSndRem0 + 3, Y
+		BNE	@want0
+
+;	Sixteen bit compare: is what remains below what is
+;	wanted?
+		LDA	valSndRem0 + 1, Y
+		CMP	valSndWant + 1
+		BCC	@rem0
+		BNE	@want0
+
+		LDA	valSndRem0, Y
+		CMP	valSndWant
+		BCS	@want0
+
+@rem0:
+		LDA	valSndRem0, Y
+		STA	valSndTake
+		LDA	valSndRem0 + 1, Y
+		STA	valSndTake + 1
+
+		RTS
+
+@want0:
+		LDA	valSndWant
+		STA	valSndTake
+		LDA	valSndWant + 1
+		STA	valSndTake + 1
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyAdvance:
+;-----------------------------------------------------------
+;	valSndTake bytes have been moved.  Walk the source on,
+;	the remainder down, the destination on and the want down.
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+		CLC
+		LDA	valSndSrc0, Y
+		ADC	valSndTake
+		STA	valSndSrc0, Y
+		LDA	valSndSrc0 + 1, Y
+		ADC	valSndTake + 1
+		STA	valSndSrc0 + 1, Y
+		LDA	valSndSrc0 + 2, Y
+		ADC	#$00
+		STA	valSndSrc0 + 2, Y
+		LDA	valSndSrc0 + 3, Y
+		ADC	#$00
+		STA	valSndSrc0 + 3, Y
+
+		SEC
+		LDA	valSndRem0, Y
+		SBC	valSndTake
+		STA	valSndRem0, Y
+		LDA	valSndRem0 + 1, Y
+		SBC	valSndTake + 1
+		STA	valSndRem0 + 1, Y
+		LDA	valSndRem0 + 2, Y
+		SBC	#$00
+		STA	valSndRem0 + 2, Y
+		LDA	valSndRem0 + 3, Y
+		SBC	#$00
+		STA	valSndRem0 + 3, Y
+
+		CLC
+		LDA	ptrSndDst
+		ADC	valSndTake
+		STA	ptrSndDst
+		LDA	ptrSndDst + 1
+		ADC	valSndTake + 1
+		STA	ptrSndDst + 1
+		LDA	ptrSndDst + 2
+		ADC	#$00
+		STA	ptrSndDst + 2
+
+		SEC
+		LDA	valSndWant
+		SBC	valSndTake
+		STA	valSndWant
+		LDA	valSndWant + 1
+		SBC	valSndTake + 1
+		STA	valSndWant + 1
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyRewind:
+;-----------------------------------------------------------
+;	Back to the loop point, for channel .X.
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+		LDZ	#$00
+
+@loop0:
+		LDA	valSndLpSrc0, Y
+		STA	valSndSrc0, Y
+		LDA	valSndLpLen0, Y
+		STA	valSndRem0, Y
+
+		INY
+		INZ
+		CPZ	#$04
+		BNE	@loop0
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyCopy:
+;-----------------------------------------------------------
+;	valSndTake bytes from valSndSrc0[.X] to ptrSndDst.
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+		LDA	valSndSrc0, Y
+		STA	ptrSndSrc
+		LDA	valSndSrc0 + 1, Y
+		STA	ptrSndSrc + 1
+		LDA	valSndSrc0 + 2, Y
+		STA	ptrSndSrc + 2
+		LDA	valSndSrc0 + 3, Y
+		STA	ptrSndSrc + 3
+
+		LDA	#$00
+		STA	cmdSndDMA
+
+		LDA	valSndTake
+		STA	sizSndDMA
+		LDA	valSndTake + 1
+		STA	sizSndDMA + 1
+
+;	Source, split into a megabyte, a bank and an offset.  The
+;	megabyte is bits 20 and up, the bank is bits 16 to 19.
+		LDA	ptrSndSrc
+		STA	adrSndSrc
+		LDA	ptrSndSrc + 1
+		STA	adrSndSrc + 1
+
+		LDA	ptrSndSrc + 2
+		AND	#$0F
+		STA	bnkSndSrc
+
+		JSR	_sandySrcMB
+
+		JSR	_sandyDstFields
+
+		JMP	_sandyRunDMA
+
+
+;-----------------------------------------------------------
+_sandyPad:
+;-----------------------------------------------------------
+;	Fill what is left of the half with .A.
+
+		STA	valSndTmp0
+
+		LDA	#$03				;FILL
+		STA	cmdSndDMA
+
+		LDA	valSndWant
+		STA	sizSndDMA
+		LDA	valSndWant + 1
+		STA	sizSndDMA + 1
+
+;	In a fill the source address low byte IS the value.
+		LDA	valSndTmp0
+		STA	adrSndSrc
+		LDA	#$00
+		STA	adrSndSrc + 1
+		STA	bnkSndSrc
+		STA	adrSndSMB + 1
+
+		JSR	_sandyDstFields
+
+		JMP	_sandyRunDMA
+
+
+;-----------------------------------------------------------
+_sandySrcMB:
+;-----------------------------------------------------------
+;	The source megabyte, which is bits 20 and up of the
+;	source address.  Attic RAM at $08000000 comes out as $80,
+;	which is what makes this whole module possible.
+
+		LDA	ptrSndSrc + 3
+		ASL
+		ASL
+		ASL
+		ASL
+		STA	adrSndSMB + 1
+
+		LDA	ptrSndSrc + 2
+		LSR
+		LSR
+		LSR
+		LSR
+		ORA	adrSndSMB + 1
+		STA	adrSndSMB + 1
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyDstFields:
+;-----------------------------------------------------------
+;	The destination is always a ring, so always in low memory
+;	and always megabyte zero - but it is written out in full
+;	rather than assumed, because the day the rings move is
+;	not the day to discover an assumption.
+
+		LDA	ptrSndDst
+		STA	adrSndDst
+		LDA	ptrSndDst + 1
+		STA	adrSndDst + 1
+
+		LDA	ptrSndDst + 2
+		AND	#$0F
+		STA	bnkSndDst
+
+		LDA	ptrSndDst + 3
+		ASL
+		ASL
+		ASL
+		ASL
+		STA	adrSndDMB + 1
+
+		LDA	ptrSndDst + 2
+		LSR
+		LSR
+		LSR
+		LSR
+		ORA	adrSndDMB + 1
+		STA	adrSndDMB + 1
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyRunDMA:
+;-----------------------------------------------------------
+;	Fire the list.  Same sequence bigglesworth.s uses for the
+;	sector buffer, which is the one known good example of an
+;	F018B request in this program.
+
+		LDA	#$00
+		STA	$D702
+		STA	$D704
+		LDA	#>lstSndDMA
+		STA	$D701
+		LDA	#<lstSndDMA
+		STA	$D705
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandySilence:
+;-----------------------------------------------------------
+;	The whole of channel .X's ring becomes .A.
+
+		PHA
+
+		JSR	_sandyRingBase
+
+		LDA	#<VAL_SND_RING
+		STA	valSndWant
+		LDA	#>VAL_SND_RING
+		STA	valSndWant + 1
+
+		PLA
+
+		JMP	_sandyPad
+
+
+;-----------------------------------------------------------
+_sandyRingBase:
+;-----------------------------------------------------------
+;	Channel .X's ring base, into ptrSndDst.
+
+		PHY
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+		LDA	valSndRingAdr0, Y
+		STA	ptrSndDst
+		LDA	valSndRingAdr0 + 1, Y
+		STA	ptrSndDst + 1
+		LDA	valSndRingAdr0 + 2, Y
+		STA	ptrSndDst + 2
+		LDA	valSndRingAdr0 + 3, Y
+		STA	ptrSndDst + 3
+
+		PLY
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyTakeParams:
+;-----------------------------------------------------------
+;	Copy the parameter block into channel .X's state.
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+		LDA	valSndPSrc
+		STA	valSndSrc0, Y
+		LDA	valSndPSrc + 1
+		STA	valSndSrc0 + 1, Y
+		LDA	valSndPSrc + 2
+		STA	valSndSrc0 + 2, Y
+		LDA	valSndPSrc + 3
+		STA	valSndSrc0 + 3, Y
+
+		LDA	valSndPLen
+		STA	valSndRem0, Y
+		LDA	valSndPLen + 1
+		STA	valSndRem0 + 1, Y
+		LDA	valSndPLen + 2
+		STA	valSndRem0 + 2, Y
+		LDA	valSndPLen + 3
+		STA	valSndRem0 + 3, Y
+
+;	Silence for this patch depends on whether its data is
+;	signed, which the control byte says.
+		LDA	valSndPCtl
+		AND	#VAL_BEN_ADCTL_USGN
+		BEQ	@sign0
+
+		LDA	#VAL_SND_SILUSG
+		BRA	@sign1
+
+@sign0:
+		LDA	#VAL_SND_SILSGN
+
+@sign1:
+		STA	valSndSil0, X
+
+		LDA	#VAL_SND_NODRAIN
+		STA	valSndDrain0, X
+
+;	Does it loop?
+		LDA	valSndPCtl
+		AND	#VAL_BEN_ADCTL_LOOP
+		BNE	@loop1
+
+		LDA	#$00
+		STA	flgSndLoop0, X
+
+		RTS
+
+@loop1:
+		LDA	#$01
+		STA	flgSndLoop0, X
+
+;	The loop point is an offset from the sample, so it has to
+;	be added to the base to become an address.
+		TXA
+		ASL
+		ASL
+		TAY
+
+		CLC
+		LDA	valSndPSrc
+		ADC	valSndPLStrt
+		STA	valSndLpSrc0, Y
+		LDA	valSndPSrc + 1
+		ADC	valSndPLStrt + 1
+		STA	valSndLpSrc0 + 1, Y
+		LDA	valSndPSrc + 2
+		ADC	valSndPLStrt + 2
+		STA	valSndLpSrc0 + 2, Y
+		LDA	valSndPSrc + 3
+		ADC	valSndPLStrt + 3
+		STA	valSndLpSrc0 + 3, Y
+
+		LDA	valSndPLLen
+		STA	valSndLpLen0, Y
+		LDA	valSndPLLen + 1
+		STA	valSndLpLen0 + 1, Y
+		LDA	valSndPLLen + 2
+		STA	valSndLpLen0 + 2, Y
+		LDA	valSndPLLen + 3
+		STA	valSndLpLen0 + 3, Y
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyArm:
+;-----------------------------------------------------------
+;	Interrupt when the player next crosses a half boundary,
+;	for channel .X.
+;
+;	$D714 + channel is an offset BACK FROM THE END of the
+;	buffer, counted in pages.  That it is relative is the
+;	whole reason one pair of values works for all four
+;	channels whose rings all start somewhere different - and
+;	it is why the fork writes #>SIZ_SND_CHUNK rather than a
+;	computed address.  The > is the tell: it is passing a
+;	page count.
+;
+;	There is only ONE alarm per channel, so it cannot sit on
+;	both boundaries at once and has to alternate:
+;
+;		in half 0, next crossing is the MIDPOINT
+;			$1000 back from the end	->	$10
+;		in half 1, next crossing is the ring END
+;			$0000 back from the end	->	$00
+;
+;	If this is ever wrong the streamer still works, because
+;	sandyPoll reads the play pointer and believes that
+;	instead.  All the alarm buys is the poll not having to
+;	look - so a mistake here costs cycles, never audio.
+
+		PHY
+
+		LDA	valSndHalf0, X
+		BNE	@end0
+
+		LDA	#>SIZ_SND_CHUNK
+		BRA	@set0
+
+@end0:
+		LDA	#$00
+
+@set0:
+		STA	$D714, X
+
+;	Enable this channel's interrupt.  The low nibble of $D713
+;	is the enables, channel zero at bit 3.
+		LDA	valSndIrqBit0, X
+		TSB	$D713
+
+		PLY
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyDisarm:
+;-----------------------------------------------------------
+;	Stop channel .X's alarm.
+
+		LDA	valSndIrqBit0, X
+		TRB	$D713
+
+		LDA	#$00
+		STA	$D714, X
+
+		RTS

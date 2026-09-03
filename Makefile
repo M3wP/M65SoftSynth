@@ -24,6 +24,7 @@ SOURCES = \
 	$(SRCDIR)/rene.s \
 	$(SRCDIR)/austin.s \
 	$(SRCDIR)/felicity.s \
+	$(SRCDIR)/sandy.s \
 	$(SRCDIR)/benito.s \
 	$(SRCDIR)/basil.s \
 	$(SRCDIR)/quincy.s \
