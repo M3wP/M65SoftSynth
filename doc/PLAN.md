@@ -629,6 +629,46 @@ Both of those readings are provisional. The whole clock table is to be
 revisited once there is beta feedback to revisit it with, and none of it is
 hard to change: it is which counter a step hangs off.
 
+### Decouple the LFO from the pulse - Delia's vibrato is chunky
+
+Vibrato in Delia steps at the 128th note, which is 66Hz at 125bpm and 32Hz
+at 60. Six to twelve steps per vibrato cycle is a warble rather than
+vibrato, and it is audible today on the SID - this is not a DAC problem and
+not a new one.
+
+**The code is already arranged for the fix.** `benitoPulse` calls
+`_benitoStepLFO` and then `_benitoApplyVib`, and its own comment says
+"Vibrato runs every pulse, not on the wave table's 64th note". The LFO was
+never entangled with the tables; it simply inherits whatever rate
+`benitoPulse` happens to be called at.
+
+So: **take the LFO out of `benitoPulse` and let each program call it from a
+clock that suits it.**
+
+    Rene    from plyrIRQ, beside benitoPulse      unchanged, 96-1920 Hz
+    Delia   from the millisecond tick, divided    250 Hz
+
+Delia gets **simpler**, not more complex. `benitoSetLFORate` exists to
+compensate the phase increment for a clock that moves with tempo. On a fixed
+millisecond tick there is nothing to compensate and the increment is a
+constant:
+
+    inc = 5.5 * 65536 / 250 = 1442
+
+set once at init and never revisited. A tempo dependency removed rather than
+added.
+
+Rate is a constant so it can be tried at 1ms if 4ms still sounds chunky -
+four times the cost of something currently near free. Gate the apply loop on
+"is any channel actually modulating", because the common case is none and
+then it is a handful of compares.
+
+**This makes Delia's vibrato smoother than Rene's** at low PPQN rather than
+merely equal, which inverts today's situation. That is the right way round:
+Delia is the product and Rene is the tool that demonstrates the engine, so
+Rene wants to be adequate and Delia wants to be good. Rene's clock genuinely
+has to follow the file it is playing; Delia's does not.
+
 ### A live DAC rate: the design
 
 Read out of what is already there, so most of it is reuse.
