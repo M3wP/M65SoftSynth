@@ -143,6 +143,22 @@ valSndHalf0:
 flgSndNeed0:
 	.res	VAL_SND_NUMCHAN, $00
 
+;Half 1 has not been filled yet.
+;
+;sandyStart used to prime BOTH halves before enabling, and it
+;runs inside the interrupt - benitoEvent is called from
+;deliaIRQ - so every sample note on did two chunks of DMA with
+;the millisecond tick held off.  At roughly 260us a chunk that
+;is half a tick, per note.
+;
+;Now it primes half 0 and leaves this set, and the first pass
+;of sandyPoll fills half 1 out on the main loop where it
+;belongs.  There is no race worth the name: at 22kHz a chunk
+;lasts 186ms and the poll runs thousands of times in that
+;window before the player could reach half 1.
+flgSndPrime0:
+	.res	VAL_SND_NUMCHAN, $00
+
 ;The ring half the player must reach before the channel stops,
 ;or VAL_SND_NODRAIN.  Set when silence has been written, so a
 ;one shot sample stops one chunk after its data ran out rather
@@ -299,6 +315,7 @@ sandyInit:
 		STA	flgSndNeed0, X
 		STA	flgSndLoop0, X
 		STA	flgSndWhole0, X
+		STA	flgSndPrime0, X
 
 		LDA	#VAL_SND_NODRAIN
 		STA	valSndDrain0, X
@@ -407,9 +424,14 @@ sandyStart:
 		RTS
 
 @stream0:
-;	Fill both halves before anything is enabled.  If the
-;	sample is shorter than the ring this writes silence into
-;	the tail and arms the drain, which is exactly right.
+;	Fill half 0 only.  This runs in the interrupt, and a chunk
+;	is about 260us of DMA - doing both here held the tick off
+;	for half a millisecond on every sample note on.
+;
+;	Half 1 is left to the first pass of sandyPoll, out on the
+;	main loop.  The player needs a whole chunk - 186ms at
+;	22kHz - to reach it, and the poll runs thousands of times
+;	in that window.
 		LDA	#$00
 		JSR	_sandyFill
 
@@ -417,8 +439,11 @@ sandyStart:
 		CMP	#VAL_SND_NODRAIN
 		BNE	@ready
 
+;	Short enough to have already ended inside half 0 sets the
+;	drain above, and then half 1 is silence on purpose and
+;	must NOT be primed.
 		LDA	#$01
-		JSR	_sandyFill
+		STA	flgSndPrime0, X
 
 @ready:
 ;	Point the hardware at the ring.  .Y is the register
@@ -537,6 +562,7 @@ sandyStop:
 		LDA	#$00
 		STA	flgSndActv0, X
 		STA	flgSndNeed0, X
+		STA	flgSndPrime0, X
 
 		LDA	#VAL_SND_NODRAIN
 		STA	valSndDrain0, X
@@ -674,6 +700,21 @@ _sandyChan:
 		ASL
 		TAY
 
+;	Half 1 still owed its first fill?  Do that before anything
+;	else and come back next pass - this is the work sandyStart
+;	deliberately did not do inside the interrupt.
+		LDA	flgSndPrime0, X
+		BEQ	@under0
+
+		LDA	#$00
+		STA	flgSndPrime0, X
+
+		LDA	#$01
+		JSR	_sandyFill
+
+		RTS
+
+@under0:
 ;	How far has the player moved since the last look?  A whole
 ;	chunk or more means a boundary went by without a refill
 ;	behind it, and everything between was data nobody wrote.
