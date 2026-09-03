@@ -263,6 +263,28 @@ valSndTmp0:
 valSndTmp1:
 	.dword	$00000000
 
+;Replication state, live only inside one _sandyFill.
+;
+;A short loop used to be copied into the ring one loop length
+;at a time - a sixteen byte loop filling a 4K chunk meant 256
+;separate DMA jobs, where the transfers are nothing and the
+;setup is everything.
+;
+;Instead the loop is written once and then the ring is copied
+;onto ITSELF, doubling: 16, 32, 64 and so on to 4096.  Eight
+;jobs instead of 256, and it gets better as the loop gets
+;shorter rather than worse.
+;
+;It is only valid when the half BEGINS on a loop boundary,
+;because only then is everything in it whole iterations - so
+;flgSndPure is 0 for not eligible, 1 for eligible and 2 once
+;doubling has actually happened and the phase needs fixing up
+;at the end.
+flgSndPure:
+	.byte	$00
+valSndRepB32:
+	.dword	$00000000
+
 
 ;-----------------------------------------------------------
 ;The DMA list
@@ -847,6 +869,50 @@ _sandyFill:
 		LDA	#>SIZ_SND_CHUNK
 		STA	valSndWant + 1
 
+;	Can this half be filled by replication?  Only if it starts
+;	exactly on a loop boundary - source sitting at the loop
+;	point with a whole loop left - because only then is
+;	everything written into it whole iterations of one pattern.
+		LDA	#$00
+		STA	flgSndPure
+
+		LDA	flgSndLoop0, X
+		BEQ	@pure0
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+		LDZ	#$00
+
+@same0:
+		LDA	valSndSrc0, Y
+		CMP	valSndLpSrc0, Y
+		BNE	@pure0
+		LDA	valSndRem0, Y
+		CMP	valSndLpLen0, Y
+		BNE	@pure0
+
+		INY
+		INZ
+		CPZ	#$04
+		BNE	@same0
+
+		LDA	#$01
+		STA	flgSndPure
+
+		LDA	ptrSndDst
+		STA	valSndRepB32
+		LDA	ptrSndDst + 1
+		STA	valSndRepB32 + 1
+		LDA	ptrSndDst + 2
+		STA	valSndRepB32 + 2
+		LDA	ptrSndDst + 3
+		STA	valSndRepB32 + 3
+
+@pure0:
+
 @loop0:
 ;	Nothing left to want - the half is full and we are done.
 		LDA	valSndWant
@@ -890,6 +956,18 @@ _sandyFill:
 		ORA	valSndLpLen0 + 3, Y
 		BEQ	@silence0
 
+;	Everything already in this half is whole iterations of the
+;	loop, so the rest of it can be copied from what is there
+;	rather than fetched from the source again - and each pass
+;	doubles what there is to copy.
+		LDA	flgSndPure
+		BEQ	@rewind0
+
+		JSR	_sandyDouble
+
+		BRA	@loop0
+
+@rewind0:
 		JSR	_sandyRewind
 
 		BRA	@loop0
@@ -911,9 +989,168 @@ _sandyFill:
 		STA	valSndDrain0, X
 
 @out0:
+;	Replication leaves the source where it started, so the
+;	stream position has to be worked out rather than tracked -
+;	the half is SIZ_SND_CHUNK bytes and it began on a loop
+;	boundary, so the phase is simply that modulo the loop.
+		LDA	flgSndPure
+		CMP	#$02
+		BNE	@done0
+
+		JSR	_sandyPhase
+
+@done0:
 		PLZ
 		PLY
 		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyDouble:
+;-----------------------------------------------------------
+;	Fill more of this half by copying what is already in it.
+;
+;	Written so far is the distance from the replication base
+;	to the write cursor, so no counter is needed - and both
+;	are inside one 64K ring, so sixteen bits of it is enough.
+
+		LDA	#$02
+		STA	flgSndPure
+
+		SEC
+		LDA	ptrSndDst
+		SBC	valSndRepB32
+		STA	valSndTake
+		LDA	ptrSndDst + 1
+		SBC	valSndRepB32 + 1
+		STA	valSndTake + 1
+
+;	Never more than is still wanted.
+		LDA	valSndTake + 1
+		CMP	valSndWant + 1
+		BCC	@copy0
+		BNE	@clip0
+		LDA	valSndTake
+		CMP	valSndWant
+		BCC	@copy0
+		BEQ	@copy0
+
+@clip0:
+		LDA	valSndWant
+		STA	valSndTake
+		LDA	valSndWant + 1
+		STA	valSndTake + 1
+
+@copy0:
+		LDA	valSndRepB32
+		STA	ptrSndSrc
+		LDA	valSndRepB32 + 1
+		STA	ptrSndSrc + 1
+		LDA	valSndRepB32 + 2
+		STA	ptrSndSrc + 2
+		LDA	valSndRepB32 + 3
+		STA	ptrSndSrc + 3
+
+		JSR	_sandyCopyFrom
+
+;	Only the destination and the want move.  The source is
+;	untouched on purpose - _sandyPhase settles it at the end.
+		CLC
+		LDA	ptrSndDst
+		ADC	valSndTake
+		STA	ptrSndDst
+		LDA	ptrSndDst + 1
+		ADC	valSndTake + 1
+		STA	ptrSndDst + 1
+		LDA	ptrSndDst + 2
+		ADC	#$00
+		STA	ptrSndDst + 2
+
+		SEC
+		LDA	valSndWant
+		SBC	valSndTake
+		STA	valSndWant
+		LDA	valSndWant + 1
+		SBC	valSndTake + 1
+		STA	valSndWant + 1
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyPhase:
+;-----------------------------------------------------------
+;	Where the stream stands after a half filled by
+;	replication.
+;
+;	The half is SIZ_SND_CHUNK bytes and began on a loop
+;	boundary, so the phase is SIZ_SND_CHUNK modulo the loop
+;	length.  By subtraction rather than the math unit: it runs
+;	chunk/loop times, which is the count doubling just saved,
+;	but at a dozen cycles a turn instead of a DMA setup.
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+		LDA	#<SIZ_SND_CHUNK
+		STA	valSndTmp0
+		LDA	#>SIZ_SND_CHUNK
+		STA	valSndTmp0 + 1
+
+@mod0:
+		LDA	valSndTmp0 + 1
+		CMP	valSndLpLen0 + 1, Y
+		BCC	@got0
+		BNE	@sub0
+		LDA	valSndTmp0
+		CMP	valSndLpLen0, Y
+		BCC	@got0
+
+@sub0:
+		SEC
+		LDA	valSndTmp0
+		SBC	valSndLpLen0, Y
+		STA	valSndTmp0
+		LDA	valSndTmp0 + 1
+		SBC	valSndLpLen0 + 1, Y
+		STA	valSndTmp0 + 1
+
+		BRA	@mod0
+
+@got0:
+;	source = loop start + phase
+		CLC
+		LDA	valSndLpSrc0, Y
+		ADC	valSndTmp0
+		STA	valSndSrc0, Y
+		LDA	valSndLpSrc0 + 1, Y
+		ADC	valSndTmp0 + 1
+		STA	valSndSrc0 + 1, Y
+		LDA	valSndLpSrc0 + 2, Y
+		ADC	#$00
+		STA	valSndSrc0 + 2, Y
+		LDA	valSndLpSrc0 + 3, Y
+		ADC	#$00
+		STA	valSndSrc0 + 3, Y
+
+;	remaining = loop length - phase
+		SEC
+		LDA	valSndLpLen0, Y
+		SBC	valSndTmp0
+		STA	valSndRem0, Y
+		LDA	valSndLpLen0 + 1, Y
+		SBC	valSndTmp0 + 1
+		STA	valSndRem0 + 1, Y
+		LDA	valSndLpLen0 + 2, Y
+		SBC	#$00
+		STA	valSndRem0 + 2, Y
+		LDA	valSndLpLen0 + 3, Y
+		SBC	#$00
+		STA	valSndRem0 + 3, Y
 
 		RTS
 
@@ -1330,6 +1567,16 @@ _sandyCopy:
 		STA	ptrSndSrc + 2
 		LDA	valSndSrc0 + 3, Y
 		STA	ptrSndSrc + 3
+
+;	falls into _sandyCopyFrom
+
+
+;-----------------------------------------------------------
+_sandyCopyFrom:
+;-----------------------------------------------------------
+;	valSndTake bytes from ptrSndSrc to ptrSndDst, wherever
+;	ptrSndSrc happens to point - the sample, or the ring
+;	itself when a short loop is being replicated.
 
 		LDA	#$00
 		STA	cmdSndDMA
