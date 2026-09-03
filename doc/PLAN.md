@@ -383,30 +383,37 @@ Measured: DMA moves ~64KB in a quarter of an NTSC frame, so a 4K chunk is
 about **260us**. A chunk lasts **186ms** at 22kHz. Roughly three orders of
 magnitude of margin.
 
-### Attic RAM - attempted, reverted, still open
+### Attic RAM - done
 
-`VAL_REN_PBNKSTRT` was moved to `$08000000` and `psmp` widened to four bytes.
-The result: **every SID patch went silent while samples kept playing.**
+`VAL_REN_PBNKSTRT` is `$08000000` and `VAL_SCO_PBNKEND` is `$08800000`.
+Payloads live in attic RAM; main memory holds descriptors only; the rings
+stay in bank 1. 256K became 8M.
 
-The tempting reading was that a CPU 32-bit indirect cannot read attic back -
-voice patches are copied out of staging by the CPU, samples are fetched by
-the DMA, and only the CPU path broke. **The author says a 32-bit `LDA` reads
-`$08000000` perfectly well**, so that reading is wrong and the real cause is
-still unidentified.
+It failed once and was reverted, and how it failed is worth keeping.
 
-What is known:
+Every SID patch went silent while samples carried on. The theory was that a
+CPU 32-bit indirect cannot read attic back the way a DMA can - voice patches
+are copied out by the CPU, samples are fetched by the DMA, and only the CPU
+path broke. It fitted every observation and was **wrong**.
 
-- `psmp` is four bytes now and stayed that way. It is loader-assigned, never
-  written by any tool, so widening it is invisible to the format.
-- Both loaders already write payload bytes through 32-bit indirects, and
-  `benitoAcceptPBPage` already reads them back the same way. No new
-  mechanism was needed and none was added.
-- `scott`'s floor and ceiling checks were re-derived against `$08000000` and
-  `$08800000` and both pass.
+A voice patch keeps **live pointers** into the staging area for its wave and
+pulse tables, `wtbl` and `ptbl`, and both were three bytes with the fourth
+forced to zero:
 
-**Next step is a test, not another attempt**: write a known pattern to attic
-through `NOP + STA (ptr),Z`, read it back, compare, report. Thirty lines.
-Moving a whole patch bank and listening to what stops is not a diagnostic.
+    LDA #$00
+    STA ptrBenitoB32 + 3
+
+Harmless while every table lived below `$01000000`; fatal the moment one did
+not. A table at `$08xxxxxx` was read back from `$00xxxxxx`. The same shape
+as `psmp`, missed because `psmp` was the only one looked for.
+
+**The audit that found it was two greps** - every dereference of the payload
+pointer checked for its `NOP` prefix, then every 32-bit pointer checked for a
+forced-zero top byte - and it should have come before moving 256K of
+payloads and listening to what stopped.
+
+Verified on a 317,176 byte 44.1kHz 16-bit sample, 55,032 bytes larger than
+the whole former staging area, over both the `.mma` and `.syx` routes.
 
 ### The per-sample cap that now binds
 
@@ -480,19 +487,23 @@ The cost of both is padding, which is nothing once payloads are in attic.
 
 ### Still to do
 
-1. Establish attic access with a deliberate test, then move payloads.
-   `test/huge1` is 317,176 bytes in one sample and exceeds the whole 256K
-   main-memory staging area, so it cannot load until this is done.
+1. ~~Attic.~~ **Done**, above.
 2. ~~The append rule and a 32-bit length, for samples over 64KB.~~ **Done** -
    `ssiz` is a dword, consecutive page 1 records add up, and `mkbank.py` and
-   InsDesigner both split. Verified on a 317,176 byte 44.1kHz 16-bit sample.
+   InsDesigner both split.
 3. Alignment and loop expansion, above.
-4. Take `sandyShow`'s four debug rows out of Rene's main loop, or make them
-   a proper panel.
-5. Exercise a 16-bit patch, looping and not. `test/huge1` is 16-bit and is
-   the first material that would.
-6. `doc/STRUCTURE.md` and `doc/DEVICEMAP.md`: the ring design, the memory
-   map, and the samples-versus-bytes distinction.
+4. **Block the disk loader's writes into attic.** `felicity` reads a byte
+   from the card and writes it through a 32-bit indirect, one at a time, and
+   attic is slower than main memory. 317KB of that is the longest load this
+   has ever done. Buffering and DMAing the block - the way `sandy` already
+   moves 4K at a time - is the fix if it proves slow enough to matter.
+5. `sandyShow` is now dead code - the routine survives, nothing calls it.
+   Remove it or make it a proper panel.
+6. ~~Exercise a 16-bit patch.~~ **Done** for a one-shot - `test/huge1` is
+   44.1kHz 16-bit. A 16-bit LOOPING patch is still untested, and that is
+   where the samples-versus-bytes doubling actually bites.
+7. `doc/STRUCTURE.md` and `doc/DEVICEMAP.md`: the ring design, the memory
+   map, the samples-versus-bytes distinction and the record-splitting rule.
 
 ## Roadmap
 
