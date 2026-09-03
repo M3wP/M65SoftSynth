@@ -333,6 +333,89 @@ handles exactly one controller — CC#74, channel 0 only, hardcoded to `$D415/$D
 5. `majere.s` (CIA timing harness) and `senora.s` (sample-player harness) in `_OLD/` are
    available as isolated test rigs if timing or DMA behaviour needs cornering.
 
+## Milestone — attic-RAM sample streaming
+
+Sample space is the hard ceiling on this synth, and there are **two** limits
+behind it that are easy to mistake for one:
+
+- **64KB per sample.** The audio DMA's end address at `$D727/$D728` is
+  **16 bits**, compared against the low half of the play pointer at
+  `$D72A/$D72B`, so a channel's start and end must share one 64K bank. `ssiz`
+  in `BEN_SPCH_REF` is a `.word` for the same reason.
+- **256KB for everything.** Patch payloads land in main RAM between
+  `VAL_REN_PBNKSTRT` (`$00020000`) and `VAL_SCO_PBNKEND` (`$00060000`) - and
+  `$00060000` is the top of the machine's 384KB, so there is nothing above it
+  to take.
+
+`test/demo1.mma` spends 49,982 bytes on three drum samples; one kick is 27,600.
+A usable kit does not fit and a multisampled instrument is not close.
+
+The 8MB of attic RAM at `$08000000` is the answer, but **the audio DMA cannot
+reach it** - the channel address registers are 24 bit. So the data has to be
+copied, in `$1000` chunks, into a double buffer the DMA can see, refilling each
+half while the other plays. That engine exists and works in the AnotherWorld
+fork (`_OLD/AnotherWorld/sandy.s`), written for a 4-channel MOD player and
+entangled with `sully.s`, so this is an extraction rather than a copy.
+
+**Streaming replaces direct playback rather than sitting beside it.** One path,
+not two.
+
+Three things follow that are worth writing down before the work starts:
+
+- **The size cap moves rather than lifting.** Once every sample streams, the DMA
+  only ever points at a chunk buffer, so the 16-bit end register stops bounding
+  the sample and starts bounding the buffer. The sample's real extent then needs
+  somewhere 32-bit wide to live, which is what the new page is for.
+- **A new page 2 on the `$20` record** carries a `flags` byte, a `.dword` attic
+  base and a `.dword` true length, superseding `psmp` and `ssiz`. Page 0 and
+  page 1 do not move, so every existing `.mma` and `.syx` still loads - and note
+  **page 1 is already the audio payload**, handled at `@valsdat` in
+  `benitoAcceptPBPage`, which is why the new one is 2.
+- **A sample over 64KB arrives as consecutive page-1 records**, because the
+  record frame's size field is BE16 on disk and on the wire alike. Today a
+  second page-1 record for an index overwrites the first; it has to **append**.
+  That change is what actually lifts the cap.
+
+### The IRQ cost, which is the real risk
+
+The fork does the 4KB refill **inside** the interrupt. Delia must not: the
+millisecond tick is what the AppleMIDI session clock is built from, and
+`deliaIRQ` is deliberately short.
+
+So the interrupt only reads `$D713`, acks, and sets a per-channel "needs refill"
+flag - a dozen instructions - and `sandyPoll` does the copy on the main loop
+beside `nigelPoll` and `scottPoll`. The deadline is generous: worst case is
+16-bit at 32kHz, 64KB/s, so a `$1000` chunk lasts **64ms**, and the main loop
+turns over far faster than that even mid-transaction.
+
+What that leaves, stated rather than hidden: the ADMA interrupt shares the CPU
+line with the CIA, so the CIA's own interrupt stays *latched* while ADMA is
+serviced. A tick is therefore **delayed, not lost** - the count does not drift,
+only the timestamp jitters, and drift is what a peer notices. That is the thing
+to measure at the far end rather than assume.
+
+**Underruns are the number that matters** and must be counted and shown, not
+inferred from how it sounds.
+
+### Order, and where it happens
+
+Rene first, then Delia. Rene has ~21,000 cycles of IRQ headroom and no session
+clock to keep, so the streamer can be brought up somewhere a stall is audible
+without being destabilising. `rene.s` already carries the hook comment for it:
+*"Something more useful belongs here once the DACs are on ring buffers and their
+own IRQs"*.
+
+Buffers go at `$00050000`-`$00057FFF`, all inside one 64K bank because of the
+16-bit end register, and `VAL_SCO_PBNKEND` drops to `$00050000`. The bank loses
+64K and does not care - with payloads gone to attic it holds descriptors only.
+
+It touches the bank format, both loaders, benito's note-on, both IRQ paths and
+both tools, so it lives on branch **`sandy`** until it plays.
+
+The per-channel buffer detail - control register, which half is playing, play
+pointer against end, refills, underruns - is the whole debugging surface for the
+port, and folds into the F5 channel page below rather than needing its own.
+
 ## Roadmap
 
 Direction set by the author, recorded so it is not lost:
@@ -394,8 +477,9 @@ next person who notices the packet rate knows it was noticed.
 - **Polyphony.** MIDI channels map 1:1 onto SID voices, so the synth is monophonic per
   channel and a note-off cuts whatever is sounding. A voice-allocation pool is the single
   largest musical improvement available, and step 2d is a stopgap until it exists.
-- **Attic-RAM sample streaming.** Fold `sully`/`sandy` in as an option to lift the chip-RAM
-  and 64K-per-sample ceilings.
+- **Attic-RAM sample streaming.** Promoted out of this list - see the milestone
+  above. It is not an option and never was: the audio DMA cannot reach attic RAM,
+  so streaming is the only way to have more sample space at all.
 - ~~**IRQ headroom.**~~ Withdrawn - this was 1MHz-era thinking. At ~40.5MHz a
   960 PPQN tick (1920 Hz at 120bpm) still leaves **~21,000 CPU cycles per IRQ**, and
   960 PPQN is confirmed working on hardware. The display work in `plyrIRQ` is not a
