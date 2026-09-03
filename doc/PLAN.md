@@ -581,14 +581,28 @@ and it is three math-unit passes - too much to run per tick on four channels
 without measuring first. The likely shape is a per-channel current-rate value
 updated when something moves it, rather than recomputed from scratch.
 
-Two costs to plan for.
+**No new clock is needed in either program.** `benitoPulse` is where SID
+modulation already runs and both programs already call it:
 
-**Rene has no fixed-time tick.** Its CIA is set from microseconds per pulse,
-so every clock it has varies with tempo. Bend and vibrato need a microsecond
-accumulator - add the pulse length each tick, fire and subtract when it
-crosses 5000 - which is about ten cycles a tick, and `reneSetTimer` already
-knows the number it needs. Delia's millisecond tick gives the same thing for
-nothing.
+    Rene    PPQN tick      96 Hz at 48 PPQN ... 1920 Hz at 960 PPQN
+    Delia   128th note     66 Hz at 125bpm  ...   32 Hz at 60bpm
+
+Rene's worst case is about seventeen steps per vibrato cycle, which is
+ample, and it is the clock SID vibrato has always used. An earlier draft of
+this section called for a microsecond accumulator in Rene; that was wrong and
+backwards - **Delia** has the coarse clock, not Rene.
+
+Which is worth stating plainly: **SID vibrato in Delia already runs at
+32-66Hz.** If that resolution is too coarse it is a fault that exists today,
+affecting the SID, and it wants fixing for both engines together rather than
+routing the DAC around it. Put DAC modulation where SID modulation is and the
+two stay consistent by construction.
+
+Accuracy of the update instant does not matter. `benitoSetLFORate` already
+compensates the phase increment for tempo, so the RATE is right whatever the
+tick; jitter in when a step lands is inaudible. Dropping steps would matter,
+mistiming them does not. A third clock off CIA2 buys nothing and is one more
+thing to keep in step when the tempo moves.
 
 **Do not recompute the rate from scratch.** `_benitoCalcSmpRate` is three
 math-unit passes, and 200Hz across four channels is 800 of them a second. Keep
