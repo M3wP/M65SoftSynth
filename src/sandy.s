@@ -1515,6 +1515,74 @@ _sandyTakeParams:
 		LDA	#$01
 		STA	flgSndLoop0, X
 
+;	The FIRST run stops at the end of the loop, not at the end
+;	of the sample.
+;
+;	Seeded with the whole length it played anything sitting
+;	after lstrt + llen before it ever looped - audible as the
+;	tail of the sample sounding once, at the start of a note
+;	that should have gone straight into its loop.  Harmless on
+;	an Amiga style patch where the loop runs to the end, which
+;	is why it survived the first tests, and wrong the moment a
+;	loop sits anywhere else.
+		TXA
+		ASL
+		ASL
+		TAY
+
+		CLC
+		LDA	valSndPLStrt
+		ADC	valSndPLLen
+		STA	valSndTmp0
+		LDA	valSndPLStrt + 1
+		ADC	valSndPLLen + 1
+		STA	valSndTmp0 + 1
+		LDA	valSndPLStrt + 2
+		ADC	valSndPLLen + 2
+		STA	valSndTmp0 + 2
+		LDA	valSndPLStrt + 3
+		ADC	valSndPLLen + 3
+		STA	valSndTmp0 + 3
+
+;	A patch claiming a loop that ends past its own data would
+;	have us reading whatever follows it, so take the shorter
+;	of the two.
+		LDA	valSndPLen + 3
+		CMP	valSndTmp0 + 3
+		BCC	@clamp0
+		BNE	@keep0
+		LDA	valSndPLen + 2
+		CMP	valSndTmp0 + 2
+		BCC	@clamp0
+		BNE	@keep0
+		LDA	valSndPLen + 1
+		CMP	valSndTmp0 + 1
+		BCC	@clamp0
+		BNE	@keep0
+		LDA	valSndPLen
+		CMP	valSndTmp0
+		BCS	@keep0
+
+@clamp0:
+		LDA	valSndPLen
+		STA	valSndTmp0
+		LDA	valSndPLen + 1
+		STA	valSndTmp0 + 1
+		LDA	valSndPLen + 2
+		STA	valSndTmp0 + 2
+		LDA	valSndPLen + 3
+		STA	valSndTmp0 + 3
+
+@keep0:
+		LDA	valSndTmp0
+		STA	valSndRem0, Y
+		LDA	valSndTmp0 + 1
+		STA	valSndRem0 + 1, Y
+		LDA	valSndTmp0 + 2
+		STA	valSndRem0 + 2, Y
+		LDA	valSndTmp0 + 3
+		STA	valSndRem0 + 3, Y
+
 ;	The loop point is an offset from the sample, so it has to
 ;	be added to the base to become an address.
 		TXA
