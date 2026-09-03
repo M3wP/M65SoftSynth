@@ -253,7 +253,6 @@ VAL_DEL_RNGCMD		=	$28
 VAL_DEL_RNGCHF		=	$2D
 VAL_DEL_RNGCFL		=	$33
 VAL_DEL_RNGCUN		=	$3A
-VAL_DEL_RNGCMX		=	$41
 
 ;Scratch for the subtraction.  Not shared with anything - it is
 ;written from the main loop with interrupts off and read one
@@ -363,7 +362,7 @@ strDelUp2:
 strDelChanHd:
 	.defPStr	"   CH DEV   VCE   EXP  ON"
 strDelRingHd:
-	.defPStr	"  DAC MODE  HALF FILLS  UNDER  MAXD"
+	.defPStr	"  DAC MODE  HALF FILLS  UNDER"
 
 strDelDevSID:
 	.defPStr	"SID"
@@ -1177,33 +1176,6 @@ _deliaRingRefresh:
 
 		JSR	numConvPRTINT
 
-;	The worst gap the play pointer has jumped between polls.
-;	UNDER is this thresholded at a chunk, so seeing the raw
-;	number says whether a climbing UNDER is real starvation or
-;	a detector measuring the wrong thing.
-		PLX
-		PHX
-
-		TXA
-		ASL
-		TAY
-
-		LDA	valSndMaxD0, Y
-		STA	numConvVALUE
-		LDA	valSndMaxD0 + 1, Y
-		STA	numConvVALUE + 1
-
-		PLX
-		PHX
-
-		TXA
-		CLC
-		ADC	#VAL_DEL_CHNTOP
-		LDX	#VAL_DEL_RNGCMX
-		JSR	_deliaAtRC
-
-		JSR	numConvPRTINT
-
 		PLX
 		INX
 		CPX	#VAL_SND_NUMCHAN
@@ -1496,6 +1468,12 @@ deliaIRQ:
 		PHZ
 
 		CLD
+
+;	The audio DMA's alarm shares this line with the CIA, and it
+;	must be acknowledged whether or not the CIA also fired -
+;	an unacknowledged one re-enters for ever.  It is short: an
+;	acknowledge, a flag, and the alarm moved on.
+		JSR	sandyIRQ
 
 ;	Reading the control register both tells us the source and
 ;	acknowledges it

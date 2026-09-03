@@ -194,12 +194,6 @@ init:
 		JSR	initIRQ
 
 main:
-;	Raw streamer state, four rows.  Temporary, and the fastest
-;	way to tell a copy that never happened from a copy that
-;	landed somewhere the audio DMA is not looking.
-		LDA	#$14
-		JSR	sandyShow
-
 ;	Refill any sample that needs it.  This is a spin while the
 ;	song plays from the IRQ, so a chunk that comes due is
 ;	picked up within microseconds of coming due.
@@ -854,6 +848,11 @@ plyrIRQ:
 		PHZ
 
 		CLD
+
+;	The audio DMA's alarm shares this line with Timer B, and
+;	reading $DC0D below acknowledges only the CIA - so this
+;	has to run whether or not the timer fired.
+		JSR	sandyIRQ
 
 		LDA	$DC0D		;IRQ regs, timer b?
 		AND	#$02

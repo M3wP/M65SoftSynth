@@ -31,12 +31,15 @@
 ;worst case is 16 bit at 32kHz, 64K a second, so a chunk lasts
 ;64ms and the main loop turns over far faster than that.
 ;
-;THE PLAY POINTER IS THE SOURCE OF TRUTH.  sandyPoll works out
-;which half needs filling by reading $D72A/$D72B, not by being
-;told.  The audio DMA's alarm interrupt is an optimisation on
-;top of that - it saves the poll from having to look every
-;pass - and if it fires late, early, or never, the streamer
-;still runs correctly.  That is deliberate: see _sandyArm.
+;THE ALARM SAYS WHEN.  $D714 + channel interrupts the moment
+;the player crosses a half boundary, so nothing has to watch
+;the play pointer to find out - which is the entire reason the
+;hardware has an alarm, and reading the pointer round and round
+;the main loop instead would defeat it.
+;
+;The interrupt acknowledges, notes which half the player has
+;moved into, re-arms for the next boundary and sets a flag.
+;sandyPoll does the copy and touches no hardware at all.
 ;
 ;===========================================================
 
@@ -96,7 +99,7 @@ VAL_SND_NODRAIN		=	$FF
 ;so there is nothing to win by finding out the hard way.  Turn
 ;this on in the same change that hooks sandyIRQ into a handler
 ;and tests the two together.
-DEF_SND_USEALARM	=	0
+DEF_SND_USEALARM	=	1
 
 
 ;A 32 bit pointer of our own.  $88 to $8F sits between
@@ -213,22 +216,6 @@ valSndHave0:
 cntSndFill0:
 	.res	VAL_SND_NUMCHAN * 2, $00
 cntSndUndr0:
-	.res	VAL_SND_NUMCHAN * 2, $00
-
-;Where the play pointer was at the last poll, low sixteen bits.
-;An underrun is not visible in valSndHalf0 - that is one bit and
-;cannot tell one crossing from three - but it is plain in how
-;far the pointer has moved since we last looked.
-valSndSeen0:
-	.res	VAL_SND_NUMCHAN * 2, $00
-
-;The furthest the play pointer has moved between two polls,
-;masked to the ring.  This is what UNDER is thresholding, so
-;when UNDER climbs and nothing sounds wrong, this says whether
-;the gaps are real - a value near or above SIZ_SND_CHUNK means
-;the poll is genuinely being starved, and a small one means the
-;detector is at fault rather than the timing.
-valSndMaxD0:
 	.res	VAL_SND_NUMCHAN * 2, $00
 
 
@@ -486,6 +473,7 @@ sandyStart:
 ;	must NOT be primed.
 		LDA	#$01
 		STA	flgSndPrime0, X
+		STA	flgSndNeed0, X
 
 @ready:
 ;	Point the hardware at the ring.  .Y is the register
@@ -527,30 +515,6 @@ sandyStart:
 
 		LDA	#$01
 		STA	flgSndActv0, X
-
-;	Seed the underrun watch with where the player is about to
-;	start, or the first poll measures the distance from zero
-;	and reports a stutter that never happened.
-;
-;	.Y is the REGISTER offset either side of this - the channel
-;	times sixteen - and the seed wants the channel times two.
-;	Put it back afterwards.  It was not, and the enable below
-;	then went to $D720 + channel * 2: channel 0 by luck, then
-;	channel 0's own start address, then its rate.  Three
-;	channels never enabled and the one that was had its rate
-;	overwritten by a control byte.
-		PHY
-
-		TXA
-		ASL
-		TAY
-
-		LDA	ptrSndDst
-		STA	valSndSeen0, Y
-		LDA	ptrSndDst + 1
-		STA	valSndSeen0 + 1, Y
-
-		PLY
 
 		JSR	_sandyArm
 
@@ -626,14 +590,14 @@ sandyIRQ:
 ;-----------------------------------------------------------
 ;	The audio DMA's alarm, from the interrupt.
 ;
-;	This is as short as it is on purpose.  It acknowledges
-;	the hardware and sets a flag, and the copy happens later
-;	on the main loop - see the note at the top of the file
-;	about the millisecond tick.
+;	Short on purpose.  It acknowledges the hardware, notes
+;	that the player has crossed into the other half, re-arms
+;	for the next crossing and sets a flag.  The COPY happens
+;	later, out on the main loop - a 4K DMA has no business
+;	under the millisecond tick.
 ;
-;	Carry is returned SET if this interrupt was ours, so the
-;	caller can tell an audio DMA alarm from the CIA and stop
-;	looking.
+;	Carry is returned SET if the interrupt was ours, so the
+;	caller can tell an audio DMA alarm from the CIA.
 
 		LDA	$D713
 		AND	#$F0
@@ -659,8 +623,38 @@ sandyIRQ:
 
 		PHA
 
+;	Still waiting to be served from LAST time?  Then a whole
+;	half went by unrefilled and the player has been reading
+;	bytes nobody wrote.  That is an underrun, and this is the
+;	only place it can be known - no measuring, no threshold,
+;	just the fact that the work did not get done in time.
+		LDA	flgSndNeed0, X
+		BEQ	@mark0
+
+		PHX
+
+		TXA
+		ASL
+		TAX
+
+		INC	cntSndUndr0, X
+		BNE	@undr0
+		INC	cntSndUndr0 + 1, X
+
+@undr0:
+		PLX
+
+@mark0:
 		LDA	#$01
 		STA	flgSndNeed0, X
+
+;	The player is now in the other half.
+		LDA	valSndHalf0, X
+		EOR	#$01
+		STA	valSndHalf0, X
+
+;	And the next boundary is the other one again.
+		JSR	_sandyArm
 
 		PLA
 
@@ -738,19 +732,22 @@ sandyPoll:
 _sandyChan:
 ;-----------------------------------------------------------
 ;	One channel of the poll.  .X is the channel.
+;
+;	Nothing here reads the hardware.  The alarm has already
+;	said that a boundary went by and which half the player is
+;	in; all that is left is the copy.
 
-		TXA
-		ASL
-		ASL
-		ASL
-		ASL
-		TAY
+		LDA	flgSndNeed0, X
+		LBEQ	@out0
+
+		LDA	#$00
+		STA	flgSndNeed0, X
 
 ;	Half 1 still owed its first fill?  Do that before anything
-;	else and come back next pass - this is the work sandyStart
-;	deliberately did not do inside the interrupt.
+;	else - this is the work sandyStart deliberately did not do
+;	inside the interrupt.
 		LDA	flgSndPrime0, X
-		BEQ	@under0
+		BEQ	@drain0
 
 		LDA	#$00
 		STA	flgSndPrime0, X
@@ -760,46 +757,7 @@ _sandyChan:
 
 		RTS
 
-@under0:
-;	How far has the player moved since the last look?  A whole
-;	chunk or more means a boundary went by without a refill
-;	behind it, and everything between was data nobody wrote.
-;
-;	valSndHalf0 cannot answer this.  It is one bit, so one
-;	crossing and three crossings both read as "changed".
-		JSR	_sandyUnder
-
-;	Which half is the player in?  The ring is $2000 and the
-;	halves are $1000, so bit 12 of the play pointer against
-;	bit 12 of the ring base answers it.
-		LDA	$D72B, Y
-		STA	valSndTmp0
-
-		JSR	_sandyRingBase
-
-		SEC
-		LDA	valSndTmp0
-		SBC	ptrSndDst + 1
-		AND	#>SIZ_SND_CHUNK
-		BEQ	@low0
-
-		LDA	#$01
-		BRA	@test0
-
-@low0:
-		LDA	#$00
-
-@test0:
-		CMP	valSndHalf0, X
-		BEQ	@out0
-
-;	It has moved.  Whatever half it is in now, the other one
-;	is finished with and is what gets refilled.
-		STA	valSndHalf0, X
-
-		LDA	#$00
-		STA	flgSndNeed0, X
-
+@drain0:
 ;	Draining, and the player has reached the half that was
 ;	only ever silence?  Then the sample is genuinely over.
 		LDA	valSndDrain0, X
@@ -811,11 +769,10 @@ _sandyChan:
 		RTS
 
 @fill0:
-;	Move the alarm on to the next boundary before the copy,
-;	so a slow refill cannot make us miss the crossing that
-;	comes after it.
-		JSR	_sandyArm
-
+;	The half the player has just LEFT is the one to refill.
+;	The interrupt has already moved valSndHalf0 on and re-armed
+;	the alarm, so there is nothing to work out here and nothing
+;	to read.
 		LDA	valSndHalf0, X
 		EOR	#$01
 
@@ -1186,84 +1143,6 @@ _sandyPhase:
 		LDA	valSndLpLen0 + 3, Y
 		SBC	#$00
 		STA	valSndRem0 + 3, Y
-
-		RTS
-
-
-;-----------------------------------------------------------
-_sandyUnder:
-;-----------------------------------------------------------
-;	Count an underrun if the player has run more than a chunk
-;	since the last poll.  .X is the channel and .Y the register
-;	offset.
-;
-;	The subtraction is modulo the RING, not modulo 65536, and
-;	that distinction is the whole routine.
-;
-;	It was 65536, on the reasoning that a wrap comes out as the
-;	small forward step it really is.  True of a pointer that
-;	wraps at 65536.  This one wraps at $2000, so every single
-;	ring wrap read as a jump of $E001 and counted an underrun -
-;	about ten a second at 44.1kHz, climbing steadily, on a
-;	channel doing nothing wrong at all.
-;
-;	Masking to the ring size gives the real distance travelled.
-
-		PHY
-
-		TXA
-		ASL
-		TAX
-
-		SEC
-		LDA	$D72A, Y
-		SBC	valSndSeen0, X
-		STA	valSndTmp0
-		LDA	$D72B, Y
-		SBC	valSndSeen0 + 1, X
-		STA	valSndTmp0 + 1
-
-;	Remember where it is now, whatever we conclude.
-		LDA	$D72A, Y
-		STA	valSndSeen0, X
-		LDA	$D72B, Y
-		STA	valSndSeen0 + 1, X
-
-;	Under a chunk is the normal case and by far the common one.
-		LDA	valSndTmp0 + 1
-		AND	#>(VAL_SND_RING - 1)
-		STA	valSndTmp0 + 1
-
-;	Keep the worst gap seen, so the threshold can be judged
-;	against the thing it is thresholding.
-		CMP	valSndMaxD0 + 1, X
-		BCC	@thr0
-		BNE	@max0
-		LDA	valSndTmp0
-		CMP	valSndMaxD0, X
-		BCC	@thr0
-
-@max0:
-		LDA	valSndTmp0
-		STA	valSndMaxD0, X
-		LDA	valSndTmp0 + 1
-		STA	valSndMaxD0 + 1, X
-
-@thr0:
-		LDA	valSndTmp0 + 1
-		CMP	#>SIZ_SND_CHUNK
-		BCC	@out0
-
-		INC	cntSndUndr0, X
-		BNE	@out0
-		INC	cntSndUndr0 + 1, X
-
-@out0:
-		TXA
-		LSR
-		TAX
-
-		PLY
 
 		RTS
 
