@@ -1548,6 +1548,7 @@ sandyShow:
 ;	  CTL	 what is actually in $D720 - enable, loop, depth
 ;	  DAT	 the first byte sitting in the ring
 ;	  FIL	 refills done
+;	  PLY	 the play pointer, low sixteen bits
 ;
 ;	If DAT is silence - 0, or 128 for unsigned - the DMA copy
 ;	never landed and the fault is upstream of the hardware.
@@ -1635,6 +1636,36 @@ sandyShow:
 		CLC
 		ADC	valSndTmp1
 		LDX	#$0C
+		JSR	_deliaRow0
+
+		JSR	numConvPRTINT
+
+;	Where the player actually is.  The fork showed this and I
+;	dropped it as debug, then spent an hour wanting it - it is
+;	the one value that says whether the channel is ADVANCING,
+;	which no amount of looking at CTL and DAT will tell you.
+		PLX
+		PHX
+
+		TXA
+		ASL
+		ASL
+		ASL
+		ASL
+		TAY
+
+		LDA	$D72A, Y
+		STA	numConvVALUE
+		LDA	$D72B, Y
+		STA	numConvVALUE + 1
+
+		PLX
+		PHX
+
+		TXA
+		CLC
+		ADC	valSndTmp1
+		LDX	#$12
 		JSR	_deliaRow0
 
 		JSR	numConvPRTINT
