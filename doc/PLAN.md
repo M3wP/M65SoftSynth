@@ -531,6 +531,41 @@ Established by reading the code, not by guessing:
 | modulation, CC 1 | LFO to pitch | **nothing** | same: no live rate |
 | portamento | absent | absent | nothing anywhere; not a DAC-specific gap |
 
+### What runs on what clock
+
+Settled, and provisional - to be revisited on beta feedback rather than on
+argument.
+
+| | clock | why |
+|---|---|---|
+| wave and pulse tables | tempo, 128th | timbre is part of the rhythm. Already so, already documented |
+| **portamento** | **tempo, tracker style** | a glide per row is a real musical idiom, and the author wants it consistent with the tables for now |
+| pitch bend | **fixed time, ~200Hz** | a performance control off a wheel; stepping is audible |
+| vibrato, CC 1 | **fixed time, ~200Hz** | STRUCTURE.md already forbids tempo locking it |
+
+The vibrato row is not a new decision - "The LFO must not be tempo locked"
+has been in `STRUCTURE.md` since the wave table went in, and
+`benitoSetLFORate` already rebuilds the phase increment from microseconds per
+pulse so the RATE holds at 5.5Hz whatever the tempo.
+
+What that compensation cannot fix is **resolution**, and that is the part
+worth writing down because it is easy to miss:
+
+    125bpm   128th = 66 Hz   ->  12 steps per vibrato cycle
+     60bpm   128th = 32 Hz   ->   6 steps per cycle
+
+Six steps a cycle is not vibrato, it is a stepped warble, and it gets worse
+the slower the piece. Tempo locking the rate was the trap the document
+already caught; tempo locking the resolution is the same trap wearing a hat.
+Pitch bend is harsher still - 32Hz is 30ms a step, so a fast wheel move
+becomes a staircase.
+
+**Portamento being tempo locked makes it the cheapest of the three.** There
+is no time to work out at all: CC 5 stops being a duration and becomes a step
+size, applied once per table tick, and the glide simply takes as long as it
+takes at the current tempo. That is what a tracker does and it needs no
+accumulator, no fixed clock and no division.
+
 ### What that implies about the shape of the work
 
 Velocity and expression are the cheap half. They are level, `_benitoSetDACLvl`
@@ -546,7 +581,21 @@ and it is three math-unit passes - too much to run per tick on four channels
 without measuring first. The likely shape is a per-channel current-rate value
 updated when something moves it, rather than recomputed from scratch.
 
-Where that update runs wants deciding deliberately, not by default. The
+Two costs to plan for.
+
+**Rene has no fixed-time tick.** Its CIA is set from microseconds per pulse,
+so every clock it has varies with tempo. Bend and vibrato need a microsecond
+accumulator - add the pulse length each tick, fire and subtract when it
+crosses 5000 - which is about ten cycles a tick, and `reneSetTimer` already
+knows the number it needs. Delia's millisecond tick gives the same thing for
+nothing.
+
+**Do not recompute the rate from scratch.** `_benitoCalcSmpRate` is three
+math-unit passes, and 200Hz across four channels is 800 of them a second. Keep
+the base rate per channel from note-on and apply bend as a single multiply -
+one pass - so the note-number arithmetic only runs when a note does.
+
+Where the update runs wants deciding deliberately, not by default. The
 millisecond tick is what the AppleMIDI session clock is built from, and
 `sandy` has already been moved out of it once for exactly this reason.
 
@@ -554,10 +603,17 @@ millisecond tick is what the AppleMIDI session clock is built from, and
 
 Not a DAC gap - there is no portamento anywhere, for SID either. Worth taking
 together, because both need the same thing: a target pitch, a current pitch,
-and a rate to walk one to the other. SID has the easier end, since it already
+and a step to walk one to the other. SID has the easier end, since it already
 rewrites its frequency registers continuously for vibrato and the wave table.
 
-CC 5 is portamento time and CC 65 the on/off switch; neither is handled today.
+**Tempo locked, tracker style**, per the table above. So CC 5 is read as a
+STEP SIZE rather than a time, and the glide lasts however long that takes at
+the current tempo - which is the tracker behaviour and is deliberate. CC 65
+is the on/off switch. Neither is handled today.
+
+Both of those readings are provisional. The whole clock table is to be
+revisited once there is beta feedback to revisit it with, and none of it is
+hard to change: it is which counter a step hangs off.
 
 ### Order
 
