@@ -207,4 +207,9 @@ depending on what anyone remembers seeing.
 
 - **Written permission from the tcpipstack author.** Emailed, no reply yet.
   `LICENSE` currently states it as settled, which it is not.
-- **InsDesigner still cannot save or reload a bank.**
+- **InsDesigner is the primary authoring tool, not the command line.** The
+  `mkbank.py` CLI exists for scripted fixtures and for tests; a bank being
+  written for a piece is authored in the GUI, because the wave and pulse table
+  shapes are the thing being judged and they are only visible there. Weigh
+  InsDesigner bugs accordingly - they sit on the critical path, and the drum
+  map fault above is the kind that costs real work.
