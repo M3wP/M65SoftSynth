@@ -544,12 +544,31 @@ The addresses and play pointers in those dumps are **stale from the last
 warm boot**, not evidence of anything: three reads 600ms apart were
 byte-identical, so nothing was running.
 
-**Still not measured: EN and LOOP specifically.** Nothing was sounding, so
-`$80` and `$40` were clear in every dump and reading them clear proves only
-that a clear bit reads clear. One `m 0ffd3720` while a sample is playing
-finishes this off. The fork's meter is strong evidence they do read back;
-this measurement did not test it, and saying otherwise would repeat the
-original mistake in the opposite direction.
+**EN and LOOP measured too, later the same day, while a song played:**
+
+    :0FFD3740:C6004001AE230000602C0A4701AA7292
+    :0FFD3750:C6006001AE230000800C717C01AAC9E1
+
+`$C6` is `$80` EN + `$40` LOOP + the bit 2 below + `$02` 8BIT. So every
+field of the register reads back - enable, loop, bit depth, and the `$08`
+STOP seen at boot. The fork's meter branching on bits 6 and 7 was doing
+exactly what it appeared to.
+
+The channel was genuinely running rather than holding a stale value: the
+play pointer at `$D74A` read `$014C88`, `$014B05`, `$014B3C` across three
+reads, moving and wrapping inside its `$014000`-`$016000` region.
+
+The control byte alternated `$06`, `$C6`, `$06` across those same reads.
+With LOOP set a sample would run until something stopped it, so that is
+almost certainly per-note gating with the reads landing between hits -
+**inference, not measurement**. Three samples 500ms apart cannot separate
+that from anything else, and guessing past the evidence is what produced
+the original wrong claim.
+
+**The one real oddity is bit 2.** `$04` reads set in every sample taken -
+after init, stopped, and playing - and is never written by us. It is not
+in `VAL_BEN_ADCTL_BITS` (`$03`), and the author reports it is unused in the
+hardware documentation. Recorded as observed, not explained.
 
 The history that produced the wrong claim, kept because it explains the
 comments still being cleaned up:
@@ -578,12 +597,17 @@ What follows from the measurement:
 - [sandy.s:567](src/sandy.s#L567)'s read-modify-write is **correct as
   written**. It masks with `VAL_BEN_ADCTL_BITS` (`$03`), so the bit 2 that
   reads set is discarded anyway, and preserving the bit depth works.
-- The F5 MODE column is **left on `flgSndWhole0`** for now. Reverting it to
-  the hardware bit depends on EN reading back, which is the half still
-  unmeasured, and `flgSndWhole0` answers the question being asked without
-  needing the hardware to cooperate at all.
+- The F5 MODE column is **left on `flgSndWhole0`**, but that is now a free
+  choice rather than a forced one. `0b89ed1` removed the hardware read on a
+  premise that is false, so bit 7 is available again whenever the column
+  wants it. `flgSndWhole0` answers a slightly different question - "is a
+  whole resident sample in this ring" rather than "is the DMA enabled right
+  now" - so which is wanted depends on what the panel is for, not on
+  whether the hardware cooperates.
+- **CTL could return to `sandyShow`** for the same reason. RAT keeps the
+  column on its own merits, not because CTL was useless.
 
-Next time a sample is playing, `m 0ffd3720` closes it.
+The question is closed. Nothing here is still waiting on hardware.
 
 ### Open question: the STOP flag
 

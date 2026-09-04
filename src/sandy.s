@@ -1875,16 +1875,21 @@ sandyShow:
 ;	  PLY	 the play pointer, low sixteen bits
 ;
 ;	CTL used to be the first column, and the reason recorded
-;	for dropping it was WRONG: $D720 DOES read back.  Measured
-;	on hardware 2026-09-04, cold boot and no note ever played,
-;	all four control registers read $0C where _benitoInitDACs
-;	wrote $08.  The old "reads 4 and 0" was taken while the
-;	register-offset bug was live and scattering control bytes
-;	into $D722-$D726 - one anomaly through a machine that was
-;	corrupting those very registers.
+;	for dropping it was WRONG: $D720 DOES read back, all of it.
+;	Measured on hardware 2026-09-04 - $0C at a cold boot where
+;	_benitoInitDACs wrote $08, and $C6 on a sounding channel,
+;	which is EN + LOOP + 8BIT + a bit 2 we never write.  The old
+;	"reads 4 and 0" was taken while the register-offset bug was
+;	live and scattering control bytes into $D722-$D726 - one
+;	anomaly through a machine that was corrupting those very
+;	registers.
 ;
-;	CTL could come back.  RAT keeps the column for now because
-;	it answers a different and more common question:
+;	Bit 2 reads set in every sample taken, idle or playing, and
+;	is unused in the hardware documentation.  Mask it off rather
+;	than wonder about it.
+;
+;	CTL could come back.  RAT keeps the column on its own merits
+;	rather than because CTL was useless:
 ;
 ;	RAT replaces it because a play pointer that never advances
 ;	has one obvious cause, and this is it: the audio DMA steps
