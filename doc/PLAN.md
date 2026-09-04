@@ -179,6 +179,30 @@ a **page** number, so an FM type at `$30` spread over several pages fits
 without a format change. The device map's class nibble already has a value for
 it, so an OPL channel is just another entry in the same table.
 
+## Unconfirmed: the InsDesigner drum map
+
+Entries were being lost from a large drum map. Three causes of silent
+duplicate collapse were found and fixed (`df872de`), but M3wP could not tell
+afterwards whether the original symptom was one of them - the map reloaded
+correctly, so there was nothing left to reproduce against.
+
+**Two things make the next occurrence conclusive rather than another
+hypothesis:**
+
+- **The duplicate warning.** `SaveMap` now raises a dialog naming how many
+  rows it dropped. If entries vanish and no warning appeared, the loss is not
+  in `SaveMap` and the search moves to `LoadMap`.
+- **The order the grid opens in.** `Drums` is kept sorted by note on every
+  path that writes it, so a freshly opened dialog is always in note order.
+  Rows in entry order are normal only *during* an edit, where appended rows go
+  on the end. Out of order **before touching anything** means the grid is not
+  what `LoadMap` just wrote - which is a different fault from any of the
+  three fixed, and the one the original report may actually have been.
+
+Keep a copy of the `.syx` before and after the next big drum map edit. It
+decodes to the exact entry list, so it settles saved-versus-displayed without
+depending on what anyone remembers seeing.
+
 ## Loose ends
 
 - **Written permission from the tcpipstack author.** Emailed, no reply yet.
