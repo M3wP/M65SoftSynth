@@ -28,16 +28,68 @@ last two reorderings had to be applied eight times.
 
 1. ~~**Chunk alignment**~~ - DONE, and measured on hardware rather than
    heard. What is left of the old item 1 is the loop unroll, which is item 4.
-2. **The remaining controllers** - legato, then portamento, then loop
+2. **Buffer the song into attic** - it just bit, on hardware, and it takes
+   the SD card out of the IRQ. Ahead of the controllers because it is a
+   deadline problem rather than a feature, and because the restart path is
+   re-reading the whole file off the card every loop today.
+3. **The remaining controllers** - legato, then portamento, then loop
    suppression. Suppression needs nothing from the expansion below: with no
    expansion a suppressed loop plays once and reaches its tail, which is the
    answer it should give anyway.
-3. **Rene's build knobs**, then the loaders, then the panels.
-4. **Loop expansion**, whenever. It is an optimisation and nothing waits on
+4. **Rene's build knobs**, then the loaders, then the panels.
+5. **Loop expansion**, whenever. It is an optimisation and nothing waits on
    it - only on the record field being reserved for it.
 
 Nothing in the wire format changes for any of this, which is what stopped
 the alignment blocking content the way it first looked like it would.
+
+## Buffer the song into attic, and play it from there
+
+**Rene reads the MIDI track off the SD card from inside the IRQ.**
+`readVariLen` calls `bigglesReadByte`, and it is called from the tick right
+after `handleEvent`. Most of those reads come out of bigglesworth's buffer,
+but every sector boundary is a real card read, and a card read landing inside
+a dense burst of events is a tick that misses its deadline.
+
+That is what the red border was. `flgRenLate` is sticky from the first late
+tick, so one stall in a busy bar paints the border red for the rest of the
+run.
+
+**Measured, not argued.** Playing `robot` - 48,228 bytes of MTrk, 96 PPQN at
+112bpm, so 179 ticks a second:
+
+| build | first late tick |
+|---|---|
+| before the sample envelope | 78.2s |
+| current | between 45 and 50s |
+
+Both go late, which is what rules the envelope out as the *cause*. The gap
+between them says the envelope narrowed an already thin margin, and that is
+one run each on a timing-variable device - suggestive, not settled. Buffering
+the song should make the question moot rather than answered.
+
+### What it means
+
+`loadSong` finds MTrk, reads its length, and leaves the file open with the
+cursor sitting at the first event. Instead it should **copy the whole track
+into attic**, close the file, and hand playback a 32-bit cursor - the same
+shape of read benito already uses for patches, and no card in the loop at all.
+
+Where it goes is already decided by the order of operations: `loadDeviceMap`,
+then `loadPatches`, then `loadSong`. By the time the song loads, the patch
+cursor is final, so the track goes after it. Forward-only, nothing relocated,
+same discipline as the sample alignment.
+
+**It also fixes the restart, which is worse than the tick.** `flgRenRsrt`
+sends `main` back through `resetSong` and `loadSong`, and `resetSong` closes
+the file - so looping a song reopens it and re-reads the entire thing off the
+card, patches and all. From attic a restart is one pointer assignment.
+
+Size is not the problem it might sound like: robot's track is 48K against 8M
+of attic, and it is the largest thing here by some way.
+
+**Delia is unaffected** - it has no MIDI file, its events arrive over the
+network.
 
 ## The remaining controllers
 
