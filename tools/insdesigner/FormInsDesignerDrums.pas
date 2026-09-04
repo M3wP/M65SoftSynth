@@ -34,6 +34,9 @@ type
         function  DrumBank: TPatchBank;
         procedure BuildPatchList;
         procedure TakeKeyFromPatch(const ARow: Integer);
+
+        function  NoteRow(const ANote: Integer): Integer;
+        function  FreeNote: Integer;
     public
         procedure LoadMap(const AMap: TDeviceMap;
                 const ASid, ADac: Boolean);
@@ -158,7 +161,7 @@ procedure TInsDesignerDrumsForm.BuildPatchList;
     than inventing one. }
 procedure TInsDesignerDrumsForm.TakeKeyFromPatch(const ARow: Integer);
     var
-    i, p: Integer;
+    i, p, k, r: Integer;
     b: TPatchBank;
 
     begin
@@ -174,10 +177,64 @@ procedure TInsDesignerDrumsForm.TakeKeyFromPatch(const ARow: Integer);
         if  (b[i].Index = p)
         and (b[i] is TSamplePatch) then
             begin
-            StringGrid1.Cells[COL_NOTE, ARow]:=
-                    IntToStr(TSamplePatch(b[i]).Key);
+            k:= TSamplePatch(b[i]).Key;
+
+{   Only onto a key nothing else holds.  Landing this row on another row's
+    note looks like a helpful auto-fill and then destroys that other entry
+    the moment the map is saved - which is how re-picking a patch used to
+    lose the kick.  Leaving the note alone is recoverable; moving it is
+    not. }
+            r:= NoteRow(k);
+
+            if  (r < 0)
+            or  (r = ARow) then
+                StringGrid1.Cells[COL_NOTE, ARow]:= IntToStr(k);
+
             Exit;
             end;
+    end;
+
+{   The row currently showing a note, or -1.  The GRID rather than the map,
+    because this is about what the user can see: the map has not been told
+    anything yet while the form is open. }
+function TInsDesignerDrumsForm.NoteRow(const ANote: Integer): Integer;
+    var
+    r: Integer;
+
+    begin
+    for r:= 1 to StringGrid1.RowCount - 1 do
+        if  StrToIntDef(StringGrid1.Cells[COL_NOTE, r], -1) = ANote then
+            begin
+            Result:= r;
+            Exit;
+            end;
+
+    Result:= -1;
+    end;
+
+{   The lowest note no row has taken, from 36 upward and then wrapping to
+    the notes below it.  36 if the grid somehow holds all 128, which keeps
+    the function total rather than because it can happen. }
+function TInsDesignerDrumsForm.FreeNote: Integer;
+    var
+    i: Integer;
+
+    begin
+    for i:= 36 to 127 do
+        if  NoteRow(i) < 0 then
+            begin
+            Result:= i;
+            Exit;
+            end;
+
+    for i:= 0 to 35 do
+        if  NoteRow(i) < 0 then
+            begin
+            Result:= i;
+            Exit;
+            end;
+
+    Result:= 36;
     end;
 
 procedure TInsDesignerDrumsForm.SetRow(const ARow: Integer;
@@ -250,16 +307,23 @@ procedure TInsDesignerDrumsForm.LoadMap(const AMap: TDeviceMap;
     RefreshNames;
     end;
 
-{   Read the grid back.  SetNote keeps the list sorted and collapses a
-    duplicated note onto one entry, so a row that repeats a key simply
-    wins rather than producing two entries the writer would then have to
-    choose between. }
+{   Read the grid back.  SetNote keeps the list sorted, and a note is an
+    IDENTITY in that list - one key selects one patch, so two rows naming
+    the same key cannot both survive.
+
+    It used to let SetNote resolve that, which meant the LAST row silently
+    overwrote the earlier one.  That is the wrong way round and it was
+    invisible: the row somebody had deliberately set lost to one they had
+    not touched, and nothing said so.  First row wins now, and anything
+    dropped is reported. }
 procedure TInsDesignerDrumsForm.SaveMap(const AMap: TDeviceMap);
     var
-    r, n, p: Integer;
+    r, n, p, lost: Integer;
 
     begin
     SetLength(AMap.Drums, 0);
+
+    lost:= 0;
 
     for r:= 1 to StringGrid1.RowCount - 1 do
         begin
@@ -270,17 +334,41 @@ procedure TInsDesignerDrumsForm.SaveMap(const AMap: TDeviceMap);
         or  (p < 0) or (p > 127) then
             Continue;
 
+        if  AMap.IndexOfNote(n) >= 0 then
+            begin
+            Inc(lost);
+            Continue;
+            end;
+
         AMap.SetNote(n, p);
         end;
+
+    if  lost > 0 then
+        MessageDlg('Duplicate keys',
+                IntToStr(lost) + ' row(s) named a key another row had '
+                + 'already taken and were dropped.  One key selects one '
+                + 'patch, so the first row naming it is the one that '
+                + 'counts.',
+                mtWarning, [mbOK], 0);
     end;
 
-{   Append a key.  36 is the General MIDI kick, which is where a drum map
-    almost always starts. }
+{   Append a key.  The lowest one no row has taken, counting from 36 - the
+    General MIDI kick, which is where a drum map almost always starts.
+
+    It used to seed 36 unconditionally, and that was the trap: on a GM kit
+    36 is where the kick ALREADY is, so a row appended and left alone sat
+    on top of it and destroyed it at save time.  A default that collides
+    with real data is not a default. }
 procedure TInsDesignerDrumsForm.Button3Click(Sender: TObject);
+    var
+    n: Integer;
+
     begin
+    n:= FreeNote;
+
     StringGrid1.RowCount:= StringGrid1.RowCount + 1;
 
-    SetRow(StringGrid1.RowCount - 1, 36, 0);
+    SetRow(StringGrid1.RowCount - 1, n, 0);
 
     StringGrid1.Row:= StringGrid1.RowCount - 1;
 
