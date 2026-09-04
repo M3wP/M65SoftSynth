@@ -22,31 +22,90 @@ believed rather than known.
 | `test/env1`, `test/svol1` | the controllers themselves are verified; these fixtures are not |
 | `EDIT BEGIN`, and the `.mid` load route | never exercised on hardware |
 
-## 1. Portamento, both engines
+## 1. The remaining controllers
 
-The last row of the effects table, and the only one still open. There is no
-portamento anywhere - for SID either, not just the sample channels.
+Three, and the order matters because the second depends on the first.
 
-Worth taking as one job, because both ends need the same three things: a target
-pitch, a current pitch, and a step to walk one to the other. SID has the easier
-end, since it already rewrites its frequency registers continuously for vibrato
-and the wave tables. On the DAC side it is a **third source feeding
-`_benitoDACRate`**, alongside bend and vibrato, and composes with them the same
-way - they all reduce to a pitch offset in 256ths of a semitone applied before
-the rate is rebuilt.
+### 1a. Legato, CC 68
+
+A note on arriving at a channel that is already sounding **changes the pitch
+instead of retriggering**. CC 68 is the Legato Footswitch and is in the spec
+for exactly this, so it wants no RPN and no invention.
+
+- **SID**: do not re-gate. Rewrite the frequency and leave the envelope where
+  it stands.
+- **DAC**: do not call `sandyStart`. Update the base note and call
+  `_benitoDACRate`. The ring keeps streaming, the play position is preserved
+  and the envelope is untouched - nearly free, because that machinery went in
+  with the sample envelope.
+
+**This is also the answer to tracker arpeggio.** Rapid note ons on a legato
+channel change pitch without retriggering, which is the same effect driven
+from the MIDI file instead of an effect column. There is no arpeggio feature
+to build.
+
+### 1b. Portamento, CC 5 and CC 65
+
+There is no portamento anywhere - for SID either, not just the sample
+channels. Both ends need the same three things: a target pitch, a current
+pitch, and a step to walk one to the other. SID has the easier end, since it
+already rewrites its frequency registers continuously for vibrato and the wave
+tables. On the DAC side it is a **third source feeding `_benitoDACRate`**,
+alongside bend and vibrato, and composes with them the same way - they all
+reduce to a pitch offset in 256ths of a semitone applied before the rate is
+rebuilt.
 
 - **CC 5 is a STEP SIZE, not a time.** Tempo locked, tracker style: the glide
   lasts however long that takes at the current tempo.
 - **CC 65** is the on/off switch.
-- Neither is handled today.
 
 That reading is **provisional** and to be revisited on beta feedback rather
 than on argument. It is which counter a step hangs off, so it is not hard to
 change.
 
-Being tempo locked makes portamento the cheapest of the three effects: there is
-no time to work out, no accumulator, no fixed clock and no division. It steps
-once per table tick.
+Being tempo locked makes it the cheapest of the effects: no time to work out,
+no accumulator, no fixed clock and no division. It steps once per table tick.
+
+**Why it comes second.** Portamento is conventionally *triggered* by legato
+playing - that is what MIDI mono mode does. With legato built, portamento's
+rule is already defined: glide when the note is legato, jump when it is not.
+Built first, that rule is a guess to be revisited.
+
+### 1c. Loop suppression, CC 80
+
+From the ProTracker gap analysis: the one MOD effect worth having that we do
+not, once arpeggio turns out to be legato.
+
+`flgSndLoop0` is already per channel state, set from the parameter block at
+`sandyStart`, so this is a channel override on the same `$FF` sentinel the
+envelope controllers use. CC 80 is General Purpose 5 and free; the project
+already established general purpose controllers for device specific things
+when CC 16 became filter cutoff.
+
+**Name it suppression, not "loop on/off", because it only goes one way.** It
+turns a looping patch into a one shot. It cannot invent loop points a patch
+does not define, and calling it a toggle would promise that it could.
+
+### Not doing: set sample position, ProTracker 9xx
+
+Recorded because it looks like a gap and is not one.
+
+It is not a technical problem. `sandyStart` sets a channel up while it is
+disabled and says so - "the play pointer can be written without the read back
+wait a running channel needs" - so an offset at note on is nearly free, and a
+tracker only ever sets one at note on anyway.
+
+**The need is gone.** `9xx` exists because a MOD had 31 samples and 64KB, so
+slicing one long sample into many was how you got a kit at all. We have 127
+patches and no practical length limit since attic streaming landed. The thing
+it was a workaround for is not a constraint here.
+
+There is a second reason not to reach for it even so. The application is beat
+slicing, which needs a different offset before *every* note, so a controller
+arriving after its note on plays the wrong slice - audibly wrong,
+non-deterministically, and blamed on the synth. Compare the envelope
+controllers, which degrade gracefully: a late one simply lands on the next
+note.
 
 ### What runs on what clock
 
@@ -166,7 +225,33 @@ Most rows already guard on change - `valDelShown`, `valDelSess` and the rest -
 so the saving is mostly `_deliaEthRegs`, which reads the controller
 unconditionally every pass.
 
-## 9. OPL2 support
+## After 1.00.00
+
+Not work to pick up before the first release, and recorded here so the format
+decisions they imply are made with them in mind rather than around them.
+
+### Bank select, up to four banks
+
+CC 0 and CC 32 ahead of a program change, the standard pair. Four banks, which
+at 127 patches each is more than enough patches - the reason for four is **one
+drum map per bank**, so a piece can carry several kits and switch between them
+rather than fitting one map to everything.
+
+Two format questions it raises, worth answering before 1.00.00 rather than
+after, because both are wire format:
+
+- **Patches.** A record's `index` byte is a patch number today. A bank has to
+  live either in the record - a spare byte, or the high bits of something - or
+  in four separate `M65B` chunks. The first is smaller; the second needs no
+  reader change for bank 0 and so cannot break an existing file.
+- **Drum maps.** `M65D` page 1 is a single 128 byte map. Four of them wants
+  either pages 1 to 4 or a bank byte inside the record. Pages are the cheaper
+  read and match how `$10` already uses page 1 and page 2.
+
+Neither has to be built now. Both want deciding before anything else claims
+those bytes.
+
+### OPL2 support
 
 The MEGA65's FM chip, as a third patch type beside voice and sample.
 
