@@ -224,6 +224,33 @@ A note off arriving while the voice is still pending. `sandyStop` clears
 sitting in a pending phase that will now never be promoted, and it has to reach
 IDLE rather than wait for a gate that is not coming.
 
+## One flag for the raster debug
+
+**Small, and it has already leaked once.** The border scaffolding grew a piece
+at a time and now spans two files and both programs:
+
+| colour | where | what |
+|---|---|---|
+| black | `rene.s` | between IRQ entries |
+| white | `rene.s` | the IRQ is working |
+| light blue | `rene.s` | inside `handleEvent` |
+| red | `rene.s` | sticky, from the first late tick |
+| light green | `sandy.s` | a deferred transfer is running |
+
+The green is the problem: `sandy` is **shared**, so Delia paints it too, and
+nobody asked it to. It showed up the first time Delia was played after the
+deferred note-on landed.
+
+So one flag in `austin.s` - the ground both programs stand on, which is
+exactly the scope - guarding every one of these. `DEF_RENE_IRQDBG` is the
+precedent for the idea and the wrong scope for this: it is rene local, and
+this crosses both programs.
+
+Worth keeping the colours themselves. They earned their place this session:
+the late tick was found by watching red, and the cost of the fix was
+confirmed by watching green move out of the IRQ. It is only that they should
+be switchable, and off by default in something a tester runs.
+
 ## The remaining controllers
 
 Three, and the order matters because the second depends on the first.
