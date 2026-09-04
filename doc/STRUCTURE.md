@@ -928,10 +928,18 @@ envelope.
 
 ### On the sample voices
 
+**Verified on hardware, 2026-09-04.**
+
 A sample voice had no envelope whatever: full level from the first byte, and a
 note off that called `sandyStop` mid-waveform. CC 73 and CC 72 now give it a
 rise and a fade. CC 75 does not apply - there is no decay stage to shape, only
 an attack and a release.
+
+The value is larger than the feature looks. Every shape these give was
+previously drawn by hand in a CC 11 or velocity lane, with its timing matched
+to the note and rematched whenever the note moved. Two controllers replace
+that: fades, swells, breath on the front of a note, and rolls that blend
+rather than machine-gun.
 
 **The channel state is shared with the SID and that is the point.** The CC
 handlers store `value >> 3`, so `valBenAtk0` holds 0 to 15 - which is both the

@@ -194,8 +194,15 @@ been told behaves like, so nothing you already have changes - and 127 is about
 two seconds. The scale is geometric, so the low half of the fader is where the
 short, useful values live.
 
-What it is *for* is drum rolls. A roll of identical hits at identical level
-reads as a machine gun; give the hits a fade and they blend into each other.
+**What it is for is anything you would otherwise draw by hand.** A fade, a
+swell, breathiness on the front of a note, a roll that blends instead of
+machine-gunning. All of those were previously a CC 11 or velocity automation
+lane whose timing had to be matched to the note by hand - and rematched every
+time the note moved. A release is one number and stays right.
+
+Drum rolls are the clearest case: identical hits at identical level read as a
+machine gun, and giving them a fade blends them.
+
 Two things to know while you are listening:
 
 - **The sample's own recorded decay multiplies with this one.** So the same CC
