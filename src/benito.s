@@ -1240,17 +1240,25 @@ idxBenSPc0:
 
 ;Which output each DAC channel is wired to, 0 = left, 1 = right.
 ;
-;The hardware is L, L, R, R.  The Amiga convention would be L, R, R, L,
+;The hardware is L, R, L, R.  The Amiga convention would be L, R, R, L,
 ;and the "other side" volume at $D71C is how that gets corrected.  Keep
 ;this a table rather than arithmetic - the device config chunk is meant
 ;to set it.
+;
+;This said L, L, R, R until 2026-09-04, which mirrored the pan on
+;channels 1 and 2: _benitoSetDACLvl picks which of the two gains goes to
+;the channel's own register from this table, so a wrong entry sends the
+;left gain right and the right gain left.  It went unnoticed because
+;every channel powers up at centre, where the two gains are within a
+;step of each other.
 valBenDSid0:
-	.byte	$00, $00, $01, $01
+	.byte	$00, $01, $00, $01
 
 ;Pan each DAC channel powers up with, 0 left, 64 centre, 127 right.
 ;
-;Centre is the General MIDI default and makes the L, L, R, R wiring
-;invisible.  For Amiga style hard panning - L, R, R, L, which is what
+;Centre is the General MIDI default and makes the L, R, L, R wiring
+;invisible - which is exactly why a wrong wiring table sat here as long
+;as it did.  For Amiga style hard panning - L, R, R, L, which is what
 ;the "other side" volume was always used to fake - make this
 ;
 ;	.byte	$00, $7F, $7F, $00

@@ -1194,15 +1194,26 @@ Only the MSB controllers are handled. MIDI does define CC 42 as the pan LSB and
 CC 39 as the volume LSB, but nothing sends them and the extra resolution has
 nowhere to go.
 
-### Levels and the L, L, R, R wiring
+### Levels and the L, R, L, R wiring
 
-The DAC channels are wired **L, L, R, R**. The Amiga convention would be
+The DAC channels are wired **L, R, L, R**. The Amiga convention would be
 **L, R, R, L**, and the opposite-side volume register is how that gets corrected.
 
 `valBenDSid0` records the wiring and `valBenDPan0` the power-on pan. Because the
 code decides which register is "own" from the wiring table, **a panned channel
 lands in the same place regardless of how it is wired** - pan 0 is hard left on
 every channel. The wiring only shows through when nothing sets a pan.
+
+**That table was wrong until 2026-09-04**, and the way it was wrong is worth
+keeping. It read `L, L, R, R`, so channels 1 and 2 had their sides swapped and
+their pan came out mirrored - a hard left arriving hard right. Nothing else was
+affected, because everything downstream trusts the table.
+
+It survived because the sentence above is a double-edged one: a correct wiring
+table makes pan land correctly regardless of wiring, and centre pan makes an
+*incorrect* one inaudible too. All four channels power up at centre, where the
+two gains are within a step of each other. Only something that actually pans
+shows it - `demo1` puts the hats at CC 10 = 80.
 
 The power-on default is centre on all four, which is the General MIDI default and
 makes the wiring invisible. Setting `valBenDPan0` to `$00, $7F, $7F, $00` gives

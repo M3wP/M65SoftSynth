@@ -160,8 +160,8 @@ object InsDesignerWaveForm: TInsDesignerWaveForm
     Left = 304
     Height = 20
     Top = 80
-    Width = 38
-    Caption = '64ths:'
+    Width = 52
+    Caption = 'pulses:'
     ParentColor = False
   end
   object ComboBox1: TComboBox
