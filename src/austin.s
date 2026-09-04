@@ -36,6 +36,12 @@ ptrPatchTemp		=	$B4
 ;is the gap between benito's pointers and nigel's.
 valRenKeyIn			=	$9F
 
+;Rene's read cursor into the buffered MIDI track, four bytes at $98.
+;It has to be zero page because the tick reads through it with a 32
+;bit indirect, and it is here rather than in rene.s so that the zero
+;page map stays in one place - which is how $9F was known to be free.
+ptrRenSong32		=	$98
+
 ;Exported so it lands in the linker's label file as well.  The
 ;address is fixed and will not move, but a harness that reads it
 ;out of obj/*.lbl cannot be wrong about it either.
@@ -102,6 +108,23 @@ VAL_REN_DEFTEMPO	=	500000
 ;for: the sample is copied down into a ring in bank 1 that the
 ;DMA can reach, and the DMA never learns where it came from.
 VAL_REN_PBNKSTRT	=	$08000000
+
+;And the top of it.  The patch bank and the buffered song share this
+;range, the song going in above whatever the patches used, so the one
+;thing worth checking is that the song still fits.
+VAL_REN_PBNKEND		=	$08800000
+
+;Where rene buffers the MIDI track.  CHIP RAM, and that is the whole
+;point of it - attic is slow RAM and the tick reads the track a byte
+;at a time, so which memory it sits in IS the deadline.
+;
+;Banks 2 to 5 have been free since the patch payloads moved to attic
+;and the old bank at $00050000 went with them.  Bank 1 was the
+;obvious first thought and does not fit: sandy's rings hold $10000 to
+;$17FFF and the C65 colour RAM mirror is at $1F800, which leaves 30K
+;against a track that can be fifty.
+VAL_REN_SONGSTRT	=	$00020000
+VAL_REN_SONGEND		=	$00060000
 
 ;Half a sample ring.  Big enough that refills are rare - 64ms
 ;at the worst sample rate we support - and small enough that

@@ -159,6 +159,31 @@ flgSndNeed0:
 flgSndPrime0:
 	.res	VAL_SND_NUMCHAN, $00
 
+;A start that has been ASKED FOR but not yet done.
+;
+;Priming half 0 is 260us of DMA and it used to happen inside
+;sandyStart, which benito calls from the tick.  One hit of a
+;sample too big for the ring therefore cost the tick a quarter
+;of a millisecond, and a hi-hat pattern does that several times
+;a bar - which is what was making Rene's player run late on a
+;dense arrangement.
+;
+;So sandyStart now raises this and returns, and sandyPoll does
+;the work on the main loop.  The note begins one poll later,
+;which is nothing beside a tick that misses its deadline.
+flgSndPend0:
+	.res	VAL_SND_NUMCHAN, $00
+
+;The parameter block as it stood when the start was asked for.
+;
+;It belongs to the CALLER and the next note on overwrites it -
+;the same reason _sandyTakeParams copies what it copies, only
+;now the window between asking and doing is a whole main loop
+;pass rather than no time at all.
+SIZ_SND_PARAMS		=	17
+valSndPSav0:
+	.res	SIZ_SND_PARAMS * VAL_SND_NUMCHAN, $00
+
 ;A note is gated on this channel.
 ;
 ;Not the same as "sound is coming out".  A resident sample runs
@@ -248,6 +273,10 @@ valSndPLLen:
 ;ring always loops whatever the patch says.
 valSndPCtl:
 	.byte	$00
+
+;The block is snapshot per channel BY SIZE, so a field added to
+;it has to be counted.  This is what says so out loud.
+	.assert	(valSndPCtl + 1 - valSndPSrc) = SIZ_SND_PARAMS, error, "SIZ_SND_PARAMS no longer matches the parameter block"
 
 
 ;-----------------------------------------------------------
@@ -341,6 +370,7 @@ sandyInit:
 		STA	flgSndLoop0, X
 		STA	flgSndWhole0, X
 		STA	flgSndPrime0, X
+		STA	flgSndPend0, X
 		STA	flgSndGate0, X
 
 		LDA	#VAL_SND_NODRAIN
@@ -434,6 +464,48 @@ sandyStart:
 		STA	valSndHalf0, X
 		STA	flgSndNeed0, X
 
+;	And stop here.  Everything below this is DMA, and DMA does
+;	not belong in the tick - see flgSndPend0.  Snapshot the
+;	parameters, raise the flag, and let sandyPoll do it.
+		JSR	_sandySavParams
+
+		LDA	#$01
+		STA	flgSndPend0, X
+
+		PLZ
+		PLY
+		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyBegin:
+;-----------------------------------------------------------
+;	The part of a start that costs DMA, for channel .X, run from
+;	sandyPoll rather than from the tick.
+;
+;	The channel is set up while it is DISABLED and enabled last,
+;	so there is no window in which the hardware is playing a half
+;	described ring.  That also means the play pointer can be
+;	written without the read back wait a running channel needs.
+
+		PHX
+		PHY
+		PHZ
+
+;	Put the caller's parameters back the way they were when the
+;	note on happened.  Everything below reads them directly.
+		JSR	_sandyLodParams
+
+;	Light green for as long as this takes.  The transfers moved out
+;	of the tick rather than stopped existing, and something has to
+;	say how big they still are.
+		LDA	$D020
+		PHA
+		LDA	#$0D
+		STA	$D020
+
 ;	Does the whole thing fit in the ring?  Then it is not a
 ;	streaming job at all - load it once, point the hardware
 ;	at it, and let the DMA loop or stop on its own exactly as
@@ -442,6 +514,9 @@ sandyStart:
 		BCC	@stream0
 
 		JSR	_sandyResident
+
+		PLA
+		STA	$D020
 
 		PLZ
 		PLY
@@ -526,9 +601,82 @@ sandyStart:
 		LDA	#$01
 		STA	flgSndGate0, X
 
+		PLA
+		STA	$D020
+
 		PLZ
 		PLY
 		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandySavParams:
+;-----------------------------------------------------------
+;	Keep channel .X's copy of the parameter block.
+
+		JSR	_sandyPSavIdx
+
+		PHX
+		LDX	#$00
+
+@loop0:
+		LDA	valSndPSrc, X
+		STA	valSndPSav0, Y
+
+		INY
+		INX
+		CPX	#SIZ_SND_PARAMS
+		BNE	@loop0
+
+		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyLodParams:
+;-----------------------------------------------------------
+;	Put channel .X's copy back into the parameter block.
+
+		JSR	_sandyPSavIdx
+
+		PHX
+		LDX	#$00
+
+@loop0:
+		LDA	valSndPSav0, Y
+		STA	valSndPSrc, X
+
+		INY
+		INX
+		CPX	#SIZ_SND_PARAMS
+		BNE	@loop0
+
+		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyPSavIdx:
+;-----------------------------------------------------------
+;	.Y = channel .X times SIZ_SND_PARAMS.  Seventeen is sixteen
+;	and one, so this is four shifts and an add rather than the
+;	math unit.
+
+		TXA
+		ASL
+		ASL
+		ASL
+		ASL
+		STA	valSndTmp0
+
+		TXA
+		CLC
+		ADC	valSndTmp0
+		TAY
 
 		RTS
 
@@ -551,6 +699,15 @@ sandyStop:
 
 		PHX
 		PHY
+
+;	Cancel a start that was asked for and has not happened yet.
+;	Without this a note on and note off inside one poll would
+;	leave the flag raised on a channel that has been silenced,
+;	and the poll would start the note anyway.  The old code could
+;	not have this problem: the start was finished before
+;	sandyStart returned.
+		LDA	#$00
+		STA	flgSndPend0, X
 
 		TXA
 		ASL
@@ -706,6 +863,19 @@ sandyPoll:
 		LDX	#$00
 
 @loop0:
+;	A start that the tick asked for and did not do.  This is the
+;	DMA that used to sit inside the interrupt.
+		LDA	flgSndPend0, X
+		BEQ	@active0
+
+		LDA	#$00
+		STA	flgSndPend0, X
+
+		JSR	_sandyBegin
+
+		BRA	@next0
+
+@active0:
 		LDA	flgSndActv0, X
 		BEQ	@next0
 

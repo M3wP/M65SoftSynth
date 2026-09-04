@@ -93,6 +93,22 @@ cntRenTick:
 cntRenNEvt:
 	.dword		$00000000
 
+;The MIDI track, copied into attic at load and played from there.
+;
+;It used to be played straight off the card, which put an SD read
+;inside the IRQ and cost a late tick every time a sector boundary
+;fell in a busy bar.  A game embedding benito would have the song
+;resident anyway, so this is what the deployment looks like.
+;
+;Base and length are kept so a restart is a pointer assignment
+;rather than another trip to the card.
+valRenSBas0:
+	.dword		$00000000
+valRenSLen0:
+	.dword		$00000000
+valRenSEnd0:
+	.dword		$00000000
+
 
 ;Last status byte for running status
 valRenLstS:
@@ -556,11 +572,122 @@ loadSong:
 		JSR	findTrack
 		BCS	@fail0
 
+;	findTrack leaves the track's length in valRenBuf0 and the file
+;	sitting on its first byte.  Take the whole thing into attic now,
+;	so that nothing in the tick ever touches the card again.
+;
+;	It goes in CHIP RAM at VAL_REN_SONGSTRT rather than after the
+;	patches in attic.  Attic is slow RAM, and a track read a byte at
+;	a time from inside the IRQ is exactly the wrong thing to put
+;	there - buffering into attic only got back to where the SD card
+;	already was.
+		LDA	#$31
+		STA	valRenErr0
+
+		LDA	#<.loword(VAL_REN_SONGSTRT)
+		STA	valRenSBas0
+		LDA	#>.loword(VAL_REN_SONGSTRT)
+		STA	valRenSBas0 + 1
+		LDA	#<.hiword(VAL_REN_SONGSTRT)
+		STA	valRenSBas0 + 2
+		LDA	#>.hiword(VAL_REN_SONGSTRT)
+		STA	valRenSBas0 + 3
+
+		__REN_MOV_MEM32_MEM32	valRenSLen0, valRenBuf0
+
+;	Would it walk off the end of attic?  Checked once, here, rather
+;	than on every byte written.
+		CLC
+		LDA	valRenSBas0
+		ADC	valRenSLen0
+		STA	valRenTmp0
+		LDA	valRenSBas0 + 1
+		ADC	valRenSLen0 + 1
+		STA	valRenTmp0 + 1
+		LDA	valRenSBas0 + 2
+		ADC	valRenSLen0 + 2
+		STA	valRenTmp0 + 2
+		LDA	valRenSBas0 + 3
+		ADC	valRenSLen0 + 3
+		STA	valRenTmp0 + 3
+
+		LDA	valRenTmp0 + 3
+		CMP	#(VAL_REN_SONGEND >> 24) & $FF
+		BCC	@fits0
+		LBNE	@fail0
+		LDA	valRenTmp0 + 2
+		CMP	#(VAL_REN_SONGEND >> 16) & $FF
+		LBCS	@fail0
+
+@fits0:
+;	Copy it, a byte at a time, exactly the way felicity brings a
+;	patch payload in.  This is load time and nobody is listening.
+		LDA	#$32
+		STA	valRenErr0
+
+		__REN_MOV_MEM32_MEM32	ptrPatchTemp, valRenSBas0
+
+		LDZ	#$00
+
+@copy0:
+		LDA	valRenBuf0
+		ORA	valRenBuf0 + 1
+		ORA	valRenBuf0 + 2
+		ORA	valRenBuf0 + 3
+		BEQ	@copied0
+
+	.if	.not	DEF_RENE_USEMINI
+		JSR	bigglesReadByte
+	.else
+		JSR	miniReadByte
+	.endif
+		LBCS	@fail0
+
+		NOP
+		STA	(ptrPatchTemp), Z
+
+		INZ
+		BNE	@less0
+
+		CLC
+		LDA	#$00
+		ADC	ptrPatchTemp
+		STA	ptrPatchTemp
+		LDA	#$01
+		ADC	ptrPatchTemp + 1
+		STA	ptrPatchTemp + 1
+		LDA	#$00
+		ADC	ptrPatchTemp + 2
+		STA	ptrPatchTemp + 2
+		LDA	#$00
+		ADC	ptrPatchTemp + 3
+		STA	ptrPatchTemp + 3
+
+@less0:
+		SEC
+		LDA	valRenBuf0
+		SBC	#$01
+		STA	valRenBuf0
+		LDA	valRenBuf0 + 1
+		SBC	#$00
+		STA	valRenBuf0 + 1
+		LDA	valRenBuf0 + 2
+		SBC	#$00
+		STA	valRenBuf0 + 2
+		LDA	valRenBuf0 + 3
+		SBC	#$00
+		STA	valRenBuf0 + 3
+
+		JMP	@copy0
+
+@copied0:
+		JSR	rewindSong
+
 		LDA	#$30
 		STA	valRenErr0
 
 		JSR	readVariLen
-		BCS	@fail0
+		LBCS	@fail0
 
 		__REN_MOV_MEM32_MEM32 cntRenNEvt, valRenBuf0
 
@@ -582,6 +709,141 @@ loadSong:
 
 
 ;-----------------------------------------------------------
+rewindSong:
+;-----------------------------------------------------------
+;	Back to the first byte of the track.  This is the whole of what a
+;	restart needs now - it used to mean closing the file, reopening
+;	it and reading the entire thing off the card again.
+
+		__REN_MOV_MEM32_MEM32	ptrRenSong32, valRenSBas0
+
+		CLC
+		LDA	valRenSBas0
+		ADC	valRenSLen0
+		STA	valRenSEnd0
+		LDA	valRenSBas0 + 1
+		ADC	valRenSLen0 + 1
+		STA	valRenSEnd0 + 1
+		LDA	valRenSBas0 + 2
+		ADC	valRenSLen0 + 2
+		STA	valRenSEnd0 + 2
+		LDA	valRenSBas0 + 3
+		ADC	valRenSLen0 + 3
+		STA	valRenSEnd0 + 3
+
+		RTS
+
+
+;-----------------------------------------------------------
+readSongByte:
+;-----------------------------------------------------------
+;	The next byte of the track, from attic, in .A - carry SET when
+;	there is none left, which is the same answer bigglesReadByte gave
+;	at end of file and is why none of the callers had to change.
+;
+;	.X, .Y and .Z all survive, because the callers hold indexes and
+;	counters across this.  The card reader did the same.
+
+;	End of track is the cursor reaching the end.  Testing the SECOND
+;	byte first is what makes this cheap - the two differ there
+;	everywhere except the last 256 bytes of the track, so a normal
+;	read pays one compare and a branch and no arithmetic at all.
+		LDA	ptrRenSong32 + 1
+		CMP	valRenSEnd0 + 1
+		BNE	@go0
+		LDA	ptrRenSong32 + 2
+		CMP	valRenSEnd0 + 2
+		BNE	@go0
+		LDA	ptrRenSong32 + 3
+		CMP	valRenSEnd0 + 3
+		BNE	@go0
+		LDA	ptrRenSong32
+		CMP	valRenSEnd0
+		BEQ	@out0
+
+@go0:
+;	The byte survives the cursor advance because INC works on memory
+;	and leaves .A alone - which is why there is no PHA here.
+		PHZ
+		LDZ	#$00
+		NOP
+		LDA	(ptrRenSong32), Z
+		PLZ
+
+		INC	ptrRenSong32
+		BNE	@done0
+		INC	ptrRenSong32 + 1
+		BNE	@done0
+		INC	ptrRenSong32 + 2
+		BNE	@done0
+		INC	ptrRenSong32 + 3
+
+@done0:
+		CLC
+
+		RTS
+
+@out0:
+		SEC
+
+		RTS
+
+
+;-----------------------------------------------------------
+skipSongBytes:
+;-----------------------------------------------------------
+;	Step over valRenBuf0 bytes of the track, the way readSkipBytes
+;	does for a file - carry SET if the track does not have that many
+;	left, which is the same answer it gave at end of file.
+;
+;	This has to exist rather than reuse readSkipBytes, because that
+;	one reads the CARD and still has load time callers in findChunk.
+;	Pointing it at attic would break the chunk walk; leaving the
+;	skip pointed at it broke playback, silently, one byte at a time.
+;
+;	It is also cheaper: a cursor add rather than a read and discard
+;	per byte.
+
+;	Where would this land?  Work it out once, refuse if it is past
+;	the end, and only then commit it to the cursor.
+		CLC
+		LDA	ptrRenSong32
+		ADC	valRenBuf0
+		STA	valRenTmp0
+		LDA	ptrRenSong32 + 1
+		ADC	valRenBuf0 + 1
+		STA	valRenTmp0 + 1
+		LDA	ptrRenSong32 + 2
+		ADC	valRenBuf0 + 2
+		STA	valRenTmp0 + 2
+		LDA	ptrRenSong32 + 3
+		ADC	valRenBuf0 + 3
+		STA	valRenTmp0 + 3
+
+		SEC
+		LDA	valRenSEnd0
+		SBC	valRenTmp0
+		LDA	valRenSEnd0 + 1
+		SBC	valRenTmp0 + 1
+		LDA	valRenSEnd0 + 2
+		SBC	valRenTmp0 + 2
+		LDA	valRenSEnd0 + 3
+		SBC	valRenTmp0 + 3
+		BCC	@out0
+
+		__REN_MOV_MEM32_MEM32	ptrRenSong32, valRenTmp0
+
+		CLC
+
+		RTS
+
+@out0:
+		SEC
+
+		RTS
+
+
+;-----------------------------------------------------------
 readVariLen:
 ;-----------------------------------------------------------
 		LDA	#$00
@@ -592,11 +854,7 @@ readVariLen:
 
 		LDY	#$03
 @loop0:
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
+		JSR	readSongByte
 		BCS	@fail0
 
 		STA	valRenTmp0
@@ -1152,11 +1410,7 @@ plyrIRQ:
 ;-----------------------------------------------------------
 handleEvent:
 ;-----------------------------------------------------------
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
+		JSR	readSongByte
 		BCS	@exit
 
 		LDY	#$00
@@ -1217,11 +1471,7 @@ handleEvent:
 @loop0:
 		BMI	@update
 
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
+		JSR	readSongByte
 		BCS	@exit
 
 		STA	valBenBuf0, Y
@@ -1249,29 +1499,17 @@ readTempo:
 		LDA	#$00
 		STA	valRenTmpo + 3
 
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
+		JSR	readSongByte
 		BCS	@exit
 
 		STA	valRenTmpo + 2
 
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
+		JSR	readSongByte
 		BCS	@exit
 
 		STA	valRenTmpo + 1
 
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
+		JSR	readSongByte
 		BCS	@exit
 
 		STA	valRenTmpo
@@ -1286,32 +1524,16 @@ readTempo:
 ;-----------------------------------------------------------
 readTimeSig:
 ;-----------------------------------------------------------
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
+		JSR	readSongByte
 		BCS	@exit
 
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
+		JSR	readSongByte
 		BCS	@exit
 
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
+		JSR	readSongByte
 		BCS	@exit
 
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
+		JSR	readSongByte
 		BCS	@exit
 
 ;	The time signature's "32nds per quarter note" byte, 8 in every
@@ -1335,11 +1557,7 @@ readTimeSig:
 ;-----------------------------------------------------------
 handleMetaEvent:
 ;-----------------------------------------------------------
-	.if	.not	DEF_RENE_USEMINI
-		JSR	bigglesReadByte
-	.else
-		JSR	miniReadByte
-	.endif
+		JSR	readSongByte
 		BCS	@exit
 
 		STA	valRenDummy
@@ -1385,7 +1603,7 @@ handleMetaEvent:
 		JMP	@exit
 
 @finish:
-		JSR	readSkipBytes
+		JSR	skipSongBytes
 		BCS	@exit
 
 @done:
@@ -1419,7 +1637,7 @@ handleSysEvent:
 		STA	valRenBuf0 + 3
 
 @cont:
-		JSR	readSkipBytes
+		JSR	skipSongBytes
 
 @exit:
 		RTS

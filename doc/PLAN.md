@@ -28,10 +28,9 @@ last two reorderings had to be applied eight times.
 
 1. ~~**Chunk alignment**~~ - DONE, and measured on hardware rather than
    heard. What is left of the old item 1 is the loop unroll, which is item 4.
-2. **Buffer the song into attic** - it just bit, on hardware, and it takes
-   the SD card out of the IRQ. Ahead of the controllers because it is a
-   deadline problem rather than a feature, and because the restart path is
-   re-reading the whole file off the card every loop today.
+2. ~~**The late ticks**~~ - DONE. The track is buffered into chip RAM and
+   the sample note-on DMA is out of the interrupt. `robot` now plays four
+   minutes without a late tick. What is left is below, under **The residual**.
 3. **The remaining controllers** - legato, then portamento, then loop
    suppression. Suppression needs nothing from the expansion below: with no
    expansion a suppressed loop plays once and reaches its tail, which is the
@@ -43,7 +42,97 @@ last two reorderings had to be applied eight times.
 Nothing in the wire format changes for any of this, which is what stopped
 the alignment blocking content the way it first looked like it would.
 
-## Buffer the song into attic, and play it from there
+## The late ticks - what it actually was
+
+**Two separate costs, and the plan named the smaller one with confidence.**
+
+### The one that was predicted: the card in the IRQ
+
+`readVariLen`, `handleEvent`, `readTempo`, `readTimeSig` and
+`handleMetaEvent` all read the track through `bigglesReadByte`, from inside
+the tick. Real, and worth removing - but not what was making `robot` late.
+
+Two things went wrong on the way to fixing it, both worth keeping:
+
+- **`readSkipBytes` was the trap.** Eleven direct read sites were replaced in
+  one edit with the count asserted, which felt thorough and was not:
+  `handleMetaEvent` and `handleSysEvent` skip data they do not handle by
+  calling `readSkipBytes`, which lives in `felicity` and reads the FILE. So an
+  unhandled meta event - the key signature at the top of every one of these
+  tracks - took its two data bytes from the card while the buffer cursor stood
+  still, and everything after that was one event out of step. An asserted
+  count over one file cannot see a reader called indirectly from another.
+- **The reader has to be cheaper than what it replaced.** The first version
+  counted a 32 bit remaining down on every byte where `bigglesReadByte`
+  counted a 16 bit one. Buffering removes a RARE stall - a sector read every
+  512 bytes - and that version added a small cost to EVERY byte, so it went
+  late *earlier* than the card had. Correct and slower is the worst outcome
+  available. End of track is a comparison against a precomputed end pointer
+  now, second byte first, so the normal read is one compare and an INC.
+
+The track sits in **chip RAM at `$00020000`**, not attic. Attic is slow RAM
+and the tick reads the track a byte at a time, so which memory it lives in is
+part of the deadline. Banks 2 to 5 have been free since the patch payloads
+moved to attic; bank 1 was the obvious first thought and does not fit, because
+sandy's rings hold `$10000` to `$17FFF` and the colour RAM mirror is at
+`$1F800` - 30K against a track that can be fifty.
+
+### The one that mattered: DMA inside the tick
+
+**Found by ear before it was found in the code.** M3wP heard the open hat and
+the crash stretching events, and the ring size says exactly why:
+
+| sample | size | |
+|---|---|---|
+| ClsHat | 3,157 | resident - fits the `$2000` ring, costs nothing |
+| **OpnHat** | 10,475 | streams - 260us of DMA per hit |
+| **Crash** | 17,489 | streams |
+| VoxAhh | 63,109 | streams |
+
+`sandyStart` primed half 0 inside the interrupt, and `sandyStart` is called
+from the tick. Every hit of a sample larger than the ring therefore cost the
+tick a quarter of a millisecond, and a hi-hat pattern does that several times
+a bar. `sandy` already deferred half 1's fill to `sandyPoll` for exactly this
+reason - the fix was to defer the whole start the same way.
+
+`sandyStart` now stops the channel, snapshots the parameter block per channel
+and raises `flgSndPend0`; `sandyPoll` does the fill and the hardware setup on
+the main loop. The parameters have to be snapshot because the block belongs to
+the caller and the next note on overwrites it, which is the same reason
+`_sandyTakeParams` exists - the deferral just widens the window. `sandyStop`
+clears the flag, or a note off arriving before the poll would be ignored and
+the note would start anyway.
+
+The trade, accepted deliberately: **the note begins one poll later.** Nothing
+audible against a tick that misses its deadline, and the timing stays correct.
+
+### What it measured
+
+`robot`, 48,228 bytes of MTrk at 96 PPQN and 112bpm - 179 ticks a second.
+Time to the first late tick, which `flgRenLate` makes sticky:
+
+| | first late tick |
+|---|---|
+| before the sample envelope | 78.2s |
+| track buffered into attic, first reader | 35.2s |
+| track buffered, cheap reader | 78.2s |
+| track in chip RAM | 82.5s |
+| **deferred note-on DMA** | **none in 240s** |
+
+The middle rows are the lesson: three changes that all sounded right moved the
+number by seconds, and the fourth removed the problem.
+
+### The residual
+
+`sandyPoll` runs under `SEI`, so a deferred transfer **delays** the interrupt
+rather than lengthening it - and a delayed tick is a slightly stretched note,
+which M3wP can occasionally hear. Not a late tick, and not the same failure.
+
+Shortening it means either splitting the fill into smaller DMA jobs, or
+narrowing the `SEI` to the parts that actually race the interrupt. Neither is
+urgent; both are cheaper to judge once something else needs the main loop.
+
+## What buffering the song also fixes
 
 **Rene reads the MIDI track off the SD card from inside the IRQ.**
 `readVariLen` calls `bigglesReadByte`, and it is called from the tick right
@@ -68,28 +157,21 @@ between them says the envelope narrowed an already thin margin, and that is
 one run each on a timing-variable device - suggestive, not settled. Buffering
 the song should make the question moot rather than answered.
 
-### What it means
+**The restart is still doing it the slow way.** `flgRenRsrt` sends `main`
+back through `resetSong` and `loadSong`, and `resetSong` closes the file - so
+looping a song reopens it and reads the whole thing off the card again, now
+including a second copy into chip RAM.
 
-`loadSong` finds MTrk, reads its length, and leaves the file open with the
-cursor sitting at the first event. Instead it should **copy the whole track
-into attic**, close the file, and hand playback a 32-bit cursor - the same
-shape of read benito already uses for patches, and no card in the loop at all.
+`rewindSong` exists and is one assignment, but a restart cannot just call it:
+`readHeader` also seats the division and the tempo, and meta events will have
+moved the tempo since. Doing this properly means saving that state at load and
+restoring it alongside the cursor. Worth doing, not urgent, and it is a
+different job from the one above.
 
-Where it goes is already decided by the order of operations: `loadDeviceMap`,
-then `loadPatches`, then `loadSong`. By the time the song loads, the patch
-cursor is final, so the track goes after it. Forward-only, nothing relocated,
-same discipline as the sample alignment.
-
-**It also fixes the restart, which is worse than the tick.** `flgRenRsrt`
-sends `main` back through `resetSong` and `loadSong`, and `resetSong` closes
-the file - so looping a song reopens it and re-reads the entire thing off the
-card, patches and all. From attic a restart is one pointer assignment.
-
-Size is not the problem it might sound like: robot's track is 48K against 8M
-of attic, and it is the largest thing here by some way.
-
-**Delia is unaffected** - it has no MIDI file, its events arrive over the
-network.
+**Delia is unaffected by the buffering** - it has no MIDI file, its events
+arrive over the network. It DOES get the deferred note-on, because that is in
+`sandy`, and it wants the same listening check: a note that starts one poll
+late rather than immediately.
 
 ## The remaining controllers
 
