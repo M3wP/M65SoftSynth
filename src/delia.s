@@ -43,6 +43,10 @@ VAL_DEL_TICKUS		=	1000
 ;tracker default of 125bpm is 15ms.
 VAL_DEL_PULSE		=	15
 
+;Column the version sits at on the banner row.  Past the banner, which
+;is 38 characters, and clear of the 80 column edge.
+VAL_DEL_VERCOL		=	48
+
 ;How often the vibrato LFO steps, in Hz, and the millisecond divider
 ;that gets there from the tick.
 ;
@@ -350,6 +354,11 @@ valDelMath:
 
 strDelBanner:
 	.defPStr	"DELIA - MEGA65 NETWORK MIDI SYNTHESIZER"
+
+;The version, drawn beside the banner rather than inside it so this is
+;the only place the number appears.  Bump it here and nowhere else.
+strDelVersion:
+	.defPStr	"V0.00.85B BETA"
 
 strDelLink:
 	.defPStr	"LINK"
@@ -2012,6 +2021,27 @@ _deliaBanner:
 		LDX	#<strDelBanner
 		LDY	#>strDelBanner
 		JSR	_deliaSayAt
+
+;	The version shares the banner's row.  _deliaSayAt is column
+;	zero only, so this positions itself the way _deliaValueAt
+;	does - a row, then an offset into it.
+		LDA	#$00
+		JSR	_deliaRow
+
+		CLC
+		LDA	numConvHeapPtr
+		ADC	#VAL_DEL_VERCOL
+		STA	numConvHeapPtr
+		LDA	numConvHeapPtr + 1
+		ADC	#$00
+		STA	numConvHeapPtr + 1
+
+		LDA	#<strDelVersion
+		STA	ptrTemp0
+		LDA	#>strDelVersion
+		STA	ptrTemp0 + 1
+
+		JSR	_deliaSay
 
 		LDA	#$02
 		LDX	#<strDelLink
