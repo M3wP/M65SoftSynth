@@ -432,10 +432,10 @@ sample needs both, and neither is done.
 
 ### Things established along the way, worth not rediscovering
 
-- **`$D720` does not read back what is written to it.**
-  `_benitoInitDACs` writes `$08` and it reads 4. It reports status of some
-  kind. Any display or logic that asks it for the control byte is reading
-  fiction.
+- **`$D720` DOES read back what is written to it.** Measured on hardware
+  2026-09-04 - see the settled question below. The entry that stood here
+  said the opposite, on one reading taken through a machine that was
+  corrupting those very registers.
 - **The `$C000` ceiling was never told to the linker.** Plain `cl65 -t none`
   caps `MAIN` at `__STACKSTART__` less `__STACKSIZE__` - `$6800`, 26,624
   bytes - and Delia was at 25,860 of it. Neither program has a cc65 runtime,
@@ -521,9 +521,38 @@ The cost of both is padding, which is nothing once payloads are in attic.
 5. `sandyShow` is now dead code - the routine survives, nothing calls it.
    Remove it or make it a proper panel.
 
-### Open question: does `$D720` read back?
+### Settled: `$D720` reads back
 
-**To be settled on hardware, and the docs are wrong until it is.**
+**Measured 2026-09-04.** `rene.prg` loaded with `etherload -r -4`, then read
+over the COM4 monitor at a cold boot with no note ever played. Native IO
+base is `$0FFD3000`, so `$D720` is `m 0ffd3720`:
+
+    :0FFD3710:03800000000000000000FFFF2B2B2B2B
+    :0FFD3720:0C000003583400F0FF2B00C003B3C33D
+    :0FFD3730:0C0020013D480000402B842F015EC638
+    :0FFD3740:0C004001AE230000602B7948019A865A
+    :0FFD3750:0C006001AE230000802B3D68016CF33B
+
+`$D711` is `$80`, and `$D71C`-`$D71F` are all `$2B`, so `_benitoInitDACs`
+had run. All four control registers read **`$0C`** where it wrote `$08`.
+
+So bit 3 is there. Bit 2 is also set and we never wrote it, which is the
+grain of truth the old claim was built on - the readback is not *only* the
+control byte, but it is not fiction either.
+
+The addresses and play pointers in those dumps are **stale from the last
+warm boot**, not evidence of anything: three reads 600ms apart were
+byte-identical, so nothing was running.
+
+**Still not measured: EN and LOOP specifically.** Nothing was sounding, so
+`$80` and `$40` were clear in every dump and reading them clear proves only
+that a clear bit reads clear. One `m 0ffd3720` while a sample is playing
+finishes this off. The fork's meter is strong evidence they do read back;
+this measurement did not test it, and saying otherwise would repeat the
+original mistake in the opposite direction.
+
+The history that produced the wrong claim, kept because it explains the
+comments still being cleaned up:
 
 `0b89ed1` removed the F5 MODE column's read of `$D720` bit 7, on the
 grounds that "the register does not read back what is written -
@@ -541,20 +570,20 @@ reads `$D720,Y` at a correct `ch*16` offset and branches on bit 6 then bit 7
 to choose between `!`, `.`, `'` and `-`. That cannot have been useful unless
 EN and LOOP read back, and the author reports it was.
 
-The test needs no code: `m d720` on the COM4 debugger straight after boot,
-before any note. Nothing between `_benitoInitDACs` and there touches those
-four registers, so `$D720`/`$D730`/`$D740`/`$D750` should all read `08`.
+What follows from the measurement:
 
-If they do:
+- The false comments in [sandy.s:1878](src/sandy.s#L1878) and the one
+  `0b89ed1` left in `delia.s` are **fixed** - they asserted a hardware
+  property that is not true and would have cost somebody an hour.
+- [sandy.s:567](src/sandy.s#L567)'s read-modify-write is **correct as
+  written**. It masks with `VAL_BEN_ADCTL_BITS` (`$03`), so the bit 2 that
+  reads set is discarded anyway, and preserving the bit depth works.
+- The F5 MODE column is **left on `flgSndWhole0`** for now. Reverting it to
+  the hardware bit depends on EN reading back, which is the half still
+  unmeasured, and `flgSndWhole0` answers the question being asked without
+  needing the hardware to cooperate at all.
 
-- Revert the MODE column to the hardware bit.
-- Fix the false comments in [sandy.s:1878](src/sandy.s#L1878) and the one
-  `0b89ed1` left in `delia.s`. They will cost somebody an hour otherwise.
-- [sandy.s:567](src/sandy.s#L567)'s read-modify-write is then **correct as
-  written** - it does preserve the bit depth, exactly as its comment claims.
-
-If they read `04`, then bit 3 is doing something on write, bit 2 is status,
-and that is worth establishing properly rather than by inference.
+Next time a sample is playing, `m 0ffd3720` closes it.
 
 ### Open question: the STOP flag
 

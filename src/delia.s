@@ -1097,16 +1097,22 @@ _deliaRingRefresh:
 
 ;	Not streaming - but is it sounding?
 ;
-;	This used to ask $D720 for its enable bit, which does not
-;	work: the audio DMA control register does NOT read back
-;	what is written to it.  _benitoInitDACs writes $08 and it
-;	reads 4, so it is reporting status of some kind and every
-;	resident sample would have shown OFF while playing
-;	perfectly well.
+;	This used to ask $D720 for its enable bit.  The reason
+;	recorded here for dropping it was WRONG, and is corrected
+;	rather than deleted because it was believed for a while:
+;	the control register DOES read back.  Measured on hardware
+;	2026-09-04, cold boot and no note ever played, all four
+;	read $0C where _benitoInitDACs wrote $08.  Bit 3 is there.
+;	Bit 2 is set as well and we never wrote it, so the readback
+;	is not purely the control byte - but it is not fiction.
+;	The old "it reads 4" was taken while the register-offset
+;	bug was live and scattering control bytes into $D722-$D726.
 ;
-;	flgSndWhole0 is our own state and says the same thing
-;	honestly - the ring holds one whole sample, which is only
-;	ever true when a resident one was put there.
+;	flgSndWhole0 stays regardless.  It is our own state and
+;	answers the question actually being asked - the ring holds
+;	one whole sample, which is only ever true when a resident
+;	one was put there - and it does not depend on EN reading
+;	back, which is the half still unmeasured.
 		LDA	flgSndWhole0, X
 		BEQ	@off0
 
