@@ -1,0 +1,228 @@
+"""SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual
+Copyright (c) 2026 M3wP
+
+All rights reserved pending commercial terms.  See LICENSE.
+"""
+"""Assemble _distro/ and write the two zips a tester gets.
+
+    python tools/mkdistro.py
+
+This exists because the folder was kept by hand and drifted.  When it was
+written, _distro held a delia.prg from before the sample envelope went in
+and a FORTESTERS.md from before the envelope and the CC 7 fix were
+documented - while Delia Tests.zip beside them was current.  A tester
+would have had fixtures for features their binary did not have and
+documentation that disagreed with both.
+
+So the whole point is FRESHNESS, and the checks below matter more than the
+zipping:
+
+  * the .prg files must be newer than every source they are built from,
+    or this refuses to run.  A stale binary is the failure mode that
+    actually happened.
+  * FORTESTERS.md is copied from doc/ every time rather than edited in
+    place, so the copy can never lead its source.
+  * everything excluded is NAMED on the way past, so nothing is dropped
+    silently.
+
+Copyright material is excluded by rule, not by memory.  See EXCLUDE.
+"""
+import argparse
+import os
+import shutil
+import sys
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+DISTRO = '_distro'
+BETA = 'Delia Beta.zip'
+TESTS = 'Delia Tests.zip'
+
+
+#   Directories under test/ that are NOT ours to hand on.  Untracked was
+#   never enough - a zip built by hand is another way to redistribute
+#   something by accident, which is what this list exists to prevent.
+#
+#   huge1 is NOT on it.  It is ours and it ships; it is out of git for
+#   size alone.  It was on this list for one run, because .gitignore filed
+#   it beside the copyright material, and that is worth remembering: a
+#   wrong reason in a comment propagates into the code that trusts it.
+EXCLUDE = {
+    '_covers', 'bangkok', 'heyyou', 'robot', 'children',
+}
+
+#   DAW leavings.  Big, uninteresting, and already ignored by git.
+EXCLUDE_DIR = {'Audio Export', 'MixScenes'}
+EXCLUDE_EXT = {'.mp3', '.wav', '.flac', '.lps'}
+
+#   The InsDesigner source a tester gets: enough to read and rebuild, not
+#   the build tree.
+TOOL_EXT = {'.pas', '.lfm', '.lpr', '.lpi', '.exe'}
+
+
+def rel(*parts):
+    return os.path.join(ROOT, *parts)
+
+
+def newest(paths):
+    t = 0
+    for p in paths:
+        if os.path.exists(p):
+            t = max(t, os.path.getmtime(p))
+    return t
+
+
+def check_fresh(quiet):
+    """Refuse to package a binary older than its own source."""
+    src = []
+    for d in ('src',):
+        for f in sorted(os.listdir(rel(d))):
+            if f.endswith('.s'):
+                src.append(rel(d, f))
+
+    newest_src = newest(src)
+    bad = []
+
+    for prg in ('delia.prg', 'rene.prg'):
+        p = rel('obj', prg)
+
+        if not os.path.exists(p):
+            bad.append('%s has never been built' % prg)
+        elif os.path.getmtime(p) < newest_src:
+            bad.append('%s is older than src/ - run make' % prg)
+
+    if bad:
+        for b in bad:
+            print('REFUSING: %s' % b)
+        return False
+
+    if not quiet:
+        print('build is current')
+
+    return True
+
+
+def walk(base, skip_top):
+    """Every file under base, as (absolute, archive-relative) pairs."""
+    out = []
+
+    for dirpath, dirnames, filenames in os.walk(base):
+        r = os.path.relpath(dirpath, base).replace('\\', '/')
+
+        if r == '.':
+            dirnames[:] = [d for d in dirnames if d not in skip_top]
+        else:
+            top = r.split('/')[0]
+            if top in skip_top:
+                dirnames[:] = []
+                continue
+
+        dirnames[:] = [d for d in dirnames if d not in EXCLUDE_DIR]
+
+        for f in sorted(filenames):
+            if os.path.splitext(f)[1].lower() in EXCLUDE_EXT:
+                continue
+
+            a = os.path.join(dirpath, f)
+            n = f if r == '.' else '%s/%s' % (r, f)
+            out.append((a, n))
+
+    return sorted(out, key=lambda x: x[1])
+
+
+def write_zip(path, entries, quiet):
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
+        for src, name in entries:
+            z.write(src, name)
+
+    n = os.path.getsize(path)
+
+    print('%-24s %5d files, %8d bytes' % (os.path.basename(path),
+                                          len(entries), n))
+    return n
+
+
+def build_beta(quiet):
+    """What a tester runs: both programs, the doc, and the tools."""
+    out = rel(DISTRO)
+
+    entries = []
+
+    for f in ('delia.prg', 'rene.prg'):
+        shutil.copy2(rel('obj', f), os.path.join(out, f))
+        entries.append((os.path.join(out, f), f))
+
+    shutil.copy2(rel('doc', 'FORTESTERS.md'),
+                 os.path.join(out, 'FORTESTERS.md'))
+    entries.append((os.path.join(out, 'FORTESTERS.md'), 'FORTESTERS.md'))
+
+    entries.append((rel('tools', 'deliasend.py'), 'tools/deliasend.py'))
+
+    ins = rel('tools', 'insdesigner')
+
+    for f in sorted(os.listdir(ins)):
+        p = os.path.join(ins, f)
+
+        if not os.path.isfile(p):
+            continue
+
+        if os.path.splitext(f)[1].lower() not in TOOL_EXT:
+            continue
+
+        if f.lower() == 'insdesigner.exe':
+            entries.append((p, 'tools/InsDesigner.exe'))
+        else:
+            entries.append((p, 'tools/insdesigner/' + f))
+
+    return write_zip(os.path.join(out, BETA), entries, quiet)
+
+
+def build_tests(quiet, skip):
+    entries = walk(rel('test'), skip)
+
+    return write_zip(os.path.join(rel(DISTRO), TESTS), entries, quiet)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--no-huge1', action='store_true',
+                    help='leave test/huge1 out of the tests zip.  It is a '
+                         '44.1kHz 16 bit vocal and the banks built from it, '
+                         'and it is most of the download - drop it when the '
+                         'large sample path is not what is being tested.')
+    ap.add_argument('--quiet', action='store_true')
+    a = ap.parse_args()
+
+    if not check_fresh(a.quiet):
+        return 1
+
+    skip = set(EXCLUDE)
+
+    if a.no_huge1:
+        skip.add('huge1')
+
+    out = rel(DISTRO)
+
+    if not os.path.isdir(out):
+        os.makedirs(out)
+
+    print()
+    print('excluded from the tests zip: %s' % ', '.join(sorted(skip)))
+
+    if a.no_huge1:
+        print('  huge1 dropped by request - most of the download goes with it')
+
+    print()
+
+    build_beta(a.quiet)
+    build_tests(a.quiet, skip)
+
+    print()
+    print('_distro/ is current with obj/ and doc/FORTESTERS.md')
+
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -42,6 +42,11 @@ __pycache__/
 # Test material that is not ours to redistribute.  Untracked is not
 # enough - a git add -A would have swept these in.
 /test/children/
+
+# OURS, and out of git for SIZE alone - a 44.1kHz 16 bit vocal and the
+# banks built from it.  It ships: tools/mkdistro.py puts it in the tests
+# zip by default.  It sat under the heading above for a while, which is
+# how mkdistro came to exclude it on its first run.
 /test/huge1/
 
 # The cover versions, moved under one parent.  Copyright material

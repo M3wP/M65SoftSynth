@@ -98,10 +98,13 @@ tool: $(TOOL)
 $(TOOL): $(TOOLSRC)
 	$(LAZBUILD) $(TOOLDIR)/InsDesigner.lpi
 
+distro: all
+	python tools/mkdistro.py
+
 clean:
 	rm -f $(OBJECT) $(TARGET) $(OBJECTD) $(TARGETD)
 
 clean-tool:
 	rm -rf $(TOOLDIR)/lib $(TOOL)
 
-.PHONY: all rene delia tool clean clean-tool
+.PHONY: all rene delia tool distro clean clean-tool
