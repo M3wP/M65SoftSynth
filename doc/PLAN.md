@@ -31,12 +31,15 @@ last two reorderings had to be applied eight times.
 2. ~~**The late ticks**~~ - DONE. The track is buffered into chip RAM and
    the sample note-on DMA is out of the interrupt. `robot` now plays four
    minutes without a late tick. What is left is below, under **The residual**.
-3. **The remaining controllers** - legato, then portamento, then loop
+3. **Start per-note clocks when the voice sounds, not when the event
+   arrives.** The deferred note-on created this and the envelope shows it
+   now. **Portamento cannot be built until it is fixed**, so it comes first.
+4. **The remaining controllers** - legato, then portamento, then loop
    suppression. Suppression needs nothing from the expansion below: with no
    expansion a suppressed loop plays once and reaches its tail, which is the
    answer it should give anyway.
-4. **Rene's build knobs**, then the loaders, then the panels.
-5. **Loop expansion**, whenever. It is an optimisation and nothing waits on
+5. **Rene's build knobs**, then the loaders, then the panels.
+6. **Loop expansion**, whenever. It is an optimisation and nothing waits on
    it - only on the record field being reserved for it.
 
 Nothing in the wire format changes for any of this, which is what stopped
@@ -172,6 +175,54 @@ different job from the one above.
 arrive over the network. It DOES get the deferred note-on, because that is in
 `sandy`, and it wants the same listening check: a note that starts one poll
 late rather than immediately.
+
+## Per-note clocks must start when the voice sounds
+
+**Introduced by the deferred note-on, and the reason it is worth stating as a
+rule rather than a bug: it will catch every time-driven per-note feature from
+here on, and there are two of those coming.**
+
+`benitoEvent` seats the envelope phase at the moment the MIDI note on is
+handled. `sandyStart` no longer starts the voice at that moment - it raises
+`flgSndPend0` and `sandyPoll` begins the sample on the next pass of the main
+loop. So the envelope is already stepping before there is any sound to apply
+it to, and the first part of the attack happens in silence.
+
+On the envelope that is mild: a short attack loses proportionally more of
+itself, a long one loses nothing worth hearing.
+
+**On portamento it would be serious.** A glide is a pitch that is *supposed*
+to be somewhere specific at a given moment. Start its clock before the note
+sounds and the first thing anybody hears is a note already off its starting
+pitch, by an amount that varies with whatever the main loop happened to be
+doing. That is not a small error, it is a wrong note that changes run to run -
+and Delia is worse than Rene here, because `nigelPoll` runs ahead of
+`sandyPoll` in its main loop, so the delay follows network traffic.
+
+### The shape of the fix
+
+A **pending** envelope phase, beside the four that exist. `benitoEvent` seats
+that instead of ATK; the DAC walk in `benitoModulate` already visits every
+sample voice on every tick, so it promotes pending to ATK when the voice has
+actually started - `flgSndGate0` is set by `_sandyBegin` at the end of the
+hardware setup and is exactly the signal. Nothing steps while pending, and
+nothing needs a callback from sandy into benito.
+
+The same promotion point serves portamento when it is built, which is why this
+belongs in the walk rather than in the envelope.
+
+**State the rule where it will be read:** anything clocked per note - envelope,
+glide, and whatever comes after - starts from the moment the VOICE sounds, not
+from the moment the EVENT is handled. Those were the same instant until the
+note-on DMA moved out of the tick, and nothing in the code said which one it
+had been relying on.
+
+### Worth checking while in there
+
+A note off arriving while the voice is still pending. `sandyStop` clears
+`flgSndPend0`, so the sample is correctly cancelled - but the envelope would be
+sitting in a pending phase that will now never be promoted, and it has to reach
+IDLE rather than wait for a gate that is not coming.
 
 ## The remaining controllers
 
