@@ -926,6 +926,67 @@ later CC 11.
 `_benitoRstCtl` puts all three back to `$FF`, so CC 121 returns the patch's own
 envelope.
 
+### On the sample voices
+
+A sample voice had no envelope whatever: full level from the first byte, and a
+note off that called `sandyStop` mid-waveform. CC 73 and CC 72 now give it a
+rise and a fade. CC 75 does not apply - there is no decay stage to shape, only
+an attack and a release.
+
+**The channel state is shared with the SID and that is the point.** The CC
+handlers store `value >> 3`, so `valBenAtk0` holds 0 to 15 - which is both the
+SID's four-bit register field *and* a direct index into the sample voice's
+sixteen-entry step table. One stored byte, two devices, and the controllers
+moved out of the SID-only dispatch chain into the device-independent group at
+the top of `_benitoCCChange` because only the *application* differs.
+
+The step table is geometric, modelled at `VAL_DEL_MODHZ`:
+
+| value | | value | | value | | value | |
+|---|---|---|---|---|---|---|---|
+| 0 | 4ms | 4 | 26ms | 8 | 126ms | 12 | 613ms |
+| 1 | 8ms | 5 | 39ms | 9 | 188ms | 13 | 909ms |
+| 2 | 12ms | 6 | 57ms | 10 | 279ms | 14 | 1355ms |
+| 3 | 18ms | 7 | 85ms | 11 | 413ms | 15 | 2001ms |
+
+Entry 0 crosses the whole range in a single tick, which is why **a channel told
+zero behaves exactly as one never told at all** - and that equivalence is what
+lets this ship without changing how any existing bank sounds.
+
+**The cost, which is the part that needed designing.** `_benitoSetDACLvl` runs
+volume, velocity, expression and a constant-power pan split - four multiplies
+and two table lookups - and it was only ever paid on an event. An envelope
+makes the level time-driven, and running that chain for four voices at 250Hz is
+a thousand full recomputes a second.
+
+So the chain's answer is **cached**. `valBenDLvO0`/`valBenDLvX0` hold the
+pan-split pair, recomputed only when something that feeds it moves, and the
+tick applies just the envelope gain - two multiplies instead of the whole
+chain. A voice that is idle or held skips even those, so it writes the pair
+straight through and loses nothing to a gain of 127/128.
+
+`benitoModulate` had to be resplit for the same reason. Its DAC walk was gated
+behind `flgBenMod`, which was right while the rate was the only thing a tick
+moved; an envelope would simply never have stepped. The wheel now gates the SID
+walk only, and the sample walk runs on `flgBenEnv ORA flgBenMod` - with the
+rate calculation still behind the wheel alone, so an envelope moves the level
+without dragging the whole pitch rebuild in behind it.
+
+**A release keeps the voice alive.** Note off sets the phase and returns; the
+voice carries on streaming and carries on following the bend, and
+`_benitoDACEnvStep` is what finally calls `sandyStop` when the gain reaches
+zero. `valBenDKey0` is cleared immediately - the note is over as far as MIDI is
+concerned, and a second note off must not restart the fade - while
+`valBenDBas0` stays until the fade finishes, because the voice is still
+sounding and still has a pitch to follow.
+
+`_benitoChanSilence` was corrected at the same time. Its DAC branch wrote `$00`
+to `$D720` directly, leaving the ring loaded and the alarm armed - exactly what
+note off stopped doing when `sandyStop` arrived, simply missed at the time. It
+now goes through `sandy` like everything else, and All Sound Off and All Notes
+Off stop meaning the same thing on a sample channel: 120 stops dead, 123 runs
+the release.
+
 ## Volume on a SID is chip state
 
 CC 7 did nothing at all on a SID channel until now. It was handled only in the

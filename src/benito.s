@@ -105,6 +105,17 @@ VAL_BEN_MAXMIDIN	=	106
 ;many of them reach anything is what the channel map decides.
 VAL_BEN_NUMSVCE		=	12		;SID voices, three per chip
 VAL_BEN_NUMSCHP		=	4		;the SID chips themselves
+
+;The sample voice envelope.  The gain is 8.8, and its whole part is what
+;_benitoDACGain calls unity - so ENVFULL as a step crosses the whole
+;range in one tick, which is what "instant" means here.
+VAL_BEN_ENVMAX		=	$7F
+VAL_BEN_ENVFULL		=	$7F00
+
+VAL_BEN_ENVP_IDLE	=	$00
+VAL_BEN_ENVP_ATK	=	$01
+VAL_BEN_ENVP_HELD	=	$02
+VAL_BEN_ENVP_REL	=	$03
 VAL_BEN_NUMDVCE		=	4		;audio DMA channels
 VAL_BEN_NUMMCHN		=	16		;MIDI channels
 
@@ -1267,6 +1278,58 @@ valBenDSid0:
 valBenDPan0:
 	.byte	$40, $40, $40, $40
 
+;The sample voice envelope, per DAC channel.
+;
+;ph is the phase.  Only ATK and REL are stepped - IDLE and HELD cost a
+;compare and nothing else, and flgBenEnv says whether any voice is in
+;one of the two moving phases at all.
+valBenDEPh0:
+	.byte	$00, $00, $00, $00
+
+;Current gain, 8.8.  The high byte is what multiplies the level.
+valBenDEnvL0:
+	.byte	$00, $00, $00, $00
+
+valBenDEnvH0:
+	.byte	$00, $00, $00, $00
+
+;The level chain's answer, cached.  Volume, velocity, expression and the
+;constant power pan split are four multiplies and two table lookups, and
+;none of them change on a modulation tick - only the envelope does.  So
+;the pair is computed when something actually moves it and the tick does
+;two multiplies against this instead of the whole chain.
+;
+;o is the channel's own side, at $D729 + channel * 16; x the opposite
+;side, at $D71C + channel.
+valBenDLvO0:
+	.byte	$00, $00, $00, $00
+
+valBenDLvX0:
+	.byte	$00, $00, $00, $00
+
+;Set while any sample voice is rising or fading.  Without it the walk in
+;benitoModulate would have to run whenever a wheel was up and never
+;otherwise, which is the wrong condition for an envelope.
+flgBenEnv:
+	.byte		$00
+
+;Envelope step per modulation tick, 8.8, indexed by the controller value
+;the channel holds - which is already value >> 3, so it indexes directly
+;and the SID and the sample voices share one stored byte.
+;
+;Geometric, modelled at VAL_DEL_MODHZ = 250:
+;
+;	 0	   4ms	 4	  26ms	 8	 126ms	12	 613ms
+;	 1	   8ms	 5	  39ms	 9	 188ms	13	 909ms
+;	 2	  12ms	 6	  57ms	10	 279ms	14	1355ms
+;	 3	  18ms	 7	  85ms	11	 413ms	15	2001ms
+;
+;Entry 0 crosses the range in a single tick, so a channel told zero
+;behaves exactly as one never told at all.
+valBenESt0:
+	.word	$7F00, $3F80, $2ACE, $1CDB, $1373, $0D1D, $08D7, $05F5
+	.word	$0404, $02B5, $01D3, $013B, $00D4, $008F, $0060, $0041
+
 ;Quarter sine, 0 to 127 in, 0 to 127 out:
 ;
 ;	valBenSinT0[i] = round(127 * sin(i * pi / 254))
@@ -1569,8 +1632,10 @@ benitoModulate:
 
 		JSR	_benitoStepLFO
 
+;	The wheel gates the SID walk only.  It used to gate both, which
+;	was right while the rate was the only thing a tick moved.
 		LDA	flgBenMod
-		BEQ	@exit
+		BEQ	@dac
 
 		LDX	#$00
 @loop0:
@@ -1585,13 +1650,31 @@ benitoModulate:
 		CPX	#VAL_BEN_NUMSVCE
 		BNE	@loop0
 
+@dac:
 ;	And the sample voices.  There is one ring per audio DMA
 ;	channel, so one voice to a channel and no map to walk - and
 ;	an idle voice says so in its base note.
+;
+;	Two independent reasons to walk them: a wheel that swings the
+;	RATE, and an envelope that moves the LEVEL.  A synth doing
+;	neither pays one load, one ORA and a branch.
+		LDA	flgBenEnv
+		ORA	flgBenMod
+		BEQ	@exit
+
 		LDX	#$00
 @loop1:
 		LDA	valBenDBas0, X
 		CMP	#$FF
+		BEQ	@next1
+
+		JSR	_benitoDACEnvStep
+
+;	The rate only wants rebuilding when something is swinging it.
+;	An envelope has already written the level and left the pitch
+;	alone, so it must not drag the whole rate calculation in with
+;	it a thousand times a second.
+		LDA	flgBenMod
 		BEQ	@next1
 
 		JSR	_benitoDACRate
@@ -2214,6 +2297,19 @@ _benitoCCChange:
 		CMP	#$40
 		LBEQ	@pedal
 
+;	The envelope controllers are device independent, because the
+;	CHANNEL STATE is - both devices read the same byte and only the
+;	application differs.  A SID seats it into $D405/$D406 at note
+;	on; a sample voice steps a gain from it.
+		CMP	#$48
+		LBEQ	@envrel
+
+		CMP	#$49
+		LBEQ	@envatk
+
+		CMP	#$4B
+		LBEQ	@envdcy
+
 ;	Channel mode messages.  122 is Local Control and means nothing
 ;	here; 124 to 127 are the omni/mono/poly switches, which the
 ;	spec says also imply All Notes Off.
@@ -2282,40 +2378,29 @@ _benitoCCChange:
 
 		JMP	_benitoFMode
 
-;	CC 7 is master volume and CC 72, 73 and 75 the envelope.  All
-;	four are SID only by construction - a DAC channel never reaches
-;	this chain - which is right for the envelope, because a sample
-;	voice has none: its note off stops the voice outright and there
-;	is no release phase to shape.
+;	CC 7 is master volume, and it IS SID only by construction - a
+;	DAC channel never reaches this chain, and answers CC 7 in its
+;	own branch as a per channel level.
 ;
-;	The opcodes run unbroken with the filter's: $46 mode, $47
-;	resonance, $48 release, $49 attack, $4A cutoff, $4B decay.
+;	The envelope controllers used to be tested here too.  They are
+;	not device specific any more, so they moved to the top.
 @tstvol:
 		CMP	#$07
-		BNE	@tstrel
+		BNE	@exit
 
 		JMP	_benitoSVol
 
-@tstrel:
-		CMP	#$48
-		BNE	@tstatk
-
-		JMP	_benitoSRel
-
-@tstatk:
-		CMP	#$49
-		BNE	@tstdcy
-
-		JMP	_benitoSAtk
-
-@tstdcy:
-		CMP	#$4B
-		BNE	@exit
-
-		JMP	_benitoSDcy
-
 @exit:
 		RTS
+
+@envrel:
+		JMP	_benitoSRel
+
+@envatk:
+		JMP	_benitoSAtk
+
+@envdcy:
+		JMP	_benitoSDcy
 
 @dac:
 ;	.X is the DAC voice, valBenCurCh the channel that owns it.  The
@@ -3817,6 +3902,11 @@ _benitoNoteOn:
 		AND	#$7F
 		STA	valBenDVel0, X
 
+;	The envelope first, because _benitoSetDACLvl applies it - a
+;	note with an attack has to arrive at zero rather than at full
+;	and duck on the next tick.
+		JSR	_benitoDACEnvOn
+
 ;	Volume, velocity, expression and pan BEFORE the channel is
 ;	enabled rather than after, because sandyStart is what
 ;	enables it now.  _benitoSetDACLvl preserves .X.
@@ -4167,20 +4257,52 @@ _benitoNoteOff:
 		CMP	#VAL_BEN_DEV_DAC
 		BNE	@exit
 
-;	Audio DMA voice.  There is no release phase, so it just
-;	stops - but stopping is sandy's job now, because the ring
-;	has to be left silent and the alarm disarmed as well as
-;	the channel disabled.  .X is already the channel.
-		JSR	sandyStop
+;	Audio DMA voice.  A release turns this into a fade rather than
+;	a stop: the voice keeps sounding, keeps streaming and keeps
+;	following the bend, and _benitoDACEnvStep is what finally
+;	calls sandyStop when the gain reaches zero.
+;
+;	Stopping is sandy's job either way, because the ring has to be
+;	left silent and the alarm disarmed as well as the channel
+;	disabled.  .X is already the channel.
+		LDY	valBenDChn0, X
+		CPY	#$FF
+		BEQ	@dstop
 
+		LDA	valBenRel0, Y
+		CMP	#$FF
+		BEQ	@dstop
+		CMP	#$00
+		BEQ	@dstop
+
+		LDA	#VAL_BEN_ENVP_REL
+		STA	valBenDEPh0, X
+
+		LDA	#$FF
+		STA	flgBenEnv
+
+;	The key goes now - the note is over as far as MIDI is
+;	concerned, and a second note off must not restart the fade.
+;	valBenDBas0 stays until the fade finishes, because the voice
+;	is still sounding and still has a pitch to follow.
+		STA	valBenDKey0, X
+
+		RTS
+
+@dstop:
 ;	Nothing sounding, so a bend arriving before the next note on
 ;	has nothing to rebuild and must not write a rate to a voice
 ;	that has been stopped.
+		JSR	sandyStop
+
+		LDA	#$00
+		STA	valBenDEPh0, X
+
 		LDA	#$FF
 		STA	valBenDKey0, X
 		STA	valBenDBas0, X
 
-		RTS
+		JMP	_benitoEnvCheck
 
 @voice:
 ;	Find the voice sounding this key.  A MONO channel owns one, so
@@ -4312,27 +4434,55 @@ _benitoChanSilence:
 
 		TXA
 		JSR	_benitoChanDev
-		BCS	@exit
+		LBCS	@exit
 
 		CMP	#VAL_BEN_DEV_SID
 		BEQ	@voice
 
 		CMP	#VAL_BEN_DEV_DAC
-		BNE	@exit
+		LBNE	@exit
 
-;	Audio DMA voice.  There is no release phase to run, so both
-;	messages come to the same thing here.
-		TXA
-		ASL
-		ASL
-		ASL
-		ASL
-		TAY
+;	Audio DMA voice.  These no longer come to the same thing:
+;	there IS a release now, so All Notes Off runs it and All
+;	Sound Off does not.
+;
+;	Both go through sandy either way.  Writing $D720 directly left
+;	the ring loaded and the alarm armed, which is exactly what
+;	note off stopped doing when sandyStop arrived - this was
+;	simply missed at the time.
+		LDA	valBenTmp3
+		BNE	@dstop
 
-		LDA	#$00
-		STA	$D720, Y
+		LDY	valBenDChn0, X
+		CPY	#$FF
+		BEQ	@dstop
+
+		LDA	valBenRel0, Y
+		CMP	#$FF
+		BEQ	@dstop
+		CMP	#$00
+		BEQ	@dstop
+
+		LDA	#VAL_BEN_ENVP_REL
+		STA	valBenDEPh0, X
+
+		LDA	#$FF
+		STA	flgBenEnv
+		STA	valBenDKey0, X
 
 		RTS
+
+@dstop:
+		JSR	sandyStop
+
+		LDA	#$00
+		STA	valBenDEPh0, X
+
+		LDA	#$FF
+		STA	valBenDKey0, X
+		STA	valBenDBas0, X
+
+		JMP	_benitoEnvCheck
 
 @voice:
 ;	The mode has to outlive the loop, and valBenTmp3 cannot hold it -
@@ -4522,7 +4672,10 @@ _benitoSAtk:
 ;	silent for the rest - a per voice shadow and a walk bought for
 ;	very little.
 
-		LDY	valBenCurCh
+		LDA	valBenBuf0
+		AND	#$0F
+		TAY
+
 		LDA	valBenBuf0 + 2
 		LSR
 		LSR
@@ -4537,7 +4690,10 @@ _benitoSDcy:
 ;-----------------------------------------------------------
 ;	CC 75, decay.  See _benitoSAtk.
 
-		LDY	valBenCurCh
+		LDA	valBenBuf0
+		AND	#$0F
+		TAY
+
 		LDA	valBenBuf0 + 2
 		LSR
 		LSR
@@ -4559,7 +4715,10 @@ _benitoSRel:
 ;	nibble later without the ghost.  So a new release reaches the
 ;	chip AND survives any later CC 11.
 
-		LDY	valBenCurCh
+		LDA	valBenBuf0
+		AND	#$0F
+		TAY
+
 		LDA	valBenBuf0 + 2
 		LSR
 		LSR
@@ -5080,6 +5239,62 @@ _benitoSetDACLvl:
 		STA	valBenTmp3 + 1
 
 @write:
+;	Keep the answer.  Nothing above changes on a modulation tick -
+;	only the envelope does - so this is what the tick scales.
+		LDA	valBenTmp3
+		STA	valBenDLvO0, X
+
+		LDA	valBenTmp3 + 1
+		STA	valBenDLvX0, X
+
+		JSR	_benitoDACEnvApply
+
+		PLY
+		PLX
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoDACEnvApply:
+;-----------------------------------------------------------
+;	Write voice X's cached level pair to the hardware, scaled by
+;	its envelope.
+;
+;	Only a RISING or FADING voice pays the two multiplies.  Idle
+;	and held write the pair straight through, so a synth using no
+;	envelope is exactly as expensive as before and loses nothing
+;	to a gain of 127/128 either.
+;
+;	.X survives.  valBenTmp0 and valBenTmp2 do not.
+
+		LDA	valBenDEPh0, X
+		CMP	#VAL_BEN_ENVP_ATK
+		BEQ	@scale
+		CMP	#VAL_BEN_ENVP_REL
+		BEQ	@scale
+
+		LDA	valBenDLvO0, X
+		STA	valBenTmp2
+		LDA	valBenDLvX0, X
+		STA	valBenTmp2 + 1
+
+		BRA	@write
+
+@scale:
+		LDA	valBenDLvO0, X
+		STA	valBenTmp0
+		LDA	valBenDEnvH0, X
+		JSR	_benitoDACGain
+		STA	valBenTmp2
+
+		LDA	valBenDLvX0, X
+		STA	valBenTmp0
+		LDA	valBenDEnvH0, X
+		JSR	_benitoDACGain
+		STA	valBenTmp2 + 1
+
+@write:
 		TXA
 		ASL
 		ASL
@@ -5087,14 +5302,249 @@ _benitoSetDACLvl:
 		ASL
 		TAY
 
-		LDA	valBenTmp3
+		LDA	valBenTmp2
 		STA	$D729, Y
 
-		LDA	valBenTmp3 + 1
+		LDA	valBenTmp2 + 1
 		STA	$D71C, X
 
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoDACEnvStp:
+;-----------------------------------------------------------
+;	.A is a controller value - $FF, or the 0 to 15 the CC handler
+;	already scaled it to.  Returns its per tick step as a word in
+;	valBenTmp0.  .X and .Y survive.
+
+		PHY
+
+		CMP	#$FF
+		BEQ	@instant
+
+		ASL
+		TAY
+
+		LDA	valBenESt0, Y
+		STA	valBenTmp0
+		LDA	valBenESt0 + 1, Y
+		STA	valBenTmp0 + 1
+
 		PLY
+		RTS
+
+@instant:
+		LDA	#<VAL_BEN_ENVFULL
+		STA	valBenTmp0
+		LDA	#>VAL_BEN_ENVFULL
+		STA	valBenTmp0 + 1
+
+		PLY
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoDACEnvOn:
+;-----------------------------------------------------------
+;	Seat voice X's envelope at note on, from the attack standing on
+;	the channel that drives it.
+;
+;	$FF means the channel was never told and zero means it was told
+;	"instant".  Both come to the same thing - full level from the
+;	first sample, which is what this did before there was an
+;	envelope at all - and that equivalence is what stops this
+;	changing how any existing bank sounds.
+;
+;	.X survives.
+
+		PHY
+
+		LDY	valBenDChn0, X
+		CPY	#$FF
+		BEQ	@instant
+
+		LDA	valBenAtk0, Y
+		CMP	#$FF
+		BEQ	@instant
+		CMP	#$00
+		BEQ	@instant
+
+		LDA	#$00
+		STA	valBenDEnvL0, X
+		STA	valBenDEnvH0, X
+
+		LDA	#VAL_BEN_ENVP_ATK
+		STA	valBenDEPh0, X
+
+		LDA	#$FF
+		STA	flgBenEnv
+
+		PLY
+		RTS
+
+@instant:
+		LDA	#$00
+		STA	valBenDEnvL0, X
+
+		LDA	#VAL_BEN_ENVMAX
+		STA	valBenDEnvH0, X
+
+		LDA	#VAL_BEN_ENVP_HELD
+		STA	valBenDEPh0, X
+
+		PLY
+		JMP	_benitoEnvCheck
+
+
+;-----------------------------------------------------------
+_benitoDACEnvStep:
+;-----------------------------------------------------------
+;	Advance voice X's envelope by one modulation tick, and write
+;	the level if it moved.
+;
+;	Called at VAL_DEL_MODHZ for every sounding sample voice, so the
+;	common case has to be cheap: a load and two compares for a
+;	voice that is neither rising nor fading.
+;
+;	The step is looked up live rather than cached per voice, so a
+;	controller moved during a long fade takes effect on that fade.
+;
+;	.X survives.
+
+		LDA	valBenDEPh0, X
+		CMP	#VAL_BEN_ENVP_ATK
+		BEQ	@attack
+		CMP	#VAL_BEN_ENVP_REL
+		BEQ	@release
+
+		RTS
+
+@attack:
+		PHY
+		LDY	valBenDChn0, X
+		CPY	#$FF
+		BEQ	@top
+		LDA	valBenAtk0, Y
+		PLY
+
+		JSR	_benitoDACEnvStp
+
+		CLC
+		LDA	valBenDEnvL0, X
+		ADC	valBenTmp0
+		STA	valBenDEnvL0, X
+		LDA	valBenDEnvH0, X
+		ADC	valBenTmp0 + 1
+		STA	valBenDEnvH0, X
+
+		CMP	#VAL_BEN_ENVMAX
+		BCC	@level
+
+;	Topped out.  Held costs nothing from here on.
+		LDA	#$00
+		STA	valBenDEnvL0, X
+		LDA	#VAL_BEN_ENVMAX
+		STA	valBenDEnvH0, X
+		LDA	#VAL_BEN_ENVP_HELD
+		STA	valBenDEPh0, X
+
+		JSR	_benitoEnvCheck
+
+		JMP	_benitoDACEnvApply
+
+@top:
+		PLY
+
+		LDA	#$00
+		STA	valBenDEnvL0, X
+		LDA	#VAL_BEN_ENVMAX
+		STA	valBenDEnvH0, X
+		LDA	#VAL_BEN_ENVP_HELD
+		STA	valBenDEPh0, X
+
+		JSR	_benitoEnvCheck
+
+		JMP	_benitoDACEnvApply
+
+@release:
+		PHY
+		LDY	valBenDChn0, X
+		CPY	#$FF
+		BEQ	@done
+		LDA	valBenRel0, Y
+		PLY
+
+		JSR	_benitoDACEnvStp
+
+		SEC
+		LDA	valBenDEnvL0, X
+		SBC	valBenTmp0
+		STA	valBenDEnvL0, X
+		LDA	valBenDEnvH0, X
+		SBC	valBenTmp0 + 1
+		STA	valBenDEnvH0, X
+
+		BCS	@level
+
+@fin:
+;	Faded out, and only NOW does the voice actually stop.  It kept
+;	streaming and kept following the bend the whole way down.
+		LDA	#$00
+		STA	valBenDEnvL0, X
+		STA	valBenDEnvH0, X
+		STA	valBenDEPh0, X
+
+		JSR	sandyStop
+
+		LDA	#$FF
+		STA	valBenDKey0, X
+		STA	valBenDBas0, X
+
+		JMP	_benitoEnvCheck
+
+@done:
+		PLY
+		BRA	@fin
+
+@level:
+		JMP	_benitoDACEnvApply
+
+
+;-----------------------------------------------------------
+_benitoEnvCheck:
+;-----------------------------------------------------------
+;	Recompute flgBenEnv from the four sample voices.  Only the two
+;	MOVING phases count - a held voice needs no tick.
+;
+;	.A, .X and .Y survive.
+
+		PHA
+		PHX
+
+		LDA	#$00
+		STA	flgBenEnv
+
+		LDX	#(VAL_BEN_NUMDVCE - 1)
+@loop0:
+		LDA	valBenDEPh0, X
+		CMP	#VAL_BEN_ENVP_ATK
+		BEQ	@set
+		CMP	#VAL_BEN_ENVP_REL
+		BEQ	@set
+
+		DEX
+		BPL	@loop0
+
+		BRA	@done
+
+@set:
+		LDA	#$FF
+		STA	flgBenEnv
+
+@done:
 		PLX
+		PLA
 
 		RTS
 

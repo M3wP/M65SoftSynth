@@ -153,7 +153,8 @@ channel numbers.
 | 64 | sustain pedal |
 | 70 | filter mode and routing: 0 off, 1 low, 2 band, 4 high, 5 notch |
 | 71 | filter resonance |
-| 72, 73, 75 | release, attack and decay — **SID channels only** |
+| 72, 73 | release and attack — SID **and** sample channels |
+| 75 | decay — **SID channels only**, a sample voice has no decay stage |
 | 74 *or* 16 | filter cutoff, coarse |
 | 48 | filter cutoff, fine — the LSB partner of CC 16 |
 | 120 | all sound off — takes notes the pedal is holding |
@@ -179,9 +180,31 @@ otherwise — that was the doc's fault, not yours.
 **The envelope controllers set, they do not scale.** CC 72, 73 and 75 replace
 the patch's release, attack and decay outright, unlike expression which scales.
 Until a channel is sent one the patch's own value stands, so an untouched bank
-sounds exactly as it always did. They take effect on the **next note**: one
-already sounding keeps the envelope it started with. CC 121 puts them back to
-the patch.
+sounds exactly as it always did. CC 121 puts them back to the patch.
+
+On a **SID** channel they take effect on the **next note** - one already
+sounding keeps the envelope it started with.
+
+On a **sample** channel they are live, because a sample voice had no envelope
+at all before this: full level from the first byte, and a note off that stopped
+the channel dead mid-waveform. Now CC 73 fades it in and CC 72 fades it out.
+
+**More is longer.** 0 is instant - which is also what a channel that has never
+been told behaves like, so nothing you already have changes - and 127 is about
+two seconds. The scale is geometric, so the low half of the fader is where the
+short, useful values live.
+
+What it is *for* is drum rolls. A roll of identical hits at identical level
+reads as a machine gun; give the hits a fade and they blend into each other.
+Two things to know while you are listening:
+
+- **The sample's own recorded decay multiplies with this one.** So the same CC
+  value will not feel the same on a crash as on a kick, and that is the sample
+  talking, not the control.
+- **A release keeps the voice alive.** It carries on streaming, and carries on
+  following the pitch bend, all the way down - it only really stops when the
+  fade reaches zero. CC 120 All Sound Off still stops it dead; CC 123 All Notes
+  Off now runs the fade.
 
 `env1` walks all three, one per part, with the value always set *before* the
 note it belongs to. Its part 4 is the one worth listening to: a long note is
