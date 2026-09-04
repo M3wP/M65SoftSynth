@@ -18,7 +18,6 @@ believed rather than known.
 | | what to listen for |
 |---|---|
 | `demo1`, after the wiring fix | the hats sit at CC 10 = 80. Before the fix they came out on the wrong side of centre on two of the four DAC channels |
-| `test/pulse1`, `test/wave1` | never heard on hardware at all. The pulse table and the wave table Delay are both built and both unverified by ear |
 | `test/env1`, `test/svol1` | the controllers themselves are verified; these fixtures are not |
 | `EDIT BEGIN`, and the `.mid` load route | never exercised on hardware |
 
@@ -27,10 +26,11 @@ believed rather than known.
 Stated once here rather than as numbers on the headings, which is where the
 last two reorderings had to be applied eight times.
 
-1. **Bank layout** - the chunk alignment, and the loop record's true length
-   field. **Format first, because content is about to be authored against
-   it**, and a format that changes afterwards means rebuilding every bank
-   built in the meantime.
+1. **Bank layout** - the chunk alignment and the loop unroll, both in the
+   LOADER, hooked to the point where a sample concludes. Nothing in the wire
+   format changes, so this is not blocking content the way it looked like it
+   would be - but it decides how every sample sits in attic, so it still wants
+   doing before much is built on top of it.
 2. **The remaining controllers** - legato, then portamento, then loop
    suppression. Suppression needs nothing from the expansion below: with no
    expansion a suppressed loop plays once and reaches its tail, which is the
@@ -173,7 +173,7 @@ None of it is hard - it is `.if` around things that are already separate
 modules. The value is that it makes "use the engine in an application" a
 supported thing rather than a fork.
 
-## Bank layout - alignment, and the loop record
+## Bank layout - alignment and the loop unroll, in the loader
 
 Two changes that belong together: both decide where a sample sits in the
 staging area, and **both are the loaders' job** - `felicity` for the disk route
@@ -229,45 +229,57 @@ passes where an unexpanded one takes one.
   ring, and a controller that arrives late lands on the following note instead
   of glitching the current one.
 
-### The question underneath: who does the unrolling?
+### The unroll is the LOADER's job, not the file's
 
-**This is the decision to make, and the section above currently answers it
-both ways.** It says the alignment and the expansion are "the loaders' job -
-`felicity` for the disk route and `scott` for SysEx", and it also says a bank
-"does not have to know the target's chunk size" because it is aligned and
-expanded to the largest chunk any configuration uses. Those describe
-different machines doing the work.
+**Settled: the loader does it.** The alternative - baking the expansion into
+the bank - was considered and rejected, and the reason is worth keeping
+because the counter-argument sounds good until you price it.
 
-It matters because of N:
+A file carrying the expansion carries **N redundant copies of every loop**,
+plus literal zero padding for the alignment. Over SysEx that is transmission
+time for bytes holding no information, and the whole point of the format is to
+describe a sound. The file says what the sample IS - one loop body, true
+lengths, a tail. The loader lays it out for the hardware it is actually
+running on.
 
-- **If the FILE carries the expansion** - written by `mkbank.py` and
-  InsDesigner - then N is fixed when the bank is built. Every target plays the
-  same bytes, the release is whatever the author heard when they built it, and
-  there is nothing further to decide.
-- **If the on-target loader expands** as it writes into attic, N follows that
-  target's `SIZ_SND_CHUNK`, which is about to become a build knob. The same
-  `.mma` would then release differently on differently configured builds -
-  not incorrect, but *non-deterministic*, which is worse because it cannot be
-  heard as a bug in any single build.
+The case for the file was determinism: expand on target and N follows that
+build's `SIZ_SND_CHUNK`, so the same `.mma` reaches its tail after a different
+number of loop passes on a differently configured build. That is real but it
+is small - N identical passes is a longer sustain before the same release, not
+a different sound - and it does not justify inflating every bank on the wire
+to avoid it.
 
-**The file should carry it.** The tools already know every sample's loop
-points, they are not under a real-time constraint, and it makes the bank a
-description of a sound rather than a description that a loader finishes. The
-loaders keep the alignment they need for the DMA and stop being responsible
-for what the sample sounds like.
+### Where it hooks, and it is already most of the way there
 
-That also removes the wire format field this looked like it needed. Nothing
-here has to be reserved before 1.00.00 after all - only the bank select
-questions below do.
+`ptrBenitoPBDat32` is the attic write cursor. The first page 1 record for a
+sample seats `psmp` from it; `@valsapp` grows `ssiz` for each continuation,
+because the data is contiguous with what came before; `@valsadv` walks the
+cursor on by the record size. So benito already knows every sample's base, its
+accumulated length, and where it ended.
 
-The test still wants writing before the code: a sample with a short loop
-**and** a tail, played looped and played suppressed, before and after
-expansion. Looped must be identical across all four; suppressed must reach
-the tail and stop rather than running on.
+That is the hook. **When a sample concludes**, before the next one starts
+writing:
 
-An author who does not want N passes before their release has a simple out -
-that sample does not get expanded. It is a property of the file, so it is
-their choice at build time and they can hear it.
+- align the cursor up to the next `SIZ_SND_CHUNK` boundary, and
+- unroll a short loop in place - copy the loop body forward until it fills a
+  chunk, move the tail after the last copy, and multiply `llen` to match.
+
+Both are attic to attic and both are DMA work, and both happen **once per
+sample** rather than once per page.
+
+**Fire it per sample, not at DEVICE END.** Finalising each sample as the next
+one begins keeps the allocation forward-only, with nothing ever relocated. A
+single pass at the end would have to push every later sample along as each
+earlier one grew, which is a compaction rather than a bump.
+
+That needs one piece of state - the sample index currently being written - and
+one trigger: a page 1 record whose index differs from it, or the end of the
+transaction. Nothing else changes.
+
+The test wants writing before the code: a sample with a short loop **and** a
+tail, played looped and played suppressed, with the unroll on and off. Looped
+must be identical in all four cases; suppressed must reach the tail and stop
+rather than running on.
 
 ## The load routines
 
@@ -353,12 +365,16 @@ a **page** number, so an FM type at `$30` spread over several pages fits
 without a format change. The device map's class nibble already has a value for
 it, so an OPL channel is just another entry in the same table.
 
-## Unconfirmed: the InsDesigner drum map
+## Known issue: the InsDesigner drum map
+
+**Not actionable until it recurs**, and here so that it is recognised rather
+than rediscovered.
 
 Entries were being lost from a large drum map. Three causes of silent
-duplicate collapse were found and fixed (`df872de`), but M3wP could not tell
+duplicate collapse were found and fixed (`df872de`), but it could not be told
 afterwards whether the original symptom was one of them - the map reloaded
-correctly, so there was nothing left to reproduce against.
+correctly, so there was nothing left to reproduce against. There may still be
+an inconsistency to report.
 
 **Two things make the next occurrence conclusive rather than another
 hypothesis:**
