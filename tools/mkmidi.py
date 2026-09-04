@@ -496,8 +496,138 @@ def tempo1():
     return s
 
 
+def env1():
+    """CC 72, 73 and 75 - release, attack and decay on a SID channel.
+
+    These SET the patch's value rather than scaling it, and they take
+    effect at the NEXT note on rather than under a sounding voice.  Both
+    of those are decisions rather than accidents, so both are tested.
+
+    Every part is the same four notes on channel 0 through one patch, so
+    anything that changes is the controller and nothing else.
+
+        0   the patch as designed - the reference
+        1   CC 73 attack, 0/40/80/127 set BEFORE each note.  Instant,
+            then an increasingly slow swell.
+        2   CC 75 decay, the same four.  Wants a patch whose sustain is
+            below its peak or there is nothing to hear.
+        3   CC 72 release, the same four, on short notes with gaps so
+            the tail is what you are listening to.
+        4   the proof it does NOT follow a sounding note: a long note
+            started with a fast attack, with CC 73 and CC 75 slammed to
+            127 in the middle of it.  Nothing should happen.  The note
+            after it is slow, which is the same controllers taking
+            effect the only place they are meant to.
+        5   CC 121, then part 0's first note again.  It should sound
+            exactly as it did in part 0.
+
+    Parts 1 to 3 each open with CC 121 so they do not inherit the part
+    before them.
+    """
+    s = Score()
+    s.tempo(120)
+    s.prog(0, 0, 0)
+
+    keys = [48, 52, 55, 60]
+    vals = [0, 40, 80, 127]
+
+    #	0 - the reference.  Nothing is sent at all.
+    for i, k in enumerate(keys):
+        s.note(i * BAR, 0, k, HALF)
+
+    #	1, 2, 3 - one controller each, always set BEFORE the note
+    for part, num in enumerate((73, 75, 72)):
+        t = BAR * 4 * (part + 1)
+        #	A beat early, so it cannot land after the controller set
+        #	for this part's FIRST note, which sits at at - 1
+        s.cc(t - BEAT, 0, 121, 0)
+
+        for i, (k, v) in enumerate(zip(keys, vals)):
+            at = t + i * BAR
+            s.cc(at - 1, 0, num, v)
+            s.note(at, 0, k, BEAT if num == 72 else HALF)
+
+    #	4 - a sounding note must not follow the controller
+    t = BAR * 16
+    s.cc(t, 0, 121, 0)
+    s.cc(t, 0, 73, 0)
+    s.note(t + 1, 0, 48, BAR * 2)
+
+    s.cc(t + BAR, 0, 73, 127)
+    s.cc(t + BAR, 0, 75, 127)
+
+    #	and the next note on, which does
+    s.note(t + BAR * 2 + BEAT, 0, 48, BAR)
+
+    #	5 - CC 121 hands the patch back
+    t = BAR * 20
+    s.cc(t, 0, 121, 0)
+    s.note(t + BEAT, 0, keys[0], HALF)
+
+    return s
+
+
+def svol1():
+    """CC 7 on a SID channel - master volume, and that it is CHIP state.
+
+    Channels 0 and 1 sit on two voices of the SAME SID.  Channel 2 is on
+    a different chip and is the control.
+
+        0   channel 0 alone, CC 7 swept down and back up under one held
+            note.  It follows immediately in BOTH directions, which is
+            what separates it from expression - expression can only pull
+            a sounding note down.
+        1   channels 0 and 1 both holding, sweep channel 0 only.  BOTH
+            move, because they share a chip.  That is the documented
+            consequence of the design and not a fault.
+        2   channels 0 and 2 both holding, on different chips, sweep
+            channel 0 only.  Channel 2 must NOT move.
+        3   CC 7 of 0 on channel 0 silences its whole chip - channels 0
+            and 1 together - while channel 2 plays on.
+
+    Before this CC 7 did nothing whatever on a SID channel, so part 0
+    failing entirely is the old behaviour rather than a subtle one.
+    """
+    s = Score()
+    s.tempo(120)
+
+    for ch in (0, 1, 2):
+        s.prog(0, ch, 0)
+
+    #	0 - one voice, down and back up under a held note
+    s.note(0, 0, 48, BAR * 2)
+    s.ccramp(0, BAR, 0, 7, 127, 0)
+    s.ccramp(BAR, BAR, 0, 7, 0, 127)
+
+    #	1 - two channels on one chip
+    t = BAR * 3
+    s.note(t, 0, 48, BAR * 2)
+    s.note(t, 1, 55, BAR * 2)
+    s.ccramp(t, BAR, 0, 7, 127, 0)
+    s.ccramp(t + BAR, BAR, 0, 7, 0, 127)
+
+    #	2 - two channels on two chips
+    t = BAR * 6
+    s.note(t, 0, 48, BAR * 2)
+    s.note(t, 2, 55, BAR * 2)
+    s.ccramp(t, BAR, 0, 7, 127, 0)
+    s.ccramp(t + BAR, BAR, 0, 7, 0, 127)
+
+    #	3 - zero silences the chip, not the channel
+    t = BAR * 9
+    s.cc(t, 0, 7, 0)
+    s.note(t + 1, 0, 48, BAR)
+    s.note(t + 1, 1, 55, BAR)
+    s.note(t + 1, 2, 60, BAR)
+
+    s.cc(t + BAR + BEAT, 0, 7, 127)
+
+    return s
+
+
 TESTS = {'ring1': ring1, 'sync1': sync1, 'sync2': sync2, 'demo1': demo1,
-         'wave1': wave1, 'pulse1': pulse1, 'tempo1': tempo1}
+         'wave1': wave1, 'pulse1': pulse1, 'tempo1': tempo1,
+         'env1': env1, 'svol1': svol1}
 
 
 def main():

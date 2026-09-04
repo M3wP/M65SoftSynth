@@ -824,6 +824,32 @@ valBenPedal0:
 	.byte		$00
 	.endrepeat
 
+;CC 72, 73 and 75 - release, attack and decay, per MIDI channel and SID
+;voices only.  A sample voice has no envelope to shape.
+;
+;These SET the patch's value rather than scaling it, which is the
+;opposite of expression and deliberate: a value the channel was told is
+;the value it gets.  $FF means the channel has never been told, so the
+;patch's own value stands - any other default would override every
+;existing patch's envelope from its first note.
+;
+;Held already scaled to the SID's four bits, so note on is a compare and
+;a store per field.
+valBenAtk0:
+	.repeat	VAL_BEN_NUMMCHN
+	.byte		$FF
+	.endrepeat
+
+valBenDcy0:
+	.repeat	VAL_BEN_NUMMCHN
+	.byte		$FF
+	.endrepeat
+
+valBenRel0:
+	.repeat	VAL_BEN_NUMMCHN
+	.byte		$FF
+	.endrepeat
+
 ;Mod wheel depth, pre-scaled by VAL_BEN_MODFAC.  Per MIDI channel and
 ;not per voice: the wheel belongs to the channel, and under POLY one
 ;channel will be driving several voices from this one value.
@@ -2244,9 +2270,41 @@ _benitoCCChange:
 
 @tstfmod:
 		CMP	#$46
-		BNE	@exit
+		BNE	@tstvol
 
 		JMP	_benitoFMode
+
+;	CC 7 is master volume and CC 72, 73 and 75 the envelope.  All
+;	four are SID only by construction - a DAC channel never reaches
+;	this chain - which is right for the envelope, because a sample
+;	voice has none: its note off stops the voice outright and there
+;	is no release phase to shape.
+;
+;	The opcodes run unbroken with the filter's: $46 mode, $47
+;	resonance, $48 release, $49 attack, $4A cutoff, $4B decay.
+@tstvol:
+		CMP	#$07
+		BNE	@tstrel
+
+		JMP	_benitoSVol
+
+@tstrel:
+		CMP	#$48
+		BNE	@tstatk
+
+		JMP	_benitoSRel
+
+@tstatk:
+		CMP	#$49
+		BNE	@tstdcy
+
+		JMP	_benitoSAtk
+
+@tstdcy:
+		CMP	#$4B
+		BNE	@exit
+
+		JMP	_benitoSDcy
 
 @exit:
 		RTS
@@ -3963,6 +4021,36 @@ _benitoNoteOn:
 		LDA	valBenVBfqH0, X
 		STA	recBenSIDG + BEN_SIDC_GHOST::freq + 1
 
+;	CC 72, 73 and 75 replace the patch's envelope times outright.
+;	$FF means the channel was never told, so the patch stands and an
+;	untouched bank sounds exactly as it did.
+;
+;	This sits before the sustain is seated and packed, which is what
+;	lets a new release reach both $D406 and valBenVCsr0.
+		LDY	valBenCurCh
+
+		LDA	valBenAtk0, Y
+		CMP	#$FF
+		BEQ	@noatk0
+
+		STA	recBenSIDG + BEN_SIDC_GHOST::atk
+
+@noatk0:
+		LDA	valBenDcy0, Y
+		CMP	#$FF
+		BEQ	@nodcy0
+
+		STA	recBenSIDG + BEN_SIDC_GHOST::dcy
+
+@nodcy0:
+		LDA	valBenRel0, Y
+		CMP	#$FF
+		BEQ	@norel0
+
+		STA	recBenSIDG + BEN_SIDC_GHOST::rel
+
+@norel0:
+
 ;	Velocity seats the sustain.  SID sustain is a ceiling the note can
 ;	never rise above once it is gated, so velocity scales the patch's
 ;	own value DOWN rather than replacing it - that way the patch still
@@ -4333,6 +4421,15 @@ _benitoResetCtrl:
 		STA	valBenRPNM0, X
 		STA	valBenRPNL0, X
 
+;	The envelope controllers go back to "never told", which puts the
+;	patch's own attack, decay and release back.  Channel volume is
+;	not reset - the spec excludes it, and on a SID it is chip state
+;	that another channel may be relying on.
+		LDA	#$FF
+		STA	valBenAtk0, X
+		STA	valBenDcy0, X
+		STA	valBenRel0, X
+
 		JSR	_benitoPedalUp
 
 		TXA
@@ -4355,6 +4452,111 @@ _benitoResetCtrl:
 		JSR	_benitoModCheck
 
 		JSR	_benitoPBUpdate
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoSVol:
+;-----------------------------------------------------------
+;	CC 7 on a SID channel.  Master volume is the low nibble of
+;	$D418, which is CHIP state and not channel state - the three
+;	voices of a SID share one level, so two channels on the same
+;	chip move each other and a value of zero silences all three.
+;
+;	That is the same hardware showing through that the filter
+;	already has, and it was chosen rather than overlooked.  Folding
+;	volume into the sustain beside velocity and expression would
+;	have been properly per channel, but would have inherited the
+;	sustain ratchet - a fader pushed up would do nothing until the
+;	next note.  A volume that only goes down is worse than one that
+;	occasionally takes a neighbour with it.
+;
+;	_benitoFBase gives the chip the MAP puts this channel on rather
+;	than whichever voice a POLY channel happens to be using, so
+;	volume and filter can never disagree about which chip they are
+;	addressing.
+
+		JSR	_benitoFBase
+		BCS	@exit
+
+		LDA	valBenBuf0 + 2
+		LSR
+		LSR
+		LSR
+		STA	valBenTmp0
+
+;	The mode nibble is the other half of the same register and the
+;	SID cannot be read back, so it has to come from the shadow
+		LDA	valBenFMod0, X
+		AND	#$F0
+		ORA	valBenTmp0
+		STA	valBenFMod0, X
+
+		LDY	#$03
+		STA	(ptrBenitoB32), Y
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoSAtk:
+;-----------------------------------------------------------
+;	CC 73, attack.  Scaled to the SID's four bits here, so note on
+;	is a compare and a store.  See valBenAtk0 for why these set
+;	rather than scale, and why $FF is the resting value.
+;
+;	Effect is at the next note on.  Rewriting $D405 under a
+;	sounding voice was left out on purpose: the SID uses attack and
+;	decay only while it is in those phases, so a live rewrite is
+;	audible for a few milliseconds at the start of a note and
+;	silent for the rest - a per voice shadow and a walk bought for
+;	very little.
+
+		LDY	valBenCurCh
+		LDA	valBenBuf0 + 2
+		LSR
+		LSR
+		LSR
+		STA	valBenAtk0, Y
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoSDcy:
+;-----------------------------------------------------------
+;	CC 75, decay.  See _benitoSAtk.
+
+		LDY	valBenCurCh
+		LDA	valBenBuf0 + 2
+		LSR
+		LSR
+		LSR
+		STA	valBenDcy0, Y
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoSRel:
+;-----------------------------------------------------------
+;	CC 72, release.  See _benitoSAtk.
+;
+;	Release costs nothing beyond the store, because of where the
+;	note on override sits.  The ghost's rel is read twice and both
+;	times after it: once into $D406, and once into valBenVCsr0 by
+;	the pack that exists so expression can rewrite the sustain
+;	nibble later without the ghost.  So a new release reaches the
+;	chip AND survives any later CC 11.
+
+		LDY	valBenCurCh
+		LDA	valBenBuf0 + 2
+		LSR
+		LSR
+		LSR
+		STA	valBenRel0, Y
 
 		RTS
 

@@ -43,3 +43,9 @@ __pycache__/
 # enough - a git add -A would have swept these in.
 /test/children/
 /test/huge1/
+
+# The cover versions, moved under one parent.  Copyright material
+# used only to drive the synth during development.  This is the live
+# rule now - the per-title ones above were left inert by the move,
+# and are kept only in case anything is ever moved back out.
+/test/_covers/

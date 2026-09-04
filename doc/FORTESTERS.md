@@ -147,12 +147,13 @@ channel numbers.
 |---|---|
 | 1 | vibrato depth |
 | 6 | data entry — RPN 0 only, pitch bend range |
-| 7 | channel volume |
+| 7 | channel volume — on a SID this is the **chip's** master volume, see below |
 | 10 | pan — **sample channels only**, SID panning is not built yet |
 | 11 | expression |
 | 64 | sustain pedal |
 | 70 | filter mode and routing: 0 off, 1 low, 2 band, 4 high, 5 notch |
 | 71 | filter resonance |
+| 72, 73, 75 | release, attack and decay — **SID channels only** |
 | 74 *or* 16 | filter cutoff, coarse |
 | 48 | filter cutoff, fine — the LSB partner of CC 16 |
 | 120 | all sound off — takes notes the pedal is holding |
@@ -166,6 +167,33 @@ it should sound at full velocity.
 one mode for all three voices of a SID. Two channels sharing a chip share its
 filter and the last write wins — that is the hardware showing through rather
 than being hidden. CC 70 routes only the voices of the channel that sent it.
+
+**So is master volume.** CC 7 on a SID channel sets the low nibble of `$D418`,
+which is one level for the whole chip. Move it on one channel and the other two
+voices of that SID move with it, and CC 7 of 0 silences all three. Same trade as
+the filter. On a sample channel CC 7 is genuinely per channel and unchanged.
+
+Before this it did nothing at all on a SID channel, and the row above said
+otherwise — that was the doc's fault, not yours.
+
+**The envelope controllers set, they do not scale.** CC 72, 73 and 75 replace
+the patch's release, attack and decay outright, unlike expression which scales.
+Until a channel is sent one the patch's own value stands, so an untouched bank
+sounds exactly as it always did. They take effect on the **next note**: one
+already sounding keeps the envelope it started with. CC 121 puts them back to
+the patch.
+
+`env1` walks all three, one per part, with the value always set *before* the
+note it belongs to. Its part 4 is the one worth listening to: a long note is
+started with a fast attack and then has CC 73 and CC 75 slammed to 127 in the
+middle of it. **Nothing should happen.** The note straight after it is slow,
+which is the same controllers taking effect the only place they are meant to.
+
+`svol1` puts channels 0 and 1 on two voices of the *same* SID and channel 2 on
+a different chip. Sweeping CC 7 on channel 0 moves channel 1 with it and leaves
+channel 2 alone — that is the chip-state behaviour above, shown rather than
+described. Its part 0 is also the regression test for the original fault: before
+this, CC 7 on a SID channel did nothing whatever.
 
 
 ## Ring modulation and hard sync
@@ -364,6 +392,8 @@ Said plainly, because you will find these anyway:
 | `wide1` | crowding — five voices and a sixth note that steals |
 | `bend1`, `bend2`, `mod1`, `mod2` | pitch bend, bend range, vibrato |
 | `expr1`–`3` | expression |
+| `env1` | CC 72, 73, 75 — and that they do **not** follow a sounding note |
+| `svol1` | CC 7 on a SID — master volume, and that it is chip state |
 | `pan1`, `panvol1`, `alloff1` | pan, volume, the channel mode messages |
 | `ring1`, `sync1`, `sync2` | ring mod, hard sync, sync with filter sweeps |
 | `wave1` | the wave table Delay command at four speeds |

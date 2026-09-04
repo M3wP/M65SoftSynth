@@ -857,6 +857,58 @@ Velocity divides the same way and for the same reason. The SID seats it into
 the sustain at note on and cannot revisit it; the DAC simply keeps it per
 voice in `valBenDVel0` and folds it into every level it computes.
 
+## The envelope controllers, CC 72, 73 and 75
+
+Attack, decay and release, per MIDI channel, on the SID voices only - a sample
+voice has no envelope to shape, since its note off stops it outright.
+
+They **set** rather than scale, which is the opposite of expression and was a
+deliberate choice: a value the channel was told is the value it gets. That
+leaves the question of what a channel never told should do, and the answer is a
+`$FF` sentinel in `valBenAtk0`, `valBenDcy0` and `valBenRel0`. Any other default
+would override every existing patch's envelope from its first note; `$FF` means
+the patch's own value stands, so an untouched bank sounds exactly as it did.
+
+The controller is scaled to the SID's four bits where it arrives - `>> 3`, so
+127 gives 15 - which leaves note on a compare and a store per field.
+
+Effect is at the **next note on**. Rewriting `$D405` under a sounding voice is
+possible and was left out on purpose: the SID uses attack and decay only while
+it is in those phases, so a live rewrite is audible for a few milliseconds at
+the start of a note and silent for the rest of it. That is a per-voice shadow
+and a walk bought for very little.
+
+The override sits immediately before velocity seats the sustain, and that
+placement is what makes release free. The ghost's `rel` is read twice and both
+times after it: once into `$D406`, and once into `valBenVCsr0` by the pack that
+exists so expression can rewrite the sustain nibble later without the ghost.
+Overriding before both means a new release reaches the chip *and* survives any
+later CC 11.
+
+`_benitoRstCtl` puts all three back to `$FF`, so CC 121 returns the patch's own
+envelope.
+
+## Volume on a SID is chip state
+
+CC 7 did nothing at all on a SID channel until now. It was handled only in the
+DAC branch of `_benitoCCChange`, while the tester documentation listed it with
+no caveat - so it reached a tester as a bug rather than as a known gap.
+
+It now writes the low nibble of `$D418` through the `valBenFMod0` shadow, the
+same shadow `_benitoFMode` already preserves the other half of, and which
+`_benitoInitSIDs` seeds to `$0F`. That makes it **master volume for the whole
+chip**: three voices share one level, two channels on the same SID move each
+other, and CC 7 of 0 silences all three.
+
+That is the same trade the filter makes, and it was chosen rather than
+overlooked. The alternative - folding volume into the sustain beside velocity
+and expression - would have been properly per channel but would have inherited
+the sustain ratchet, so a fader pushed up would do nothing until the next note.
+A volume control that only goes down is worse than one that occasionally takes
+a neighbour with it.
+
+On the four sample channels CC 7 is unchanged and genuinely per channel.
+
 ## Channel mode messages
 
 Per channel, as the MIDI spec has them - a sequencer emits them on every
