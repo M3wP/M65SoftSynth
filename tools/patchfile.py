@@ -44,10 +44,9 @@ import os
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Anything not listed is CRLF, because the assembly is and that is most of it.
-# Pre-existing and deliberately left alone: doc/PLAN.md has mixed endings
-# and tools/bendcheck.py is CRLF while the other scripts are LF.  Both were
-# that way before any of this; normalising them would bury a real diff in
-# whitespace.
+# Nothing is currently mixed.  .gitignore is, and is edited by hand for that
+# reason - it is not routed through here at all.  tools/bendcheck.py is CRLF
+# while the other scripts are LF, which is deliberate and predates this.
 KNOWN_MIXED = set()
 
 LF_FILES = {
@@ -55,6 +54,7 @@ LF_FILES = {
     'doc/DELIA.md',
     'doc/DEVICEMAP.md',
     'doc/FORTESTERS.md',
+    'doc/HISTORY.md',
     'doc/PLAN.md',
 }
 

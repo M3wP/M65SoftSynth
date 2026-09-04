@@ -95,6 +95,44 @@ The last two exist because neither table can be checked any other way without a
 MEGA65 and a packet capture, and both are the kind of thing where a single wrong
 offset still assembles and still sends.
 
+## What Rene is for, and why it is not Delia
+
+Rene began as a game-music player. Its ancestor is the AnotherWorld branch,
+where the Amiga game's simple non-standard MOD routines were extracted and
+converted to MIDI, and the intent has always been **a MEGA65 SMF player that
+other applications embed**.
+
+That sets its requirements, and they are not Delia's:
+
+- **PPQN will be low.** 24 or 48, to keep CPU down. At 24 PPQN and 120bpm
+  `benitoPulse` runs at 48Hz - coarser than the 96Hz quoted elsewhere here.
+- **Sample rates will be low.** 11kHz is the expectation.
+- **Cheap beats smooth.** Grit is where game music goes anyway. Do not add
+  per-tick work to Rene to make something prettier.
+
+This is why the LFO decoupling left Rene exactly as it was while Delia moved to
+a fixed 250Hz modulation clock. That is not a compromise in Rene, it is the
+requirement.
+
+**It also reframes what `sandy` is for.** Large samples are the visible half.
+The other half is the **chip memory footprint**: streaming from attic means a
+game embedding this engine does not surrender 256K of main memory to its music.
+That is what makes the engine viable inside an application rather than only as
+a program in its own right.
+
+The obvious follow-up would be to shrink the rings, since a chunk lasts
+**372ms** at 11kHz 8-bit against the 46ms it buys at 44.1kHz 16-bit - eight
+times more headroom than anyone needs, holding 32K of bank 1.
+
+**Already measured, and the answer is no.** `$400` halves were tried and work,
+but above about 11kHz the extra DMA jobs cost more time than the memory is
+worth. `$1000` is the sweet spot and stays the default, because with these
+transfers **the cost is the job count, not the bytes** - the DMA streamlines
+sequential fetches, so halving the chunk does not halve the work, it roughly
+doubles the setups. Making `SIZ_SND_CHUNK` a build constant is still worth
+doing for an embedder who knows they will never exceed 11kHz and wants the 24K
+back. It is a knob, not a default.
+
 ## Architecture
 
 Rene plays a **format-0 Standard MIDI File** with an extra `M65B` chunk appended
