@@ -22,11 +22,31 @@ believed rather than known.
 | `test/env1`, `test/svol1` | the controllers themselves are verified; these fixtures are not |
 | `EDIT BEGIN`, and the `.mid` load route | never exercised on hardware |
 
-## 1. The remaining controllers
+## Order
+
+Stated once here rather than as numbers on the headings, which is where the
+last two reorderings had to be applied eight times.
+
+1. **Bank layout** - the chunk alignment, and the loop record's true length
+   field. **Format first, because content is about to be authored against
+   it**, and a format that changes afterwards means rebuilding every bank
+   built in the meantime.
+2. **The remaining controllers** - legato, then portamento, then loop
+   suppression. Suppression needs nothing from the expansion below: with no
+   expansion a suppressed loop plays once and reaches its tail, which is the
+   answer it should give anyway.
+3. **Rene's build knobs**, then the loaders, then the panels.
+4. **Loop expansion**, whenever. It is an optimisation and nothing waits on
+   it - only on the record field being reserved for it.
+
+The split in 1 and 4 is the point. The bytes have to be claimed before
+anything else claims them; the code that uses them does not.
+
+## The remaining controllers
 
 Three, and the order matters because the second depends on the first.
 
-### 1a. Legato, CC 68
+### Legato, CC 68
 
 A note on arriving at a channel that is already sounding **changes the pitch
 instead of retriggering**. CC 68 is the Legato Footswitch and is in the spec
@@ -44,7 +64,7 @@ channel change pitch without retriggering, which is the same effect driven
 from the MIDI file instead of an effect column. There is no arpeggio feature
 to build.
 
-### 1b. Portamento, CC 5 and CC 65
+### Portamento, CC 5 and CC 65
 
 There is no portamento anywhere - for SID either, not just the sample
 channels. Both ends need the same three things: a target pitch, a current
@@ -71,7 +91,7 @@ playing - that is what MIDI mono mode does. With legato built, portamento's
 rule is already defined: glide when the note is legato, jump when it is not.
 Built first, that rule is a guess to be revisited.
 
-### 1c. Loop suppression, CC 80
+### Loop suppression, CC 80
 
 From the ProTracker gap analysis: the one MOD effect worth having that we do
 not, once arpeggio turns out to be legato.
@@ -83,8 +103,18 @@ already established general purpose controllers for device specific things
 when CC 16 became filter cutoff.
 
 **Name it suppression, not "loop on/off", because it only goes one way.** It
-turns a looping patch into a one shot. It cannot invent loop points a patch
-does not define, and calling it a toggle would promise that it could.
+cannot invent loop points a patch does not define, and calling it a toggle
+would promise that it could.
+
+**It is a release control, not just a one shot switch.** A sample can carry
+data after its loop, and in normal looping playback that tail is **never
+heard** - the loop runs until something stops it and playback never reaches
+the end. Suppressing the loop is the only way to hear it, so one sample can
+hold two endings and a controller chooses between them.
+
+That is worth more than the tracker effect it came from, and it is what makes
+the collision under **Bank layout** worth resolving rather than working
+around.
 
 ### Not doing: set sample position, ProTracker 9xx
 
@@ -119,7 +149,7 @@ note.
 The two fixed-time rows are settled and built. Portamento is the row still to
 do, and its placement in this table is the decision above.
 
-## 2. Rene should be configurable
+## Rene should be configurable
 
 If applications are to embed Rene, they need to trim what they do not use.
 There are five build switches today - `DEF_RENE_USEMINI`, `DEF_RENE_IRQDBG`,
@@ -143,7 +173,7 @@ None of it is hard - it is `.if` around things that are already separate
 modules. The value is that it makes "use the engine in an application" a
 supported thing rather than a fork.
 
-## 3. Staging layout - alignment and loop expansion
+## Bank layout - alignment, and the loop record
 
 Two changes that belong together: both decide where a sample sits in the
 staging area, and **both are the loaders' job** - `felicity` for the disk route
@@ -180,11 +210,70 @@ expand - a bank built by an older tool, or one whose loop has data after it -
 and it was model-checked byte for byte against the ideal stream for lengths 1
 to 599. Expansion makes it rare, not unnecessary.
 
-## 4. The load routines
+### Expansion, the tail, and where the unrolling happens
+
+Expansion repeats the loop body and multiplies `llen` to match. That is
+inaudible *while looping*, which is the argument the optimisation rests on -
+a loop is a loop however many copies are kept. Suppress the loop and playback
+runs straight through, so an expanded sample reaches its tail after **N**
+passes where an unexpanded one takes one.
+
+**Two decisions settle almost all of that:**
+
+- **The tail goes after the LAST unroll copy.** Playing through then reaches
+  it naturally, with no second loop length field, no source cursor jump and no
+  discontiguous read. The copies are identical, so N passes before the tail is
+  a longer sustain and not a wrong one.
+- **The control applies at the next note on only.** Same shape as the envelope
+  controllers, and for the same reason: nothing has to re-prime a running
+  ring, and a controller that arrives late lands on the following note instead
+  of glitching the current one.
+
+### The question underneath: who does the unrolling?
+
+**This is the decision to make, and the section above currently answers it
+both ways.** It says the alignment and the expansion are "the loaders' job -
+`felicity` for the disk route and `scott` for SysEx", and it also says a bank
+"does not have to know the target's chunk size" because it is aligned and
+expanded to the largest chunk any configuration uses. Those describe
+different machines doing the work.
+
+It matters because of N:
+
+- **If the FILE carries the expansion** - written by `mkbank.py` and
+  InsDesigner - then N is fixed when the bank is built. Every target plays the
+  same bytes, the release is whatever the author heard when they built it, and
+  there is nothing further to decide.
+- **If the on-target loader expands** as it writes into attic, N follows that
+  target's `SIZ_SND_CHUNK`, which is about to become a build knob. The same
+  `.mma` would then release differently on differently configured builds -
+  not incorrect, but *non-deterministic*, which is worse because it cannot be
+  heard as a bug in any single build.
+
+**The file should carry it.** The tools already know every sample's loop
+points, they are not under a real-time constraint, and it makes the bank a
+description of a sound rather than a description that a loader finishes. The
+loaders keep the alignment they need for the DMA and stop being responsible
+for what the sample sounds like.
+
+That also removes the wire format field this looked like it needed. Nothing
+here has to be reserved before 1.00.00 after all - only the bank select
+questions below do.
+
+The test still wants writing before the code: a sample with a short loop
+**and** a tail, played looped and played suppressed, before and after
+expansion. Looped must be identical across all four; suppressed must reach
+the tail and stop rather than running on.
+
+An author who does not want N passes before their release has a simple out -
+that sample does not get expanded. It is a property of the file, so it is
+their choice at build time and they can hear it.
+
+## The load routines
 
 **Bound on buffer size, and do small loop unrolling.** Both currently absent.
 
-## 5. Block the disk loader's writes into attic
+## Block the disk loader's writes into attic
 
 `felicity` reads a byte from the card and writes it through a 32-bit indirect,
 one at a time, and attic is slower than main memory. 317KB of that is the
@@ -193,7 +282,7 @@ longest load this has ever done.
 Buffering and DMAing the block - the way `sandy` already moves 4K at a time -
 is the fix **if it proves slow enough to matter**. Measure before writing it.
 
-## 6. `sandyShow` is dead code
+## `sandyShow` is dead code
 
 The routine survives; nothing calls it. Remove it, or make it a proper panel.
 
@@ -201,7 +290,7 @@ If it becomes a panel, CTL can return as a column - `$D720` reads back after
 all, so the reason it was dropped was false. RAT keeps its place on its own
 merits rather than because CTL was useless.
 
-## 7. Delia - a live channel page, F5
+## Delia - a live channel page, F5
 
 Channel patch, trigger and expression levels, on a second page.
 
@@ -214,7 +303,7 @@ The MODE column is a free choice - `flgSndWhole0` answers "is a whole resident
 sample in this ring", `$D720` bit 7 answers "is the DMA enabled right now", and
 both work. Which is wanted depends on what the panel is for.
 
-## 8. Delia - headless mode, F7
+## Delia - headless mode, F7
 
 Turn the status display off. **Only the DRAWING goes:** the millisecond tick
 has to keep running whatever happens, because the AppleMIDI session clock is
