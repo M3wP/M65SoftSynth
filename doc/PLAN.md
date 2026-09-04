@@ -26,11 +26,8 @@ believed rather than known.
 Stated once here rather than as numbers on the headings, which is where the
 last two reorderings had to be applied eight times.
 
-1. **Bank layout** - the chunk alignment and the loop unroll, both in the
-   LOADER, hooked to the point where a sample concludes. Nothing in the wire
-   format changes, so this is not blocking content the way it looked like it
-   would be - but it decides how every sample sits in attic, so it still wants
-   doing before much is built on top of it.
+1. ~~**Chunk alignment**~~ - DONE, and measured on hardware rather than
+   heard. What is left of the old item 1 is the loop unroll, which is item 4.
 2. **The remaining controllers** - legato, then portamento, then loop
    suppression. Suppression needs nothing from the expansion below: with no
    expansion a suppressed loop plays once and reaches its tail, which is the
@@ -39,8 +36,8 @@ last two reorderings had to be applied eight times.
 4. **Loop expansion**, whenever. It is an optimisation and nothing waits on
    it - only on the record field being reserved for it.
 
-The split in 1 and 4 is the point. The bytes have to be claimed before
-anything else claims them; the code that uses them does not.
+Nothing in the wire format changes for any of this, which is what stopped
+the alignment blocking content the way it first looked like it would.
 
 ## The remaining controllers
 
@@ -115,6 +112,70 @@ hold two endings and a controller chooses between them.
 That is worth more than the tracker effect it came from, and it is what makes
 the collision under **Bank layout** worth resolving rather than working
 around.
+
+#### How it reaches a running note
+
+**Clearing `flgSndLoop0` is not enough, and on its own it does the opposite of
+what is wanted.** `_sandyTakeParams` seeds `valSndRem0` with `lstrt + llen` -
+the first run ends at the **loop end**, not at the end of the sample - and
+`_sandyRewind` reseeds it from `valSndLpLen0` on every pass after that. So the
+source runs out at the loop end every time round. With the flag set the refill
+rewinds; with it clear the refill falls into `@silence0`, pads the half with
+silence and arranges for the channel to stop. Clear the flag mid note and the
+note does not release through its tail, it **stops early**.
+
+Suppression is therefore two writes, not one:
+
+- clear `flgSndLoop0, X`, and
+- reseed `valSndRem0` to `end - src`, so the run carries on past the loop end
+  to the end of the sample.
+
+That wants one piece of per channel state sandy does not keep - the sample's
+end address, four bytes times `VAL_SND_NUMCHAN`, sixteen in total.
+`_sandyTakeParams` already holds `valSndPSrc` and `valSndPLen` and can work it
+out there.
+
+The rest is already safe. The flag is read at `@empty0`, inside a refill, so a
+clear landing between refills is seen by the next one; and `flgSndPure` is
+decided from the flag at the top of a half fill, so the `_sandyDouble`
+replication path cannot be entered on a stale answer.
+
+**It is heard late, and that is inherent.** Up to two halves of
+`SIZ_SND_CHUNK` are already committed when the controller arrives, so the loop
+keeps sounding for that long before the tail starts. At the rates these patches
+use that is a few hundred milliseconds - fine for a release gesture, and the
+reason this is not an effect to sequence tightly against a beat.
+
+**The unrolled case needs no exception after all.** `end - src` reaches the
+tail whether the loop was unrolled or not, because the tail sits after the last
+copy and the alignment padding is outside `len`. The cost is playing out the
+remaining copies first, and that is bounded by the one chunk the expanded
+region fills - smaller than the buffering delay every suppression already
+carries. One rule covering both is worth more than a rule with a case in it,
+and the exception can be reinstated if the unroll turns out to disagree.
+
+#### Where it meets the release envelope - this is the documentation
+
+Note off already starts the DAC volume fade CC 72 sets, with `sandyStop` when
+the gain reaches zero. That fade and this suppression are independent, and a
+tester meets them together:
+
+- **Release short, loop suppressed**: the fade is over before the tail is
+  reached, so the tail is never heard. Not a bug, and it will be reported as
+  one.
+- **Release long enough to cover the buffering delay and the tail**: the tail
+  sounds under the fade, which is the sound the feature exists for.
+
+So the tail is an alternative release **only when CC 72 is long enough to let
+it play**. The two controllers are one gesture in practice and want documenting
+as one.
+
+Worth keeping in mind while building it: CC 80 could also be read as a channel
+**mode** consulted at note off - "this channel's notes release through their
+tail" - which removes the timing race, since the suppression would then happen
+exactly where the fade starts. It is not an alternative to the running note
+behaviour and needs no extra machinery; it is the same two writes triggered
+from note off as well as from the controller.
 
 ### Not doing: set sample position, ProTracker 9xx
 
@@ -224,10 +285,12 @@ passes where an unexpanded one takes one.
   it naturally, with no second loop length field, no source cursor jump and no
   discontiguous read. The copies are identical, so N passes before the tail is
   a longer sustain and not a wrong one.
-- **The control applies at the next note on only.** Same shape as the envelope
-  controllers, and for the same reason: nothing has to re-prime a running
-  ring, and a controller that arrives late lands on the following note instead
-  of glitching the current one.
+- **The control applies to a RUNNING note.** It has to. Applied at note on
+  the note never sustains at all - it plays once through the tail and stops,
+  which is a one shot and not a release. The gesture is "let this note go" and
+  by definition it arrives while the note is sounding. See **Loop suppression**
+  above for the two writes that takes, and for why the unrolled case needs no
+  exception.
 
 ### The unroll is the LOADER's job, not the file's
 
@@ -249,37 +312,43 @@ is small - N identical passes is a longer sustain before the same release, not
 a different sound - and it does not justify inflating every bank on the wire
 to avoid it.
 
-### Where it hooks, and it is already most of the way there
+### Where it hooks - and the alignment half is built
 
-`ptrBenitoPBDat32` is the attic write cursor. The first page 1 record for a
-sample seats `psmp` from it; `@valsapp` grows `ssiz` for each continuation,
-because the data is contiguous with what came before; `@valsadv` walks the
-cursor on by the record size. So benito already knows every sample's base, its
-accumulated length, and where it ended.
+**The loaders write the payload BEFORE they hand the record over.** felicity
+reads the five byte descriptor into `valRenPBB0`, streams the bytes to
+`ptrPatchData` and only then calls `benitoAcceptPBPage`; scott takes
+`valScoBase` from `ptrPatchData` at REC OPEN and the body arrives after that.
+So benito cannot bump the cursor when it sees a record - the bytes are already
+down, and moving them would mean copying them again.
 
-That is the hook. **When a sample concludes**, before the next one starts
-writing:
+It has to be **asked first**, which is what `benitoAlignPBPage` is for. It
+reads the descriptor, answers "put them here instead", and writes no state, so
+asking twice - or aligning a record that is then refused - gives the same
+answer both times. A loader that never asks behaves exactly as it did.
 
-- align the cursor up to the next `SIZ_SND_CHUNK` boundary, and
-- unroll a short loop in place - copy the loop body forward until it fills a
-  chunk, move the tail after the last copy, and multiply `llen` to match.
+It moves a record only when the type is `$20`, the page is `$01` and the
+masked index differs from `valBenLastSmp` - deliberately the same test
+`benitoAcceptPBPage` makes, so a record this calls new is exactly a record
+that seats `psmp`. **Continuations must not move**: their bytes sit straight
+after the ones before, and a gap there gets played.
 
-Both are attic to attic and both are DMA work, and both happen **once per
-sample** rather than once per page.
+`SIZ_SND_CHUNK` moved from sandy to austin, beside the staging base it is an
+alignment within, because benito is included first.
 
-**Fire it per sample, not at DEVICE END.** Finalising each sample as the next
-one begins keeps the allocation forward-only, with nothing ever relocated. A
-single pass at the end would have to push every later sample along as each
-earlier one grew, which is a compaction rather than a bump.
-
-That needs one piece of state - the sample index currently being written - and
-one trigger: a page 1 record whose index differs from it, or the end of the
-transaction. Nothing else changes.
+**The unroll is still to do, and it hooks differently.** It needs a sample's
+completed `ssiz`, which is not known until the next record arrives - so its
+trigger is a page 1 record whose index differs from the one being written, or
+the end of the transaction, and it fires **per sample rather than at DEVICE
+END** so the allocation stays forward-only with nothing ever relocated. The
+copy itself is attic to attic DMA: loop body forward until it fills a chunk,
+tail after the last copy, `llen` multiplied to match.
 
 The test wants writing before the code: a sample with a short loop **and** a
-tail, played looped and played suppressed, with the unroll on and off. Looped
-must be identical in all four cases; suppressed must reach the tail and stop
-rather than running on.
+tail, with the unroll on and off, played looped, played suppressed from the
+start, and played suppressed **while sounding**. Looped must be identical with
+and without the unroll; both suppressed cases must reach the tail and stop
+rather than running on, and the mid note one must not cut off short - that is
+the failure `valSndRem0` causes if it is left alone.
 
 ## The load routines
 

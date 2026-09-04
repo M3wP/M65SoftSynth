@@ -22,6 +22,25 @@
 ptrPatchData		=	$B0
 ptrPatchTemp		=	$B4
 
+;The last key read from $D610, held rather than acted on.
+;
+;$D610 is read in ONE place - readKeyIn - and a non zero read is
+;STORED here.  Everything that wants a key tests this instead, so
+;anything that can write one byte of memory can type: the serial
+;monitor included, which is what lets a test drive the program
+;with nobody at the keyboard.
+;
+;The address is fixed deliberately.  A variable left wherever the
+;assembler puts it moves with every build, and an address that
+;moves is no use to something poking it from outside.  $98 to $9F
+;is the gap between benito's pointers and nigel's.
+valRenKeyIn			=	$9F
+
+;Exported so it lands in the linker's label file as well.  The
+;address is fixed and will not move, but a harness that reads it
+;out of obj/*.lbl cannot be wrong about it either.
+	.export	valRenKeyIn
+
 ptrScreen			=	$C8
 ptrTemp0			=	$CC
 
@@ -83,6 +102,17 @@ VAL_REN_DEFTEMPO	=	500000
 ;for: the sample is copied down into a ring in bank 1 that the
 ;DMA can reach, and the DMA never learns where it came from.
 VAL_REN_PBNKSTRT	=	$08000000
+
+;Half a sample ring.  Big enough that refills are rare - 64ms
+;at the worst sample rate we support - and small enough that
+;four channels of double buffer still fit in one 64K bank,
+;which they must, because $D727/$D728 is 16 bits.
+;
+;It lives here rather than in sandy because benito aligns every
+;sample in the staging area to it and benito is included first.
+;It is also the one of these that wants to become a build knob,
+;and this is where the knobs will be.
+SIZ_SND_CHUNK		=	$1000
 
 
 	.macro	.defPStr Arg

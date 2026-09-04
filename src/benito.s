@@ -1238,6 +1238,12 @@ valBenVHld0:
 	.endrepeat
 
 
+;Exported so the label file names it.  Nothing in the program
+;needs that - it is for reading the loader's work back from
+;outside: sample N's psmp is at +25N+21 and its ssiz at +25N+17,
+;which is how the chunk alignment gets checked without ears.
+	.export	recBenSPc0
+
 recBenSPc0:
 	.repeat	32 * .sizeof(BEN_SPCH_REF)
 	.byte		$00
@@ -1752,6 +1758,92 @@ benitoClearPB:
 		JSR	_benitoInitPB
 
 		RTS
+
+;The mask that rounds an address DOWN to a chunk boundary,
+;which is the two's complement of the chunk size - the low
+;byte of it is $00 for any chunk of $100 or more, so only
+;this one is worth naming.
+VAL_BEN_CHKMSK1	=	($100 - (SIZ_SND_CHUNK >> 8)) & $FF
+
+;-----------------------------------------------------------
+benitoAlignPBPage:
+;-----------------------------------------------------------
+;	Where should the payload of the record at ptrBenitoPBDes16
+;	actually be written?  ptrBenitoPBDat32 goes in holding where
+;	the loader was going to put it and may come back higher.
+;
+;	This has to be asked BEFORE the bytes are written, and that
+;	is the whole reason it exists as a separate call.  Both
+;	loaders write the payload and then hand the record over, so
+;	by the time benitoAcceptPBPage sees one the bytes are
+;	already down and moving them would mean copying them again.
+;
+;	Only the FIRST data record of a sample moves, and only up to
+;	the next SIZ_SND_CHUNK boundary.  That is what lets sandy
+;	assume every psmp is chunk aligned: 64K is a multiple of the
+;	chunk, so an aligned chunk sized read can never straddle a
+;	bank edge, and what an F018 job does there never has to be
+;	answered.  It says nothing about the read after a loop
+;	rewind, which starts at lpsrc and is aligned to nothing.
+;
+;	A continuation must NOT move.  benitoAcceptPBPage grows ssiz
+;	for one precisely because its bytes sit straight after the
+;	ones before it, and a gap there would be played.
+;
+;	It reads state and writes none, so asking twice for the same
+;	record - or aligning one that is then refused - gives the
+;	same answer both times.  A loader that never asks still
+;	works exactly as it did; nothing yet depends on the
+;	alignment, only benefits from it.
+
+		LDY	#BEN_PBHD_DESC::type
+		LDA	(ptrBenitoPBDes16), Y
+		CMP	#$20
+		BNE	@exit
+
+		LDY	#BEN_PBHD_DESC::page
+		LDA	(ptrBenitoPBDes16), Y
+		CMP	#$01
+		BNE	@exit
+
+;	Same test benitoAcceptPBPage makes, and it must stay the
+;	same one: a record this says is a new sample is a record
+;	that seats psmp, and a record it says continues one is a
+;	record that only grows ssiz.  $FF is "none yet" and no
+;	masked index can be it.
+		LDY	#BEN_PBHD_DESC::index
+		LDA	(ptrBenitoPBDes16), Y
+		AND	#$1F
+		CMP	valBenLastSmp
+		BEQ	@exit
+
+;	Round up: add one less than a chunk, then clear the bits
+;	below it.  The low byte of the sum is thrown away rather
+;	than masked, because the mask there is zero - but its CARRY
+;	is not, which is why the store of $00 sits between the two
+;	adds.  Neither LDA, STA nor AND touches the carry.
+		CLC
+		LDA	ptrBenitoPBDat32
+		ADC	#<(SIZ_SND_CHUNK - 1)
+		LDA	#$00
+		STA	ptrBenitoPBDat32
+
+		LDA	ptrBenitoPBDat32 + 1
+		ADC	#>(SIZ_SND_CHUNK - 1)
+		AND	#VAL_BEN_CHKMSK1
+		STA	ptrBenitoPBDat32 + 1
+
+		LDA	ptrBenitoPBDat32 + 2
+		ADC	#$00
+		STA	ptrBenitoPBDat32 + 2
+
+		LDA	ptrBenitoPBDat32 + 3
+		ADC	#$00
+		STA	ptrBenitoPBDat32 + 3
+
+@exit:
+		RTS
+
 
 ;-----------------------------------------------------------
 benitoAcceptPBPage:

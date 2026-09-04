@@ -872,6 +872,30 @@ _scottOpen:
 		ORA	valScoSize
 		STA	valScoSize
 
+;	REC OPEN carries the whole descriptor and not a byte of the
+;	body has arrived, so this is where the record's address gets
+;	decided.  A sample's first data record starts on a ring
+;	chunk boundary; benito decides which record that is.
+;
+;	Asked before valScoBase is taken and before the bounds
+;	checks below, so the base, the checks and the bytes all
+;	agree on where the record really sits.
+		LDA	valScoType
+		STA	valRenPBB0 + BEN_PBHD_DESC::type
+		LDA	valScoIdx
+		STA	valRenPBB0 + BEN_PBHD_DESC::index
+		LDA	valScoPage
+		STA	valRenPBB0 + BEN_PBHD_DESC::page
+
+		LDA	#<valRenPBB0
+		STA	ptrBenitoPBDes16
+		LDA	#>valRenPBB0
+		STA	ptrBenitoPBDes16 + 1
+
+		__REN_MOV_MEM32_MEM32	ptrBenitoPBDat32, ptrPatchData
+		JSR	benitoAlignPBPage
+		__REN_MOV_MEM32_MEM32	ptrPatchData, ptrBenitoPBDat32
+
 		__REN_MOV_MEM32_MEM32	valScoBase, ptrPatchData
 
 ;	BOTH ends of the bank, not just the far one.  A cursor below

@@ -131,9 +131,54 @@ resetPatches:
 
 
 ;-----------------------------------------------------------
+readKeyIn:
+;-----------------------------------------------------------
+;	The pending key in .A, Z set if there is none.  Does NOT
+;	consume it - the caller clears valRenKeyIn when it has
+;	decided what the key meant.
+;
+;	The hardware register is acknowledged the moment it is read,
+;	so the queue keeps moving whether or not anybody acts on the
+;	key.  A key written straight into valRenKeyIn by something
+;	else is indistinguishable from a typed one and survives here
+;	until consumed, because only a NON ZERO read overwrites it.
+;
+;	Only .A is touched.  Both callers had a live .X or .Y at the
+;	point this replaced.
+
+		LDA	$D610
+		BEQ	@pend0
+
+		STA	valRenKeyIn
+
+		LDA	#$00
+		STA	$D610
+
+@pend0:
+		LDA	valRenKeyIn
+
+		RTS
+
+
+;-----------------------------------------------------------
 getFileName:
 ;-----------------------------------------------------------
-		LDA	strRenFNam
+;	Start empty, every time.
+;
+;	This used to carry the previous name in so it could be edited.
+;	A person backspaces the old text away without thinking about
+;	it; something driving the prompt from outside cannot, because
+;	"how long was the last name" is state it has no way to know.
+;	Starting empty removes the state rather than exposing it.
+		LDX	#$14
+		LDA	#$20
+
+@blank0:
+		STA	strRenFNam, X
+		DEX
+		BNE	@blank0
+
+		LDA	#$00
 		STA	valRenDummy
 
 		LDA	#$14
@@ -168,7 +213,7 @@ getFileName:
 ;	the far end.
 		JSR	felicityIdle
 
-		LDA	$D610
+		JSR	readKeyIn
 		BEQ	@loop1
 
 		CMP	#$14
@@ -185,7 +230,7 @@ getFileName:
 
 @next1:
 		LDA	#$00
-		STA	$D610
+		STA	valRenKeyIn
 		JMP	@loop1
 
 @acceptkey:
@@ -231,14 +276,14 @@ getFileName:
 
 		STY	strRenFNam
 		LDA	#$00
-		STA	$D610
+		STA	valRenKeyIn
 
 ;		JMP	@load0
 		RTS
 
 @next0:
 		LDA	#$00
-		STA	$D610
+		STA	valRenKeyIn
 		JMP	@loop0
 
 		RTS
@@ -340,6 +385,19 @@ loadPatches:
 		LDA	valRenPBB0 + BEN_PBHD_DESC::sizeBE
 		STA	valRenTmp0 + 1
 
+;	The descriptor is in hand and not one payload byte has been
+;	read yet, which is the only moment this can be asked.  A
+;	sample's first data record starts on a ring chunk boundary
+;	and benito is the one that knows which record that is.
+		LDA	#<valRenPBB0
+		STA	ptrBenitoPBDes16
+		LDA	#>valRenPBB0
+		STA	ptrBenitoPBDes16 + 1
+
+		__REN_MOV_MEM32_MEM32	ptrBenitoPBDat32, ptrPatchData
+		JSR	benitoAlignPBPage
+		__REN_MOV_MEM32_MEM32	ptrPatchData, ptrBenitoPBDat32
+
 		__REN_MOV_MEM32_MEM32	ptrPatchTemp, ptrPatchData
 
 		LDZ	#$00
@@ -350,7 +408,7 @@ loadPatches:
 	.else
 		JSR	miniReadByte
 	.endif
-		BCS	@fail0
+		LBCS	@fail0
 
 		NOP
 		STA	(ptrPatchTemp), Z

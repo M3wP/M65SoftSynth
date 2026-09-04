@@ -165,12 +165,16 @@ init:
 ;	This is required as part of the hypervisor interface
 		NOP
 
-;	Clear the input buffer
+;	Clear the input buffer, and the byte that stands in for it.
+;	A key poked in before the program was ready to read one is
+;	not a key anybody meant.
 		LDX	#$00
 @loop0:
 		LDA	$D610
 		STX	$D610
 		BNE	@loop0
+
+		STX	valRenKeyIn
 
 	.if	.not	DEF_RENE_USEMINI
 		LDA	#$C0
@@ -219,11 +223,13 @@ main:
 		JMP	@update
 
 @tstkeys:
-		LDA	$D610
+;	A key from the keyboard or a key written into valRenKeyIn by
+;	something else - this cannot tell, which is the point.
+		JSR	readKeyIn
 		BEQ	main
 
 		LDX	#$00
-		STX	$D610
+		STX	valRenKeyIn
 
 		CMP	#'t'
 		BNE	@tstF1

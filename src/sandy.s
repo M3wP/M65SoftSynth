@@ -44,12 +44,9 @@
 ;===========================================================
 
 
-;Half the ring.  Big enough that refills are rare - 64ms at
-;the worst sample rate we support - and small enough that four
-;channels of double buffer still fit in one 64K bank, which
-;they must, because $D727/$D728 is 16 bits.
-SIZ_SND_CHUNK		=	$1000
-
+;SIZ_SND_CHUNK is in austin now, with the staging base it is
+;an alignment within.  benito needs it to place samples on a
+;chunk boundary and benito is included first.
 VAL_SND_HALVES		=	2
 VAL_SND_RING		=	SIZ_SND_CHUNK * VAL_SND_HALVES
 

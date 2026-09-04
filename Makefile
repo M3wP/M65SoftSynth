@@ -73,15 +73,18 @@ $(OBJECT): $(SOURCES)
 	@mkdir -p $(OBJDIR)
 	cd $(SRCDIR) && $(AS) -o ../$(OBJECT) rene.s
 
+# -Ln writes a VICE style label file beside the program.  It is what
+# lets something outside the machine find an address without having a
+# number copied into it by hand - see valRenKeyIn in austin.s.
 $(TARGET): $(OBJECT)
-	$(LD) $(LDFLAGS) -o $(TARGET) $(OBJECT)
+	$(LD) $(LDFLAGS) -Wl -Ln,$(OBJDIR)/rene.lbl -o $(TARGET) $(OBJECT)
 
 $(OBJECTD): $(SOURCESD)
 	@mkdir -p $(OBJDIR)
 	cd $(SRCDIR) && $(AS) -o ../$(OBJECTD) delia.s
 
 $(TARGETD): $(OBJECTD)
-	$(LD) $(LDFLAGS) -o $(TARGETD) $(OBJECTD)
+	$(LD) $(LDFLAGS) -Wl -Ln,$(OBJDIR)/delia.lbl -o $(TARGETD) $(OBJECTD)
 
 #-----------------------------------------------------------
 # InsDesigner - the patch bank editor (Lazarus / FPC)
@@ -103,6 +106,7 @@ distro: all
 
 clean:
 	rm -f $(OBJECT) $(TARGET) $(OBJECTD) $(TARGETD)
+	rm -f $(OBJDIR)/rene.lbl $(OBJDIR)/delia.lbl
 
 clean-tool:
 	rm -rf $(TOOLDIR)/lib $(TOOL)
