@@ -604,6 +604,30 @@ bend path needs an explicit normalise: **if the interpolated F-number reaches
 `$400`, halve it and step the block.** The seam stays exact, because halving
 1034 gives 517 back.
 
+### The top of the range aliases, and that is the chip
+
+Confirmed by ear on hardware: from about **block 6** upward the tone grows
+increasingly inharmonic, and worse the higher it goes.
+
+That is not a driver fault. The OPL2 produces its output at about 49kHz, so
+Nyquist is around 24.5kHz, and every distortion product above that **folds
+back down** to a frequency bearing no harmonic relation to the note. The
+output format is logarithmic and coarse, so there is always something up there
+to fold, and more of the series lands above the fold as the note rises - which
+is exactly the "stranger the higher you go" that was heard.
+
+**So the useful musical range is roughly blocks 1 to 5.** Real AdLib music sat
+in the middle of the range and this is why.
+
+**And `MULT` moves that ceiling down.** An operator at `MULT` 4 runs at four
+times the note, so it begins folding about two octaves lower than a `MULT` 1
+patch does. That is a real authoring constraint rather than a curiosity:
+high-`MULT` patches are bright and characterful in the bass and turn to noise
+in the treble, and InsDesigner should say so.
+
+The one thing at the top that *is* ours: above MIDI 114 the block clamps at 7
+and the note stops rising rather than wrapping. It stalls, it does not break.
+
 **`tools/oplcheck.py` checks all of this**, beside `patchcheck.py` and
 `bendcheck.py` and for the same reason: a single wrong table entry still
 assembles and still sounds. It reads the table out of `herbie.s` rather than

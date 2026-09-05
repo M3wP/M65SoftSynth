@@ -130,6 +130,19 @@ valHrbTot:
 valHrbBlk:
 	.byte		$00
 
+;KEY-ON, shadowed.  $20 while a note is sounding, nought otherwise.
+;
+;It has to be shadowed because $B0 carries the gate in the SAME
+;byte as the block and the top of the F-number, so every pitch
+;change rewrites it and there is nothing to read back.  Forcing it
+;on instead - which is what this did at first - keys the note off
+;and on again on every bend step, and that is audible as a click.
+;
+;valBenChnB0Reg in the old driver and BEN_SCHN_DATA::gate on the
+;SID side are the same idiom for the same reason.
+valHrbGate:
+	.byte		$00
+
 valHrbTmp2:
 	.word		$0000
 
@@ -519,7 +532,7 @@ _herbieFreq:
 
 		LDA	valHrbFN + 1
 		ORA	valHrbTmp
-		ORA	#$20
+		ORA	valHrbGate
 		STA	valHrbB0
 
 		LDA	valHrbFN
@@ -543,7 +556,25 @@ herbieNote:
 
 		JSR	herbieOff
 
+		LDA	#$20
+		STA	valHrbGate
+
 		PLA
+		JMP	herbiePitch
+
+
+;-----------------------------------------------------------
+herbiePitch:
+;-----------------------------------------------------------
+;	The MIDI note in .A to the pitch registers, LEAVING THE GATE
+;	ALONE.
+;
+;	This is what a bend wants and what herbieNote is built on
+;	top of.  Writing $B0 with bit 5 already set does not
+;	retrigger - the envelope only restarts on a 0 to 1
+;	transition - so a bend is a clean two register write and the
+;	note carries on sounding through it.
+
 		JSR	_herbieFreq
 
 		LDA	#$A0
@@ -563,6 +594,9 @@ herbieOff:
 ;	Release channel 0.  Writing $B0 as nought drops KEY-ON and
 ;	the block together, which is fine here because the next note
 ;	writes both back.
+
+		LDA	#$00
+		STA	valHrbGate
 
 		LDA	#$B0
 		LDX	#$00
@@ -604,8 +638,9 @@ herbieTune:
 		ADC	valHrbAdj + 1
 		STA	valHrbAdj + 1
 
+;	herbiePitch, NOT herbieNote - the whole point of the fix.
 		LDA	valHrbLast
-		JSR	herbieNote
+		JSR	herbiePitch
 
 		JMP	herbieShow
 
