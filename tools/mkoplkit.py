@@ -40,10 +40,13 @@ decoding a hex constant first.
 """
 import os
 import sys
+import struct
 import argparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mkbank import (chunk, opl_patch, OPL_ROLES,          # noqa: E402
+from mkbank import (chunk, opl_patch, OPL_ROLES, vlq,     # noqa: E402
+                    devmap_chunk, default_map,
+                    DEV_OPL, FLG_POLY,
                     OPL_BD, OPL_SD, OPL_TOM, OPL_TC, OPL_HH)
 
 
@@ -147,6 +150,67 @@ def melodic(path, count):
     return out
 
 
+def song(patch, poly):
+    """A scale, a chord and a bend, on channel 0.
+
+    Deliberately plain.  The first thing anybody needs to know is
+    whether the notes are the RIGHT notes, and anything musical would
+    hide a semitone error inside an arrangement.
+
+    The scale is an octave up from A3 to A4, so it crosses a block
+    boundary and lands on the one note whose pitch is known exactly -
+    A4 is the anchor the whole F-number table was measured against.
+    """
+    ev = bytearray()
+
+    def add(delay, *b):
+        ev.extend(vlq(delay))
+        ev.extend(b)
+
+    add(0, 0xC0, patch)
+
+    #  A3 up to A4, one note at a time.
+    for n in (57, 59, 61, 62, 64, 66, 68, 69):
+        add(0, 0x90, n, 100)
+        add(48, 0x80, n, 0)
+
+    add(96, 0x90, 69, 100)
+    if poly:
+        #  A chord, which needs POLY and more than one voice - so it
+        #  is also the test of whether the spread worked.
+        add(0, 0x90, 73, 100)
+        add(0, 0x90, 76, 100)
+    add(192, 0x80, 69, 0)
+    if poly:
+        add(0, 0x80, 73, 0)
+        add(0, 0x80, 76, 0)
+
+    #  And a bend across a whole tone, up and back, on one held note.
+    #  Vibrato and portamento reach the chip the same way, so this is
+    #  all three of them being tested at once.
+    add(96, 0x90, 69, 100)
+    for v in (0x2000, 0x2800, 0x3000, 0x3FFF, 0x3000, 0x2800,
+              0x2000, 0x1800, 0x1000, 0x0000, 0x1000, 0x2000):
+        add(12, 0xE0, v & 0x7F, (v >> 7) & 0x7F)
+    add(96, 0x80, 69, 0)
+
+    add(0, 0xFF, 0x2F, 0x00)
+    return bytes(ev)
+
+
+def playable(bank, patch, poly):
+    """MThd, MTrk, the bank, and a map pointing channel 0 at the OPL."""
+    trk = song(patch, poly)
+    out = chunk(b'MThd', struct.pack('>HHH', 0, 1, 96))
+    out += chunk(b'MTrk', trk)
+    out += chunk(b'M65B', bank)
+
+    chan = default_map()
+    chan[0] = [DEV_OPL, (FLG_POLY if poly else 0) | 0]
+    out += devmap_chunk(chan)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(
         description='Build an OPL test bank with a rhythm mode kit.')
@@ -154,6 +218,15 @@ def main():
     ap.add_argument('--sbi', help='a collection to take melodic patches from')
     ap.add_argument('--melodic', type=int, default=0,
                     help='how many melodic patches to add')
+    ap.add_argument('--mid',
+                    help='also write a playable SMF here: a scale, a '
+                         'chord and a bend on channel 0, with a map '
+                         'pointing it at the OPL')
+    ap.add_argument('--patch', type=int, default=5,
+                    help='which patch the SMF selects (default 5, the '
+                         'first melodic one)')
+    ap.add_argument('--poly', action='store_true',
+                    help='map channel 0 POLY, and put a chord in the SMF')
     a = ap.parse_args()
 
     body = b''
@@ -183,6 +256,21 @@ def main():
     open(a.out, 'wb').write(chunk(b'M65B', body))
     print()
     print('wrote %s, %d patches, %d bytes' % (a.out, idx, len(body)))
+
+    if a.mid:
+        if a.patch >= idx:
+            ap.error('--patch %d, but the bank only has %d'
+                     % (a.patch, idx))
+        open(a.mid, 'wb').write(playable(body, a.patch, a.poly))
+        print('wrote %s, playing patch %d on channel 0%s'
+              % (a.mid, a.patch, ', POLY' if a.poly else ''))
+        if a.sbi:
+            print()
+            print('*** --sbi was used, so this file CONTAINS IMPORTED')
+            print('*** INSTRUMENTS.  It is local testing material and must')
+            print('*** not be committed - see LICENSE, "No third party')
+            print('*** instrument data".  Build without --sbi for anything')
+            print('*** that ships.')
     print()
     print('SD and HH share channel 7\'s pitch, TOM and TC share channel 8\'s -')
     print('so each pair is set to the same fixed note (%d and %d) rather than'
