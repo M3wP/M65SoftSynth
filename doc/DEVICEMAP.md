@@ -245,9 +245,27 @@ channels sharing one drum map, a chunk-supplied channel map overriding the
 defaults, and the kick being cut by each snare, which is the mono channel
 behaving exactly as a tracker would.
 
-`tools/mkbank.py` writes both chunks. Its `--rate` matters: a 44100 file declared
-as 22050 plays an octave low at half speed, which is how the first drums1 build
-went wrong.
+`tools/mkbank.py` writes both chunks, and **a sample's filename is where its
+own facts live**:
+
+    Trumpet 44100 C4 8s [42092 1770].raw
+
+Name, rate, root key, 8-bit signed, and a loop at sample 42092 for 1770 samples.
+The rate and format half of that convention is old; the root key and the loop
+were added when a fixture needed a sustained instrument and there was no way to
+ask for one. Every part after the name is optional and the older names still
+parse.
+
+This is what `--rate` used to be for, and getting `--rate` wrong is how the
+first `drums1` build went wrong - a 44100 file declared as 22050 plays an octave
+low at half speed. A file that names its own rate is no longer guessed at, and
+three samples at three different rates in one bank stop being something a single
+global flag cannot say. `--rate`, `--key`, `--loop` and `--name` remain as
+overrides, and every value actually used is printed.
+
+A name that does **not** follow the convention has nothing inferred from it -
+`kick14.raw` says nothing about itself, and guessing would be worse than the
+flags.
 
 POLY is built on top of this - see "POLY: where the voices come from" above.
 The channel/voice split is what made it small: the allocator is one routine

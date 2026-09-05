@@ -52,6 +52,14 @@ tempo.
 would rather script it. Everything in `test/` was built that way and the two
 paths produce identical bytes.
 
+If you hand `mkbank.py` a raw sample, **name the file after what it is**:
+
+    Trumpet 44100 C4 8s [42092 1770].raw
+
+That is 44100Hz, rooted at middle C, 8-bit signed, looping at sample 42092 for
+1770 samples - and it means the command line does not have to be told any of it.
+Everything after the name is optional.
+
 
 ## Delia, on the network
 

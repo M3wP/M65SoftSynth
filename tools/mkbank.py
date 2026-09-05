@@ -49,6 +49,7 @@ import argparse
 import math
 import os
 import random
+import re
 import struct
 import sys
 
@@ -147,6 +148,68 @@ def rec(typ, idx, sub, payload):
 
     return (bytes([typ, idx, sub, (len(payload) >> 8) & 0xFF,
                    len(payload) & 0xFF]) + payload)
+
+
+NOTES = {'c': 0, 'd': 2, 'e': 4, 'f': 5, 'g': 7, 'a': 9, 'b': 11}
+
+SMPNAME = re.compile(r'^(?P<name>.+?)\s+(?P<rate>\d+)'
+                     r'(?:\s+(?P<key>[A-Ga-g][#b]?-?\d+))?'
+                     r'\s+(?P<depth>\d+)(?P<sign>[su])'
+                     r'(?:\s+\[(?P<ls>\d+)\s+(?P<ll>\d+)\])?$')
+
+
+def parse_note(tok):
+    """C4 to 60, the same middle C the fixtures count from."""
+    m = re.match(r'^([A-Ga-g])([#b]?)(-?\d+)$', tok)
+    if not m:
+        return None
+    n = NOTES[m.group(1).lower()]
+    if m.group(2) == '#':
+        n += 1
+    elif m.group(2) == 'b':
+        n -= 1
+    return n + (int(m.group(3)) + 1) * 12
+
+
+def parse_smpname(path):
+    """Pull what a sample says about itself out of its filename.
+
+        Trumpet 44100 C4 8s [42092 1770].raw
+
+    is a trumpet, 44100Hz, rooted at middle C, 8 bit signed, looping at
+    sample 42092 for 1770 samples.  The rate and the format half of this
+    convention predate the rest by a long way - the loop was simply the
+    part nobody could express, so it lived in somebody's head instead,
+    and the root key was left at 60 and hoped for.
+
+    The key is optional and so is the loop, so every name already in
+    test/ still parses.
+
+    Returns a dict of whatever it could read, empty if the name does not
+    follow the convention.  NOTHING is inferred from a name that does
+    not parse: a file called kick14.raw says nothing about itself, and
+    guessing at it would be worse than the flags this replaces.
+    """
+    stem = os.path.splitext(os.path.basename(path))[0]
+    m = SMPNAME.match(stem)
+    if not m:
+        return {}
+
+    out = {'name': m.group('name'),
+           'rate': int(m.group('rate')),
+           'bits': int(m.group('depth')),
+           'signed': m.group('sign') == 's'}
+
+    if m.group('key'):
+        k = parse_note(m.group('key'))
+        if k is not None:
+            out['key'] = k
+
+    if m.group('ls') is not None:
+        out['loopstart'] = int(m.group('ls'))
+        out['looplen'] = int(m.group('ll'))
+
+    return out
 
 
 def sample_patch(idx, name, data, key=60, rate=RATE, signed=True,
@@ -1129,13 +1192,31 @@ def main():
     ap.add_argument('--kick')
     ap.add_argument('--snare')
     ap.add_argument('--hat')
+    ap.add_argument('--loop', action='append', metavar='IDX=START,LEN',
+                    help='give sample patch IDX a loop, overriding what '
+                         'its filename says.  Counted in SAMPLES, not '
+                         'bytes - the synth doubles them itself for a 16 '
+                         'bit patch.  e.g. 0=42092,1770')
+    ap.add_argument('--name', action='append', metavar='IDX=NAME',
+                    help='rename sample patch IDX, overriding its '
+                         'filename.  The three are Kick, Snare and Hat '
+                         'when nothing else says otherwise, which is '
+                         'wrong the moment one of them is a trumpet.')
+    ap.add_argument('--key', action='append', metavar='IDX=NOTE',
+                    help='the root key sample patch IDX was recorded at, '
+                         'as a MIDI number or a note name.  Overrides the '
+                         'filename; 60 when neither says.  IGNORED on a '
+                         'PERKEY channel, which plays every sample at its '
+                         'own rate.')
     ap.add_argument('--rawdir', default='test',
                     help='where to drop the generated .raw files')
-    ap.add_argument('--rate', type=int, default=RATE,
-                    help='the sample rate the supplied .raw files really '
-                         'are, default %d.  Getting this wrong plays them '
-                         'at the wrong speed - a 44100 file declared as '
-                         '22050 comes out an octave low and half speed.'
+    ap.add_argument('--rate', type=int, default=None,
+                    help='the rate to assume for supplied .raw files whose '
+                         'NAME does not say - %d when nothing does.  A file '
+                         'called "Trumpet 44100 8s.raw" says, and is '
+                         'believed over this.  Getting it wrong plays a '
+                         'sample at the wrong speed: a 44100 file declared '
+                         'as 22050 comes out an octave low and half speed.'
                          % RATE)
     ap.add_argument('--peak', type=int, default=120,
                     help='normalise supplied samples to this peak, 0 to '
@@ -1183,7 +1264,7 @@ def main():
     if a.what == 'sysex':
         return cmd_sysex(a)
 
-    def conditio(raw, name, path):
+    def conditio(raw, name, path, rate):
         """Trim the inaudible tail, then normalise.
 
         Normalising is about RESOLUTION as much as loudness.  An 8 bit
@@ -1192,7 +1273,7 @@ def main():
         same mix arrives with less quantisation noise in it.
         """
         s = [x - 256 if x > 127 else x for x in raw]
-        ms = len(raw) / float(a.rate) * 1000.0
+        ms = len(raw) / float(rate) * 1000.0
         pk = max(abs(v) for v in s) or 1
         note = []
 
@@ -1216,26 +1297,84 @@ def main():
                  ms, '  ' + ', '.join(note) if note else ''))
         return out
 
-    def load(path, fallback, name):
+    said = {}
+
+    def load(idx, path, fallback, name):
         if path:
+            said[idx] = parse_smpname(path)
             with open(path, 'rb') as f:
                 d = f.read()
-            return conditio(d, name, path)
+
+            #  Trimming a LOOPED sample cuts the tail its loop points
+            #  are measured against, so the loop would end up pointing
+            #  past the end of the data.  Refuse rather than produce a
+            #  patch that is quietly wrong.
+            if a.trim > 0.0 and said[idx].get('looplen'):
+                raise SystemExit('--trim would invalidate the loop '
+                                 'declared by %s' % os.path.basename(path))
+
+            rate = said[idx].get('rate') or a.rate or RATE
+            return conditio(d, name, path, rate)
         d = fallback()
         out = os.path.join(a.rawdir, '%s 22050 8s.raw' % name)
         with open(out, 'wb') as f:
             f.write(d)
         print('  %-6s synthesised -> %s, %d bytes' % (name, out, len(d)))
+        said[idx] = {'rate': RATE}
         return d
 
     print('samples:')
-    kick = load(a.kick, make_kick, 'kick')
-    snare = load(a.snare, make_snare, 'snare')
-    hat = load(a.hat, make_hat, 'hat')
+    kick = load(0, a.kick, make_kick, 'kick')
+    snare = load(1, a.snare, make_snare, 'snare')
+    hat = load(2, a.hat, make_hat, 'hat')
 
-    body = (sample_patch(0, 'Kick', kick, rate=a.rate) +
-            sample_patch(1, 'Snare', snare, rate=a.rate) +
-            sample_patch(2, 'Hat', hat, rate=a.rate))
+    def pairs(args, what):
+        out = {}
+        for spec in args or []:
+            idx, _, rest = spec.partition('=')
+            if not rest:
+                raise SystemExit('--%s wants IDX=%s' % (what, what.upper()))
+            out[int(idx)] = rest
+        return out
+
+    loops = pairs(a.loop, 'loop')
+    names = pairs(a.name, 'name')
+    keys = pairs(a.key, 'key')
+
+    def smp(idx, dflt, data):
+        #  Flag, then filename, then the fallback: explicit over
+        #  inferred over assumed.  All three are printed, so none of it
+        #  is silent - a sample declared at the wrong rate is the
+        #  quietest way there is to get an instrument wrong.
+        spoke = said.get(idx, {})
+
+        rate = a.rate or spoke.get('rate') or RATE
+        name = names.get(idx) or spoke.get('name') or dflt
+
+        if idx in keys:
+            key = parse_note(keys[idx])
+            if key is None:
+                key = int(keys[idx])
+        else:
+            key = spoke.get('key', 60)
+
+        if idx in loops:
+            ls, ll = (int(v) for v in loops[idx].split(','))
+        else:
+            ls = spoke.get('loopstart', 0)
+            ll = spoke.get('looplen', 0)
+
+        print('  patch %d  %-12s %6dHz  root %3d%s'
+              % (idx, name, rate, key,
+                 '  loops at %d for %d' % (ls, ll) if ll else '  one shot'))
+
+        return sample_patch(idx, name, data, key=key, rate=rate,
+                            loopstart=ls, looplen=ll)
+
+    print('sample patches:')
+    body = (smp(0, 'Kick', kick) +
+            smp(1, 'Snare', snare) +
+            smp(2, 'Hat', hat))
 
     src = b''
     if a.mid:
@@ -1288,10 +1427,9 @@ def main():
     if kept:
         print('  %d bytes of records carried over from %s'
               % (kept, os.path.basename(a.mid)))
-    print('  sample patch 0 Kick, 1 Snare, 2 Hat - 8 bit signed, %d Hz, '
-          'no loop' % a.rate)
-    print('  root keys are left at 60 and are IGNORED on a PERKEY channel,')
-    print('  which plays every sample at its own rate.')
+    print('  8 bit signed throughout; see the sample patch list above')
+    print('  root keys are IGNORED on a PERKEY channel, which plays every')
+    print('  sample at its own rate.')
     for ln in lines:
         print(ln)
 

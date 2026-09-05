@@ -1182,6 +1182,7 @@ valBenVChn0:
 	.byte		$FF
 	.endrepeat
 
+	.export	valBenVKey0
 valBenVKey0:
 	.repeat	VAL_BEN_NUMSVCE
 	.byte		$FF
@@ -1407,6 +1408,7 @@ valBenDChn0:
 	.byte		$FF
 	.endrepeat
 
+	.export	valBenDKey0
 valBenDKey0:
 	.repeat	VAL_BEN_NUMDVCE
 	.byte		$FF
@@ -3945,8 +3947,10 @@ _benitoNoteOn:
 		LDA	flgBenLeg0, Y
 		BEQ	@dacn0
 
-		LDX	valBenCurDV
-		LDA	valBenDKey0, X
+;	Tested through .Y as well, so the path that falls through to the
+;	full note on leaves every register exactly as it found them.
+		LDY	valBenCurDV
+		LDA	valBenDKey0, Y
 		CMP	#$FF
 		BEQ	@dacn0
 
@@ -4148,6 +4152,13 @@ _benitoNoteOn:
 ;	Tested BEFORE the allocator runs.  On a POLY channel it would
 ;	otherwise hand out a second voice for a note that is meant to
 ;	stay on the first.
+;
+;	Scanned with .Y, and this is not a style choice: _benitoAllocVoice
+;	below takes the voice the MAP gave this channel in .X, and says so
+;	in its first line.  A scan that used .X as its index left the
+;	allocator looking at voice 12, which is bound to no channel, so it
+;	returned carry set and every note on a legato channel was dropped.
+;	Silence, and nothing to do with legato.
 		LDA	valBenBuf0
 		AND	#$0F
 		TAY
@@ -4155,25 +4166,32 @@ _benitoNoteOn:
 		LDA	flgBenLeg0, Y
 		BEQ	@vpch0
 
-		TYA
-		LDX	#$00
+		LDY	#$00
 
 @legs0:
-		CMP	valBenVChn0, X
-		BNE	@legs1
+		LDA	valBenVKey0, Y
+		CMP	#$FF
+		BEQ	@legs1
 
-		LDY	valBenVKey0, X
-		CPY	#$FF
-		BNE	@legs2
+;	The channel comes back out of the buffer each time round rather
+;	than living in .A, so nothing has to survive the compare above.
+		LDA	valBenBuf0
+		AND	#$0F
+		CMP	valBenVChn0, Y
+		BEQ	@legs2
 
 @legs1:
-		INX
-		CPX	#VAL_BEN_NUMSVCE
+		INY
+		CPY	#VAL_BEN_NUMSVCE
 		BNE	@legs0
 
 		BRA	@vpch0
 
 @legs2:
+;	Now .X may go - this path never reaches the allocator.
+		TYA
+		TAX
+
 ;	The new key, then the frequency rebuilt from it through the
 ;	same routine the bend uses - so a glide arriving later
 ;	composes with the wheel exactly as everything else does.
