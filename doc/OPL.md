@@ -76,7 +76,7 @@ is:
 | offset | contents |
 |---|---|
 | +0, +1 | F-number low, then block and F-number high - **a percussion voice's fixed pitch** |
-| +2 | `$C0` - feedback and connection |
+| +2 | `$C0` - feedback and connection, **low nibble only** - see the driver rules |
 | +3 to +7 | modulator: `$20 $40 $60 $80 $E0` |
 | +8 to +12 | carrier: `$20 $40 $60 $80 $E0` |
 | +$0D | **role** - see rhythm mode below |
@@ -257,13 +257,28 @@ the table is trusted, because everything else here assumes the table is right.
 
 ## Driver rules carried over from the old code
 
-- **Whether `$C0` needs its high nibble set is unresolved.** `benitoInit`
-  writes `$C0` <- `$F0` once, and there is a commented-out block in
-  `_write_OPL` that would have OR'd `#$30` into every `$C0`-family write. But
-  `_setup_channel` writes the patch's own byte **raw**, which overwrites that
-  `$F0` on the first melodic note. So either the core does not need those bits
-  or the instrument data already carries them. Settle it before deciding
-  whether the patch byte stores the whole register or only FB and CNT.
+- **`$C0` to `$C8`: store FB and CNT only, and OR `$F0` in the driver.**
+  The core ignores the high nibble, so the patch byte cannot carry anything
+  useful there and no hand-authored patch should have to think about it.
+
+  This is why the old code contradicts itself and why both halves work:
+  `benitoInit` writes `$C0` <- `$F0` while `_setup_channel` writes the patch's
+  byte **raw** straight over it, and the nibble never reaches anything either
+  way. It was a **core bug** - the VHDL decoded those bits with OPL3 semantics
+  and nothing behind them to implement, and the chip would go dead. M3wP fixed
+  the core to ignore them.
+
+  Write `$F0` anyway. It is ignored on a fixed core, it is the workaround on an
+  unfixed one - `opl2test.s`'s init is commented "W/A: Init OPL2 CHA/CHB
+  defaults", which is exactly that - and on a real OPL3 it is all four output
+  enables on, which is the right default. It cannot be wrong in any of the
+  three cases, so it is not worth making conditional.
+
+  **What this does raise is a core version question**, and it is not about the
+  chip: whether that fix is in the core the testers actually run. If it is not,
+  a stock machine meets the dead-chip bug rather than a wrong note. Worth
+  knowing before any of this ships, and worth a line in `FORTESTERS.md` when it
+  does.
 - **Note off matches on the key, not merely on the channel.**
   `_benitoNoteOff` scans `valBenChnAlloc` for the MIDI channel and then
   compares `valBenChnNote` before releasing. That is the rule the SID side has
