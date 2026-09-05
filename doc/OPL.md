@@ -319,17 +319,41 @@ for it - CC 10 does nothing on an OPL channel.
 
 Four bytes, one used:
 
-    +0  flags   bit 0   WSE, waveform select enable    -> $01 bit 5
+    +0  flags   bit 0   FORCE WSE OFF                  -> $01 bit 5
                 bit 1   NOTE-SEL                       -> $08 bit 6
                 bit 2   AM depth                       -> $BD bit 7
                 bit 3   VIB depth                      -> $BD bit 6
     +1..+3      reserved
 
-**Rhythm mode is deliberately not in it.** It is *derived*: OR the role byte
-of every instrument in the bank, and if any of them is percussion, turn rhythm
-on. `benitoPrepare` in the old driver already does exactly this, and the
-instinct is right - a stored flag can disagree with the patches it is supposed
-to describe, and a derived one cannot.
+Bit 0 is an OVERRIDE, not the setting.  WSE is derived and normally on;
+this only exists to turn it off deliberately, and zero - the value every
+existing and absent record has - means "derive it", which is what a bank
+that has never heard of this bit should get.
+
+**Rhythm mode and WSE are deliberately not in it. Both are DERIVED.**
+Rhythm mode by OR-ing the role byte of every instrument in the bank;
+WSE by asking whether any operator anywhere in it has a non-sine waveform.
+`benitoPrepare` in the old driver already derives rhythm, and the instinct is
+right - a stored flag can disagree with the patches it is supposed to describe,
+and a derived one cannot.
+
+**Neither belongs in the patch record either, and for the same reason.** Each is
+ONE BIT FOR THE WHOLE CHIP. Two patches that disagreed would be resolved by
+whichever note sounded last, and the loser would change the timbre of every
+other voice sounding at that moment - a chip-global masquerading as per-patch
+state, which is the trap `DEVICEMAP.md` already records for rhythm mode.
+
+WSE is not in SBI either, and that is the evidence rather than an accident: an
+SBI carries the five registers per operator and `$C0`, all of them per-voice.
+Register `$01` is not an instrument parameter, so no bank format carries it,
+so every AdLib player that ever loaded one simply turned it on and left it.
+452 of 2396 operators in a real collection use a non-sine waveform. Deriving it
+reproduces what those players did without hard-coding what they assumed.
+
+The one reason to force WSE OFF is emulating the original YM3526, which had no
+waveform select at all. That is a deliberate choice about the whole chip, which
+is exactly what this record is for - so it stays available as bit 0 rather than
+being derived away entirely.
 
 Three bytes are reserved because OPL3 wants somewhere to go and a format
 change for one bit would be a poor trade.
