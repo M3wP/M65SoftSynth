@@ -6,7 +6,8 @@ pick up and do, it belongs there instead.
 
 Reference docs: `STRUCTURE.md` (the engine as built), `DEVICEMAP.md` (the
 channel map), `CLOCKS.md` (the SID clock), `DELIA.md` (the wire format),
-`FORTESTERS.md` (what a tester can drive).
+`FORTESTERS.md` (what a tester can drive), `OPL.md` (the FM design, not
+yet built).
 
 ---
 
@@ -736,8 +737,18 @@ those bytes.
 
 The MEGA65's FM chip, as a third patch type beside voice and sample.
 
-**The blocker is authoring the patch data**, not the format. An FM patch is a
-much larger and more structured thing than an ADSR plus a wave table.
+**Designed in [OPL.md](OPL.md)** - the register reference, the record layout,
+the note table and the four format decisions, all derived from the working
+driver in `_OLD/OPL/benito.s`. Read that before starting.
+
+**The blocker is authoring the patch data and the driver**, not the format.
+This used to say an FM patch is a much larger thing than an ADSR plus a wave
+table; it is more structured and it is *smaller* - eleven bytes against a SID
+voice patch's twenty-three. The cost is the InsDesigner page and the driver.
+
+One number decides how hard the driver is, and it is not yet measured: whether
+the chip needs the delay between register writes that the old code carries. See
+**Write timing** in `OPL.md` for the test.
 
 The format is already ready for it: `benitoAcceptPBPage` dispatches on the
 descriptor's **type** byte (`$10` voice, `$20` sample), and every patch carries

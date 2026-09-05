@@ -1,0 +1,317 @@
+# The OPL
+
+The MEGA65's FM chip as a third patch type beside voice and sample. **Nothing
+here is built yet.** This is the design, the register reference, and the four
+decisions the patch format needed, written down before the driver so that the
+format decisions are made deliberately rather than around whatever the driver
+happened to do first.
+
+The prior art is in the tree and is worth reading before anything else:
+
+| | |
+|---|---|
+| `_OLD/OPL/benito.s` | 926 lines of ca65. A working OPL driver that already loads a SCUMM-style instrument table, allocates channels, and handles rhythm mode. Most of what follows is derived from it |
+| `_OLD/OPL/opl2test.s` | KickAssembler. A DRO replayer - it pushes a DOSBox OPL register capture at the chip. Proves the hardware and nothing about instruments |
+
+Both predate the current engine and neither assembles against it.
+
+## Where the chip is
+
+    OPL2REG   $07FFDF40      register select
+    OPL2VAL   $07FFDF50      data
+    OPL2STT   $07FFDF60      status
+
+Those are `$DF40`, `$DF50` and `$DF60` reached through the slow-device window.
+The FM landed in the cartridge IO page by oversight rather than by design, but
+it is **on every machine** - there is no expansion module to detect and no
+graceful-degradation path to write.
+
+**Xemu is not a target.** It supports neither the audio DMA interrupts nor the
+network interface, so neither Rene nor Delia runs there at all. The old
+driver's `DEF_BEN_USEXEMU` switch and its alternate `$0FE00000` register
+window are dead weight and should not be carried across; nor should the
+`$D067` bit 5 REALHW test the DRO player uses to choose between them.
+
+## What an OPL2 patch is
+
+Nine channels, two operators each. Per **operator**, five registers:
+
+| register | contents |
+|---|---|
+| `$20` + op | AM (7) - VIB (6) - **EG-type** (5) - KSR (4) - MULT (3-0) |
+| `$40` + op | KSL (7-6) - **TL** (5-0), total level |
+| `$60` + op | **AR** (7-4) - **DR** (3-0) |
+| `$80` + op | **SL** (7-4) - **RR** (3-0) |
+| `$E0` + op | waveform (1-0) |
+
+Per **channel**, one:
+
+| register | contents |
+|---|---|
+| `$C0` + ch | output enables (7-4) - FB (3-1) - CNT (0) |
+
+Operator offsets, which are not contiguous - `valBenOpOffsets` in the old
+driver holds them as modulator/carrier pairs:
+
+    channel   0   1   2   3   4   5   6   7   8
+    op 1      0   1   2   8   9  10  16  17  18
+    op 2      3   4   5  11  12  13  19  20  21
+
+So eleven bytes describe a melodic patch completely. That is the same eleven
+bytes as the AdLib SBI instrument, which is why converted banks are possible
+at all.
+
+`PLAN.md` used to say an FM patch is "a much larger and more structured thing
+than an ADSR plus a wave table". It is right about structured and wrong about
+larger - it is smaller than a SID voice patch. **The cost of the OPL is the
+authoring page in InsDesigner and the driver, not the bytes.**
+
+## The record
+
+The old driver strides instruments by 16 from a base of `+$13`, and
+`_setup_operator` reads the five operator registers straight out of the
+instrument with `INZ` between each. Read back out of the offsets, the layout
+is:
+
+| offset | contents |
+|---|---|
+| +0, +1 | F-number low, then block and F-number high - **a percussion voice's fixed pitch** |
+| +2 | `$C0` - feedback and connection |
+| +3 to +7 | modulator: `$20 $40 $60 $80 $E0` |
+| +8 to +12 | carrier: `$20 $40 $60 $80 $E0` |
+| +$0D | **role** - see rhythm mode below |
+
+Fourteen bytes of the sixteen. A rhythm voice's single operator lives in the
+**carrier** slot, which is why `_setup_rhythm` offsets by `+$08`; the bass
+drum is the exception and takes the full pair through `_setup_channel`.
+
+That makes the new record:
+
+    .struct BEN_OPCH_REF
+        type    .byte
+        core    .tag    BEN_OPCH_CORE   ; meta[8] + the 14 above + transpose
+    .endstruct
+
+Twenty-three bytes, exactly the size of `BEN_VPCH_REF`. One page, one record,
+no multi-page anything.
+
+**The transpose byte is not optional.** AdLib instrument sets carry a
+per-instrument note offset almost universally, and without one a good half of
+any converted bank sits an octave out. One byte, reserved now, whether or not
+the first driver reads it.
+
+**The layout above was derived by reading offsets, not from a format spec.**
+`+0` and `+1` as percussion pitch is the least certain part of it and wants
+confirming against a real SCUMM resource before anything writes files in this
+shape.
+
+## The envelope, and where it differs from the SID
+
+Still attack, decay, sustain, release. Three things invert, and all three
+still assemble and still make a sound when they are wrong:
+
+- **Per operator, not per voice.** Two operators, two complete envelopes. The
+  modulator's shapes the timbre over time; the carrier's shapes the loudness.
+  That split is why FM sounds alive, and why one ADSR cannot stand in for it.
+- **Rates, not times, and the polarity is backwards.** 0-15 where **15 is
+  fastest**. The SID's nibbles are also 0-15 but higher is *longer*. Anything
+  that reuses `valBenAtk0`, `valBenDcy0` or `valBenRel0` unchanged produces
+  exactly inverted results.
+- **Sustain level is attenuation.** `SL` 0 is loudest, 15 is -45dB. The SID's
+  sustain is a level with `$F` loudest. Inverted again, and it shares a byte
+  with `RR`.
+
+Two things have no SID equivalent at all:
+
+- **`EG-type`** (`$20` bit 5). 0 is percussive: the note keeps decaying to
+  silence *while it is held*. 1 is sustaining: it holds at `SL`. Organ versus
+  plucked string is this one bit, and there is no controller for it.
+- **Key scaling.** `KSR` (`$20` bit 4) shortens envelopes higher up the
+  keyboard; `KSL` (`$40` bits 7-6) quietens them. Both per operator. At zero,
+  every instrument sounds wrong across the range in a way that reads as a
+  broken driver rather than a flat patch.
+
+## Waveforms
+
+Four fixed shapes per operator, two bits each: sine, half-sine, abs-sine,
+quarter-sine. Chosen once in the patch.
+
+This is **not** a wavetable. The `wsiz` and `wtbl` machinery on the SID side
+does not transfer, because there is nothing to step.
+
+**They do nothing until WSE is set** (`$01` bit 5). Unset, every operator is a
+plain sine and the patch's waveform bytes are silently ignored. It is a
+chip-global, and it lives in the `$50` record below.
+
+## Rhythm mode
+
+`$BD` bit 5. Chip-global. It consumes melodic channels 6, 7 and 8 to make five
+percussion voices:
+
+| role | `$BD` bit | lives on |
+|---|---|---|
+| 1 BD | `$10` | channel 6, **both** operators - the only 2-op percussion voice |
+| 2 SD | `$08` | channel 7 carrier, op offset `$14` |
+| 3 TOM | `$04` | channel 8 modulator, op offset `$12` |
+| 4 TC | `$02` | channel 8 carrier, op offset `$15` |
+| 5 HH | `$01` | channel 7 modulator, op offset `$11` |
+
+Role 0 is melodic. Those numbers are the old driver's `valBenMDVDRtbl`,
+`valBenRhythmChn` and `valBenRhythmOp`, and they are kept rather than
+renumbered.
+
+Key-on for a percussion voice is its `$BD` bit, **not** `$B0` bit 5 - which is
+why `_setup_rhythm` masks the bass drum's `$B6` write with `#$DF` on the way
+past.
+
+Two traps, both worth knowing before a kit is authored:
+
+- **HH and SD share channel 7's F-number and block. TOM and TC share channel
+  8's.** The hi-hat cannot be tuned independently of the snare. A five-entry
+  PERKEY kit is really three pitches.
+- **Rhythm mode is chip-global and steals three melodic channels from
+  everything else in the file.** "This channel is OPL with PERKEY" is not a
+  local statement. The synth validates nothing, so this is InsDesigner's to
+  catch; see the OPL trap section in `DEVICEMAP.md`.
+
+## The `$50` chip-global record
+
+Four bytes, one used:
+
+    +0  flags   bit 0   WSE, waveform select enable    -> $01 bit 5
+                bit 1   NOTE-SEL                       -> $08 bit 6
+                bit 2   AM depth                       -> $BD bit 7
+                bit 3   VIB depth                      -> $BD bit 6
+    +1..+3      reserved
+
+**Rhythm mode is deliberately not in it.** It is *derived*: OR the role byte
+of every instrument in the bank, and if any of them is percussion, turn rhythm
+on. `benitoPrepare` in the old driver already does exactly this, and the
+instinct is right - a stored flag can disagree with the patches it is supposed
+to describe, and a derived one cannot.
+
+Three bytes are reserved because OPL3 wants somewhere to go and a format
+change for one bit would be a poor trade.
+
+## Note to F-number
+
+`valBenNoteFreqs`, one octave, twelve entries:
+
+    $200 $21E $23F $261 $285 $2AB $2D4 $300 $32E $35E $390 $3C7
+
+Block comes from the octave, and the old driver subtracts `$1F` from the MIDI
+note before dividing by twelve.
+
+**The `$200` start is the good decision in this table and should be kept.** An
+octave up is `$400`, exactly the top of the F-number range, so the table wraps
+into the next block by doubling. Intervals are within a couple of cents
+throughout.
+
+### Bend, vibrato and portamento
+
+What the table cannot do as indexed is bend, because a semitone is 30
+F-number units at the bottom of it and 55 at the top. A fixed offset cannot be
+scaled into it.
+
+**Interpolate.** The engine's pitch offsets are already in 256ths of a
+semitone and are already shared by bend, vibrato and portamento
+(`valBenPBOf0`):
+
+- the integer part of `note + offset` selects the table entry
+- the fractional part interpolates linearly toward the next entry, using
+  `$400` as the entry above `$3C7`
+- if the result reaches `$400`, halve it and increment the block
+
+One 16x8 multiply. Linear interpolation across a semitone is what every OPL
+tracker does and the worst-case error is a fraction of a cent. Because it
+consumes `valBenPBOf0`, **the OPL inherits all three controllers on the day
+the driver lands**, with no new per-voice state.
+
+### The octave to check first
+
+The `-$1F` offset does not obviously agree with the chip. At the AdLib clock,
+F-number `$200` in block 0 sounds at about 24.3Hz, while MIDI note 31 is G1 at
+49.0Hz - an octave apart. Either the core clocks the FM at twice the AdLib
+rate, or the old driver's music was transposed to suit, or the offset is
+simply wrong.
+
+**One note against a SID voice settles it**, and it should be settled before
+the table is trusted, because everything else here assumes the table is right.
+
+## Driver rules carried over from the old code
+
+- **`$C0` to `$C8` must be OR'd with `$F0`** - the output enables - or the
+  chip is silent. Both the old driver's init and the DRO player do it. Store
+  only FB and CNT in the patch byte and let the driver add `$F0`, so that no
+  hand-authored patch has to remember.
+- **`$B0` holds key-on, block and F-number high in one byte**, so every pitch
+  change rewrites the gate. The old driver keeps `valBenChnB0Reg` per channel
+  for this. It is the same shadow idiom, for the same reason, as
+  `BEN_SCHN_DATA::gate` on the SID side.
+- **The mixer has to be told.** `InitMixer` in the DRO player programs
+  `$1C`/`$1D` speaker left, `$3C`/`$3D` speaker right, `$DC`/`$DD` and
+  `$FC`/`$FD` headphones, at a coefficient of `$A0`. `munch.s` programs the
+  digi sources and the masters and **none of those**. If the driver ever lands
+  and produces nothing, this is the first place to look, not the driver.
+
+## Write timing - open
+
+Every register write is address, then data, on two separate ports. The old
+code puts a delay between them and after them:
+
+    WaitOPLShort    $40 iterations of DEX/BNE
+    WaitOPL         $98 iterations, with the comment that $80 sometimes does
+                    NOT work and even $90 sometimes fails
+
+At 40MHz `$98` is roughly 11us, so a full eleven-byte patch load is about
+125us. Against the 1kHz tick that is an eighth of the budget for a single
+note-on, and the SID equivalent is a handful of stores. **If the delay is
+real, it is the dominant engineering constraint on the whole feature.**
+
+It may not be real. The YM3812 needs it - the datasheet asks for roughly 3.3us
+after an address write and 23us after a data write - but an FPGA
+reimplementation may hold the write itself and need nothing. The `$80`
+sometimes fails note may have been xemu, which is no longer a target.
+
+**There is no ready bit to poll.** The status port gives bit 7 IRQ, bit 6
+timer 1 expired, bit 5 timer 2 expired, and nothing else. The chip has no busy
+flag, so this has to be measured rather than handshaken.
+
+### The test
+
+The timers are the only readable thing the chip has, and they exercise a full
+address-then-data write:
+
+    $04 <- $60          mask both timers
+    $04 <- $80          reset the flags
+    read status         expect $00
+    $02 <- $FF          timer 1, a single 80us tick
+    $04 <- $21          start timer 1, unmasked
+    wait ~100us
+    read status         expect $C0
+    $04 <- $60, $80     clear
+
+Run it with the delay loop at `$98`, `$40`, `$10`, and removed entirely, and
+find where it stops returning `$C0`. Binary pass or fail, no ear involved.
+
+It only exercises `$02`, `$04` and one status read, so a nine-channel stress
+test may still disagree with it - but it is the right first measurement, and
+if it passes with no delay at all then the 125us note-on disappears and the
+tick budget stops being a design constraint.
+
+Two mitigations if the delay is real, both cheap and both hanging off
+per-channel arrays that already exist: cache the last patch per channel so an
+unchanged program change writes nothing, and keep pitch-only updates to their
+two writes.
+
+## Still to decide
+
+- **Bank select.** `PLAN.md` flags the record-byte and drum-map-page questions
+  as wanting an answer before 1.00.00. Answer them **with** this record, not
+  after it - both want spare bytes in the same places.
+- **Voice allocation.** Nine melodic channels, or six under rhythm mode, is a
+  bigger pool than either existing device has. The channel/voice state split
+  described in `DEVICEMAP.md` is a prerequisite, not a nicety.
+- **`EG-type` and the key scaling fields have no controller.** They are patch
+  data only for now. Whether they should be reachable live is a real question
+  and it is not answered here.
