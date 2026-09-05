@@ -516,13 +516,18 @@ _sandyBegin:
 ;	note on happened.  Everything below reads them directly.
 		JSR	_sandyLodParams
 
+	.if	DEF_SYN_RASTDBG
 ;	Light green for as long as this takes.  The transfers moved out
 ;	of the tick rather than stopped existing, and something has to
 ;	say how big they still are.
+;
+;	Behind the flag because sandy is SHARED: unguarded, Delia paints
+;	this too, and Delia never asked.
 		LDA	$D020
 		PHA
 		LDA	#$0D
 		STA	$D020
+	.endif
 
 ;	Does the whole thing fit in the ring?  Then it is not a
 ;	streaming job at all - load it once, point the hardware
@@ -533,8 +538,10 @@ _sandyBegin:
 
 		JSR	_sandyResident
 
+	.if	DEF_SYN_RASTDBG
 		PLA
 		STA	$D020
+	.endif
 
 		PLZ
 		PLY
@@ -619,8 +626,10 @@ _sandyBegin:
 		LDA	#$01
 		STA	flgSndGate0, X
 
+	.if	DEF_SYN_RASTDBG
 		PLA
 		STA	$D020
+	.endif
 
 		PLZ
 		PLY

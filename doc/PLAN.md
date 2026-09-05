@@ -259,7 +259,27 @@ traffic pushes the poll out; even there it is a few milliseconds against a
 - a pitch that is supposed to be somewhere specific at a given moment - turns
 the same few milliseconds into a wrong note.
 
-## One flag for the raster debug
+## ~~One flag for the raster debug~~ - DONE
+
+`DEF_SYN_RASTDBG` and `DEF_SYN_BEATS` in `austin.s`, both off. Two rather than
+one, because they are different kinds of thing: the border says where the TIME
+goes and is only ever useful to whoever is changing the engine, while the beat
+counter is useful to whoever is listening. Both build both ways - a guard that
+only compiles one way is a trap, so it was checked rather than assumed.
+
+**Neither was ever expensive, and that is worth writing down so nobody switches
+them off for the wrong reason.** A border write is four cycles. The beat print
+is under a thousand cycles twice a second at 120bpm - five parts per million of
+a 40MHz machine - and it runs in the main loop rather than the tick. They are
+off because scaffolding does not ship, not because they cost anything. Turning
+them off saved 131 bytes in Rene and 17 in Delia.
+
+There is no console or serial output on the machine at all, and there never was:
+nothing writes `$FFD2` or `$D643`. The printing that scrolls past while a
+fixture is built is `mkbank.py` and `mkmidi.py` on the host, which never go near
+the MEGA65.
+
+### The original note
 
 **Small, and it has already leaked once.** The border scaffolding grew a piece
 at a time and now spans two files and both programs:

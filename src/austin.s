@@ -69,6 +69,34 @@ numConvHeapPtr		=	$C6
 ;chip RAM directly, so both see the same bytes.
 ADDR_SCREEN			=	$E000
 
+;Development scaffolding, for BOTH programs, and off in anything
+;anybody else runs.
+;
+;RASTDBG paints the border to say where the time is going: black
+;between interrupts, white while the tick works, light blue inside
+;handleEvent, RED and sticky from the first late tick, and light
+;green while a deferred sample transfer runs.  It earned its place -
+;the late ticks were found by watching red and the cost of fixing
+;them was confirmed by watching green move out of the interrupt -
+;but the green lives in sandy, and sandy is SHARED, so Delia painted
+;it too and nobody had asked it to.
+;
+;BEATS prints the beat, top right, so a tester asked to listen at a
+;particular moment has somewhere musical to be.  Separate because it
+;is a different kind of thing: the border says where the TIME goes
+;and is only ever useful to whoever is changing the engine, while
+;the beat is useful to whoever is listening to it.
+;
+;Neither is expensive, and it is worth writing down that they are
+;not, so nobody switches them off for the wrong reason.  A border
+;write is four cycles.  The beat print is under a thousand cycles
+;twice a second at 120bpm - five parts per million of a 40MHz
+;machine, and it runs in the main loop rather than the tick.  They
+;are off because scaffolding does not ship, not because they cost
+;anything.
+	.define		DEF_SYN_RASTDBG		0
+	.define		DEF_SYN_BEATS		0
+
 ;How often anything clocked in REAL time is stepped - the sample
 ;envelope, the vibrato, and the portamento that is coming.  Shared,
 ;because the step tables are calibrated in milliseconds and a table

@@ -232,9 +232,10 @@ main:
 ;	picked up within microseconds of coming due.
 		JSR	sandyPoll
 
+	.if	DEF_SYN_BEATS
 ;	The beat, if it moved.  Out here rather than in the tick
 ;	because printing is five stores and a divide loop, and the
-;	whole point of this session was getting work OUT of the tick.
+;	whole point of that session was getting work OUT of the tick.
 		LDA	flgRenBeat
 		BEQ	@nobeat
 
@@ -244,6 +245,7 @@ main:
 		JSR	showBeat
 
 @nobeat:
+	.endif
 ;		LDA	#$03
 ;		STA	$D020
 ;
@@ -444,6 +446,7 @@ main:
 		JMP	main
 
 
+	.if	DEF_SYN_BEATS
 ;-----------------------------------------------------------
 showBeat:
 ;-----------------------------------------------------------
@@ -464,6 +467,7 @@ showBeat:
 		STA	numConvVALUE + 1
 
 		JMP	numConvPRTINT
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -1299,8 +1303,10 @@ plyrIRQ:
 ;		AND	#$01
 ;		STA	$D020
 
+	.if	DEF_SYN_RASTDBG
 		LDA	#$01
 		STA	$D020
+	.endif
 
 ;	Left over from bringing the player up.  The values behind these
 ;	are still live - the key loop edits them - it is only the display
@@ -1363,6 +1369,7 @@ plyrIRQ:
 		LDA	#$04
 		STA	cntRenCatch
 
+	.if	DEF_SYN_BEATS
 ;	One tick off the beat.  Sixteen bit because the PPQN is, and
 ;	decremented before it is tested so the FIRST playing tick lands
 ;	on beat one - which is where an event at tick zero happens.
@@ -1391,6 +1398,7 @@ plyrIRQ:
 @beat1:
 		LDA	#$01
 		STA	flgRenBeat
+	.endif
 
 @loop0:
 		LDA	cntRenNEvt
@@ -1400,16 +1408,20 @@ plyrIRQ:
 
 		BNE	@update0
 
-    LDA $D020
-    PHA
-    LDA #$0E
-    STA $D020
+	.if	DEF_SYN_RASTDBG
+		LDA	$D020
+		PHA
+		LDA	#$0E
+		STA	$D020
+	.endif
 
 		JSR	handleEvent
 		LBCS	@fail0
 
-    PLA 
-    STA $D020
+	.if	DEF_SYN_RASTDBG
+		PLA
+		STA	$D020
+	.endif
 
 		LDA	flgRenRsrt
 		LBNE	@finish
@@ -1558,8 +1570,13 @@ plyrIRQ:
 ;		STA	$DC0D
 
 @done:
+	.if	DEF_SYN_RASTDBG
 ;	The border is this IRQ's own instrument: black between entries,
 ;	white while it works, and RED from the first time it ran late.
+;
+;	flgRenLate itself is NOT behind the flag - it is the verdict on
+;	whether the player kept up, and something wants to read it back
+;	whether or not anybody is watching the screen.
 		LDA	flgRenLate
 		BEQ	@black
 
@@ -1571,6 +1588,7 @@ plyrIRQ:
 @black:
 		LDA	#$00
 		STA	$D020
+	.endif
 
 @restore:
 		PLZ
