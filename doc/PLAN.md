@@ -775,8 +775,6 @@ depending on what anyone remembers seeing.
 
 ## Loose ends
 
-- **Written permission from the tcpipstack author.** Emailed, no reply yet.
-  `LICENSE` currently states it as settled, which it is not.
 - **InsDesigner is the primary authoring tool, not the command line.** The
   `mkbank.py` CLI exists for scripted fixtures and for tests; a bank being
   written for a piece is authored in the GUI, because the wave and pulse table

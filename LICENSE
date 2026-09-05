@@ -42,11 +42,27 @@ its macros. `src/frau.s` calls a few of Delia's screen helpers from
 ### Where it came from
 
 `nigel.s` and `mustafa.s` are ports, in house style, of the MEGA65 BASIC
-Ethernet Library (`tcpipstack`). Its author gave express permission for this
-code to be licensed on any terms, in exchange for improvements being
-contributed back. `eth.asm` in that library carries an explicit public domain
-dedication. Attribution is kept in the module headers and is not a condition
-anybody imposed - it is there because it is true.
+Ethernet Library (`tcpipstack`). **Its author has confirmed that the library
+is public domain in its entirety**, with no condition attached:
+
+> hey on the license thing - have at it.  its public domain.
+>
+> -- xlar54, the library's author, 5 September 2026
+
+It was worth asking for. `eth.asm` carries an explicit public domain
+dedication but the other files do not, and the repository has no licence file
+covering them, so on paper most of the library was simply unlicensed. That is
+a thin footing for work that intends to carry commercial terms of its own.
+
+**This paragraph is the record**, and it needs to stay. The upstream files
+still do not carry the dedication, so there is nothing to point at over there
+if the question is asked again.
+
+An earlier version of this file said the permission came in exchange for
+improvements being contributed back. No such condition was ever asked for.
+Attribution is kept in the module headers, and contributing improvements back
+is worth doing, for the same reason: not because anybody imposed it, but
+because it is true and because it is how this ends up being worth having done.
 
 Everything else in the MIT list is original work. `bigglesworth.s` and
 `minime.s` in particular are not ports of anything; they were written here
