@@ -229,13 +229,30 @@ the driver lands**, with no new per-voice state.
 
 ### The octave to check first
 
-The `-$1F` offset does not obviously agree with the chip. At the AdLib clock,
-F-number `$200` in block 0 sounds at about 24.3Hz, while MIDI note 31 is G1 at
-49.0Hz - an octave apart. Either the core clocks the FM at twice the AdLib
-rate, or the old driver's music was transposed to suit, or the offset is
-simply wrong.
+**This table is stock AdLib and was never retuned for this machine.** The
+canonical octave is
 
-**One note against a SID voice settles it**, and it should be settled before
+    $157 $16B $181 $198 $1B0 $1CA $1E5 $202 $220 $241 $263 $287
+
+and its index 7 - G - is `$202` against this table's `$200`. It is the same
+table entered at G rather than at C, which is precisely what an offset of
+`-$1F` wants: `31 mod 12` is 7. Whatever the offset is doing, it is the
+original driver's own convention and not an adjustment for the MEGA65's bus or
+port arrangement.
+
+That still leaves an octave unaccounted for. At the AdLib clock, F-number
+`$200` in block 0 sounds at about 24.3Hz, while MIDI note 31 is 49.0Hz.
+Rewritten against a C-based table the offset is `block = (note div 12) - 2`,
+where the convention most AdLib drivers use is `- 1` - so it is one octave, in
+the note numbering, in code that came from elsewhere. The likeliest reading is
+that whatever produced the source material numbered its notes an octave down.
+
+The table itself is also uniformly about 16 cents flat, because `$200` is a
+round number where the note wants `$205`. That is inherited too, it is
+consistent across the whole table so intervals are unaffected, and it is worth
+correcting when the table is rebuilt rather than living with.
+
+**One note against a SID voice settles both**, and it should be settled before
 the table is trusted, because everything else here assumes the table is right.
 
 ## Driver rules carried over from the old code
