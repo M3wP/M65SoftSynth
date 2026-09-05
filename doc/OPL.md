@@ -463,16 +463,26 @@ bend path needs an explicit normalise: **if the interpolated F-number reaches
 `$400`, halve it and step the block.** The seam stays exact, because halving
 1034 gives 517 back.
 
-**Generate and check these rather than trusting them here.** They want a
-`tools/oplcheck.py` beside `patchcheck.py` and `bendcheck.py`, which exist for
-precisely this: a single wrong table entry still assembles and still sounds.
+**`tools/oplcheck.py` checks all of this**, beside `patchcheck.py` and
+`bendcheck.py` and for the same reason: a single wrong table entry still
+assembles and still sounds. It reads the table out of `herbie.s` rather than
+re-deriving it, models `_herbieFreq` instruction for instruction across the
+keyboard, and walks every note against every bend offset. `--rate` regenerates
+the table for a different measured rate, so a re-measurement is one command.
 
-It should take `fs` as an argument rather than baking it in, so that whatever
-the core turns out to use regenerates the table in one command, and it should
-walk every MIDI note against every bend offset asserting the F-number stays
-inside ten bits and monotonic. That is the check the wrap note below actually
-needs, and it is a hundred thousand evaluations that take no time and make no
-sound.
+Two things it settled.
+
+**The `$400` normalise is not dead code.** It fires 286 times across a +/- 2
+semitone sweep. That was the worry worth checking - it only triggers near the
+top of an octave under a deep bend, which is exactly the kind of path that
+tests clean and fails in a piece of music.
+
+**Rounding the interpolation instead of truncating is not worth it.** It buys
+0.16 cents - 2.98 becomes 2.82 - because the error is dominated by the chip's
+own F-number spacing, 3.31 cents per step at the bottom of the table, plus the
+table's residual. The truncating form above stands and the assembly needs no
+extra `ADC`. Recorded because the next person to read that line will have the
+same idea.
 
 ## Driver rules carried over from the old code
 

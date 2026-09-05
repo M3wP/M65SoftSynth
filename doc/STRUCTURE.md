@@ -89,6 +89,7 @@ dependency-free and runs on any Python 3.
 | `mmadump.py` | Prints the event stream of a `.mma` |
 | `deliasend.py` | Finds Delia on the network and sends it a device, straight over UDP with no MIDI stack |
 | `patchcheck.py`, `bendcheck.py` | Model the engine's arithmetic against `benito.s` itself |
+| `oplcheck.py` | The same for the OPL: reads the F-number table out of `herbie.s`, models `_herbieFreq`, and walks every note against every bend offset. `--rate` regenerates the table for a newly measured sample rate |
 | `scottcheck.py` | 25 checks on the SysEx protocol, including a transcription of `scott.s` run against the real streams |
 | `fraucheck.py` | Reads the `.byte` table out of `frau.s` and walks it as a DNS message |
 
