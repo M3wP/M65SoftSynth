@@ -165,8 +165,8 @@ channel numbers.
 | 68 | legato — a note on for a channel that is already sounding changes its **pitch** instead of retriggering |
 | 70 | filter mode and routing: 0 off, 1 low, 2 band, 4 high, 5 notch |
 | 71 | filter resonance — **on an FM channel this is feedback**, see below |
-| 72, 73 | release and attack — SID **and** sample channels |
-| 75 | decay — **SID channels only**, a sample voice has no decay stage |
+| 72, 73 | release and attack — SID, sample **and** FM |
+| 75 | decay — SID and FM. **Not** sample channels: a sample voice has no decay stage |
 | 74 *or* 16 | filter cutoff, coarse — **on an FM channel this is brightness**, see below |
 | 48 | filter cutoff, fine — the LSB partner of CC 16 |
 | 120 | all sound off — takes notes the pedal is holding |

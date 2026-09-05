@@ -1697,6 +1697,16 @@ benitoStop:
 		STA	$D740
 		STA	$D750
 
+;	And the FM chip, which this did not do for as long as it
+;	existed - stopping playback left nine voices and five drums
+;	sounding.
+;
+;	Worth naming why it was missed, because it is the third time:
+;	this routine has no device BRANCH to audit.  It is a list of
+;	registers, and a device that is absent from a list is invisible
+;	to any sweep that looks for a test naming the wrong set.
+		JSR	herbieSilence
+
 		RTS
 
 
@@ -3371,12 +3381,21 @@ _benitoCCChange:
 		CMP	#VAL_BEN_DEV_SID
 		BEQ	@moddev
 
+		CMP	#VAL_BEN_DEV_OPL
+		BEQ	@moddev
+
 		CMP	#VAL_BEN_DEV_DAC
 		LBNE	@exit2
 
 @moddev:
-;	Which of the two it is decides how the wheel coming back to
-;	zero re-seats, at the bottom of this
+;	Which of the THREE it is decides how the wheel coming back to
+;	zero re-seats, at the bottom of this.
+;
+;	The OPL was missing here, and the arithmetic behind it was
+;	not - _herbieVAdj has read valBenMDep0 and called
+;	_benitoDACSwing since the modulation walk went in.  It simply
+;	read a depth this routine never wrote, so FM vibrato was a
+;	complete signal path with nothing at the front of it.
 		STA	valBenTmp3
 
 ;	Drums do not wobble
@@ -3457,6 +3476,31 @@ _benitoCCChange:
 		LBNE	@exit2
 
 		LDA	valBenTmp3
+		CMP	#VAL_BEN_DEV_OPL
+		BNE	@ztstdac
+
+;	An FM voice re-seats through the routine that builds its
+;	offset from all three sources, which now finds a depth of
+;	zero and gives back whatever bend and glide are standing.
+;
+;	Every voice the channel owns, because POLY.
+		LDX	#$FF
+@zopl:
+		JSR	_herbieNextVoice
+		BCS	@zoplx
+
+		LDA	valHrbKey0, X
+		CMP	#$FF
+		BEQ	@zopl
+
+		JSR	_herbieVPitch
+
+		BRA	@zopl
+
+@zoplx:
+		RTS
+
+@ztstdac:
 		CMP	#VAL_BEN_DEV_DAC
 		BNE	@zsid
 
@@ -5721,6 +5765,50 @@ _benitoPedalUp:
 
 
 ;-----------------------------------------------------------
+_benitoSilenceOPL:
+;-----------------------------------------------------------
+;	Silence every FM voice channel .A owns, and every drum if it
+;	is a kit.
+;
+;	All Sound Off and All Notes Off come to the same thing here,
+;	unlike on the other two devices.  Dropping KEY-ON is the only
+;	stop the chip has - there is no TEST bit to halt an envelope
+;	mid-release - so the release always runs.
+
+		LDX	#$FF
+@loop0:
+		JSR	_herbieNextVoice
+		BCS	@drums0
+
+		JSR	herbieVoiceOff
+
+		BRA	@loop0
+
+@drums0:
+;	And the kit.  A PERKEY channel's notes are not on voices at
+;	all - each drum is its own hardware - so the walk above
+;	cannot have caught them.
+		LDY	valBenCurCh
+		LDA	valBenChFlg0, Y
+		AND	#VAL_BEN_CHFLG_PKEY
+		BEQ	@exit0
+
+		LDX	#$01
+@loop1:
+		PHX
+		TXA
+		JSR	herbieDrumOff
+		PLX
+
+		INX
+		CPX	#$06
+		BNE	@loop1
+
+@exit0:
+		RTS
+
+
+;-----------------------------------------------------------
 _benitoChanSilence:
 ;-----------------------------------------------------------
 ;	Silence channel X.
@@ -5740,6 +5828,12 @@ _benitoChanSilence:
 		CMP	#VAL_BEN_DEV_SID
 		BEQ	@voice
 
+		CMP	#VAL_BEN_DEV_OPL
+		BNE	@tstdac
+
+		JMP	_benitoSilenceOPL
+
+@tstdac:
 		CMP	#VAL_BEN_DEV_DAC
 		LBNE	@exit
 

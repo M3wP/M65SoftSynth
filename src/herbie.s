@@ -1489,6 +1489,50 @@ herbieVoiceOn:
 
 
 ;-----------------------------------------------------------
+herbieSilence:
+;-----------------------------------------------------------
+;	Stop every FM voice and every drum, whatever is playing them.
+;
+;	Unlike a note off this does not ask which channel owns what,
+;	and it does not need to - not having to know what is sounding
+;	is the whole point of a stop.
+;
+;	The releases still run.  Dropping KEY-ON is the only stop the
+;	chip has - there is no TEST bit to halt an envelope where it
+;	stands - so All Sound Off and All Notes Off come to the same
+;	thing on this device, which they do not on the other two.
+
+		LDX	#$00
+@loop0:
+		PHX
+		JSR	herbieVoiceOff
+		PLX
+
+		INX
+		CPX	#VAL_BEN_NUMOVCE
+		BNE	@loop0
+
+;	And the five drum triggers, together.  They are five bits of
+;	one chip-global register that also carries rhythm mode's
+;	enable and both LFO depths, so this clears the triggers and
+;	leaves the rest exactly as it found it.
+		LDX	#$01
+@loop1:
+		LDA	#$FF
+		STA	valHrbDKey0, X
+
+		INX
+		CPX	#$06
+		BNE	@loop1
+
+		LDA	valHrbBD
+		AND	#(255 - $1F)
+		STA	valHrbBD
+
+		JMP	_herbieBDWr
+
+
+;-----------------------------------------------------------
 herbieRhythm:
 ;-----------------------------------------------------------
 ;	Turn rhythm mode on.  Chip global, and it CONSUMES melodic
