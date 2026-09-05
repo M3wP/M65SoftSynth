@@ -814,6 +814,81 @@ tested from imported data** - the roles have to be assigned by hand, or a kit
 authored from scratch. Worth knowing before the rhythm path is built and
 somebody goes looking for a drum bank to try it on.
 
+## Dual voice, which is our chorus
+
+**Designed, not built.** Recorded here because POLY and voice claiming are the
+next piece of work and they are what has to leave room for it.
+
+DMX's GENMIDI format carries *two* 16-byte voices per instrument plus a signed
+fine tune that applies to voice 2 only. With the double-voice flag set the
+driver allocates two OPL channels for one note and detunes the second. The
+beating between them is the chorus. That is the whole trick, and it costs
+exactly double the polyphony.
+
+We take the mechanism and move where it is declared.
+
+### It lives in the map, not in the patch
+
+DMX bakes it into the instrument. We put it on the **channel**, beside `POLY`
+and `PERKEY`, for three reasons:
+
+- The `$30` record is 24 bytes and a second voice doubles it.
+- The device map already carries per-channel flags, and "dual, detune N" is
+  channel state in exactly the way `POLY` is.
+- It composes. Any patch becomes dual without a second patch being authored,
+  and the same patch can be single on one channel and dual on another.
+
+What DMX gets from baking it in is that its two voices can be **different
+patches**, which is much of its character - a bright voice against a dull one
+is not the same thing as one voice against itself. So the map names a second
+patch index, with `$FF` meaning *the same patch again*. Cheap, and it covers
+both.
+
+### The same mechanism on the SID, and a second chip for width
+
+A dual voice claims two voices **on its own device**: two OPL channels, or two
+SID voices. It is not one device chorusing another.
+
+That matters because chorus works by beating between **near-identical
+partials**. A SID pulse wave against an OPL FM patch shares almost no spectrum,
+so detuning one against the other gives two instruments in near-unison - a
+layer, which may be musically excellent but is a different feature and must not
+be called chorus.
+
+On the SID there is a bonus the OPL cannot have: **put the second voice on a
+different chip**. The MEGA65's four SIDs are already panned, so a dual voice
+spread across two of them is detuned *and* stereo, for no extra cost at all.
+The OPL is mono and cannot be panned even in the mixer, so its dual voice is
+detune only.
+
+### Depth is detune; motion is counterphase
+
+The detune is an addend on `valBenPBOf0`, in 256ths of a semitone, which is the
+same array bend, vibrato and portamento already arrive through. There is no new
+arithmetic anywhere.
+
+**There is no delay line and there cannot be one.** A real chorus modulates a
+delay, and we have neither the memory for one nor any way to delay an FM
+oscillator. What a delay is actually wanted for is *motion* - two statically
+detuned voices sit still and sound like one slightly sour voice.
+
+So motion comes from running the second voice's vibrato **180 degrees out of
+phase** with the first. The LFO sign is already a byte, so this is one bit per
+voice, and detune plus counterphase moves the way a chorus moves.
+
+A few milliseconds of **note-on delay** is also cheap and does thicken an
+attack, but it smears the transient - which on a percussive FM patch is the
+character. **Space is reserved for it in the map and it is off.**
+
+### The polyphony arithmetic, which is the real cost
+
+Nine melodic voices. A dual-voiced channel plays **four** notes. With rhythm
+mode holding channels 6, 7 and 8, six melodic voices means **three**.
+
+Voice stealing starts to matter in a way it does not today, and both halves of
+a dual note have to be stolen together - a half-stolen dual voice is a detuned
+note playing alone, which is worse than either outcome.
+
 ## Still to decide
 
 - **Bank select.** `PLAN.md` flags the record-byte and drum-map-page questions

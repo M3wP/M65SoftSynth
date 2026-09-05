@@ -979,6 +979,31 @@ valBenRel0:
 	.byte		$FF
 	.endrepeat
 
+;CC 71, feedback, and CC 74, brightness - both OPL only, and both
+;$FF for "never sent, so the patch's own value stands".
+;
+;The sentinel is the whole reason these do not break every existing
+;patch.  Any other resting value would override the instrument from
+;the first note, which would quietly make the position a DAW happens
+;to leave its knobs in part of the sound.
+;
+;Stored raw, 0 to 127, and scaled in _herbieVApply.  Unlike the
+;envelope pair these are NOT scaled here, because the two fields
+;they feed are different widths - three bits of feedback and six of
+;total level - and one of them inverts.
+	.export	valBenOFbk0
+	.export	valBenOBri0
+
+valBenOFbk0:
+	.repeat	VAL_BEN_NUMMCHN
+	.byte		$FF
+	.endrepeat
+
+valBenOBri0:
+	.repeat	VAL_BEN_NUMMCHN
+	.byte		$FF
+	.endrepeat
+
 ;Mod wheel depth, pre-scaled by VAL_BEN_MODFAC.  Per MIDI channel and
 ;not per voice: the wheel belongs to the channel, and under POLY one
 ;channel will be driving several voices from this one value.
@@ -2759,6 +2784,9 @@ _benitoCCChange:
 		CMP	#VAL_BEN_DEV_DAC
 		BEQ	@dac
 
+		CMP	#VAL_BEN_DEV_OPL
+		BEQ	@opl
+
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
@@ -2813,6 +2841,52 @@ _benitoCCChange:
 
 @exit:
 		RTS
+
+@opl:
+;	.X is the OPL voice, valBenCurCh the channel that owns it.
+;
+;	Both numbers are ones the SID branch uses for something else -
+;	71 is resonance there and 74 is cutoff - and neither collides,
+;	because a channel reaches one branch or the other and never
+;	both.  That is the pattern CC 7 set.
+;
+;	The envelope trio is NOT here.  It is device independent,
+;	stored at the top of this routine, and read at note on by
+;	_herbieVApply - the same "next note only" rule the SID states.
+		LDA	valBenBuf0 + 1
+
+		CMP	#$47
+		BEQ	@oplfbk
+
+		CMP	#$4A
+		BNE	@exit
+
+;	CC 74, brightness
+		LDY	valBenCurCh
+		LDA	valBenBuf0 + 2
+		STA	valBenOBri0, Y
+
+		BRA	@oplset
+
+@oplfbk:
+;	CC 71, feedback
+		LDY	valBenCurCh
+		LDA	valBenBuf0 + 2
+		STA	valBenOFbk0, Y
+
+@oplset:
+;	And onto the voice, live.  Unlike the envelope, both of these
+;	are heard for as long as a note lasts rather than only at the
+;	front of it, so a live rewrite is the entire point of them.
+;
+;	One voice, because the map names one.  Under POLY this becomes
+;	a walk of the channel's own voices, the way _benitoPedalUp
+;	already does it for the SID.
+		LDA	valHrbKey0, X
+		CMP	#$FF
+		BEQ	@exit
+
+		JMP	_herbieVApply
 
 @envrel:
 		JMP	_benitoSRel
@@ -5078,6 +5152,25 @@ _benitoNoteOff:
 		CMP	valBenBuf0 + 1
 		LBNE	@exit
 
+;	The sustain pedal holds the note past its note off.  The key
+;	is cleared EITHER WAY, which reads wrong and is not: the note
+;	is logically over and a new one may take the voice, and the
+;	hold flag is what remembers something is still sounding.
+;
+;	Word for word the SID's rule, including the consequence - a
+;	held voice stops following the wheel, because the modulation
+;	walk tests the key.
+		LDY	valBenCurCh
+		LDA	valBenPedal0, Y
+		BEQ	@oplrel
+
+		LDA	#$FF
+		STA	valHrbKey0, X
+		STA	valHrbHld0, X
+
+		LBRA	@exit
+
+@oplrel:
 		JMP	herbieVoiceOff
 
 @dev0:
@@ -5248,6 +5341,9 @@ _benitoPedalUp:
 		JSR	_benitoChanDev
 		BCS	@exit
 
+		CMP	#VAL_BEN_DEV_OPL
+		BEQ	@opl0
+
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
@@ -5272,6 +5368,21 @@ _benitoPedalUp:
 		JSR	_benitoWrSIDCtl
 
 		JMP	@loop0
+
+@opl0:
+;	The OPL voice the map names.  Its note off was consumed when
+;	the pedal caught it, so this is where the release finally
+;	runs - and herbieVoiceOff is that release, since dropping
+;	KEY-ON is all the chip needs to enter its release phase.
+;
+;	One voice, because the map names one.  POLY makes this a walk.
+;
+;	JSR and fall through to @exit rather than JMP - .X was pushed
+;	on the way in and Reset All Controllers is still using it.
+		LDA	valHrbHld0, X
+		BEQ	@exit
+
+		JSR	herbieVoiceOff
 
 @exit:
 		PLX
@@ -5447,6 +5558,14 @@ _benitoResetCtrl:
 		STA	valBenAtk0, X
 		STA	valBenDcy0, X
 		STA	valBenRel0, X
+
+;	And the OPL's pair, for the same reason and by the same
+;	sentinel.  Not pushed to the chip: a sounding note keeps the
+;	timbre it was played with, exactly as expression going back to
+;	127 does not lift a note that has already settled.  The next
+;	note gets the patch.
+		STA	valBenOFbk0, X
+		STA	valBenOBri0, X
 
 ;	Legato off, and portamento with it.  They are pedals in all but
 ;	name and the spec resets the pedals - which is also what makes a

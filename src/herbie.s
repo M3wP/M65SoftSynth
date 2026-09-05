@@ -120,6 +120,76 @@ valHrbB0v0:
 	.byte		$00
 	.endrepeat
 
+;Which MIDI channel is driving each voice, $FF for none.
+;
+;Note on had valBenCurCh standing and nothing else needed to ask, so
+;the voice never learned it.  A controller does need to ask - CC 74
+;arrives on a channel and has to find whatever that channel is
+;sounding - and so does the modulation walk.
+	.export	valHrbChn0
+
+valHrbChn0:
+	.repeat	VAL_BEN_NUMOVCE
+	.byte		$FF
+	.endrepeat
+
+;The note's velocity, kept because the carrier's total level is
+;rebuilt from patch, controllers AND velocity together - so a
+;controller arriving later has to be able to put the velocity back.
+valHrbVel0:
+	.repeat	VAL_BEN_NUMOVCE
+	.byte		$7F
+	.endrepeat
+
+;The patch bytes the controllers and velocity reach, per voice, AS
+;PROGRAMMED - the chip cannot be read back, so this is the only
+;place the unmodified value survives.
+;
+;It holds the PATCH's value and never the modified one.  That is
+;what makes every controller absolute against the patch instead of
+;relative to whatever the last one left, and it is the difference
+;between two controllers on one register composing and drifting.
+;
+;Five bytes rather than all eleven, because these are all the
+;controllers reach: modulator $40 is brightness, carrier $40 is
+;loudness, carrier $60 and $80 are the envelope, and $C0 carries
+;feedback and the connection bit.  MULT, the waveforms, the key
+;scaling and the modulator's own envelope are patch only and are
+;written once and left alone.
+valHrbPMTL0:
+	.repeat	VAL_BEN_NUMOVCE
+	.byte		$3F
+	.endrepeat
+
+valHrbPCTL0:
+	.repeat	VAL_BEN_NUMOVCE
+	.byte		$00
+	.endrepeat
+
+valHrbPCAD0:
+	.repeat	VAL_BEN_NUMOVCE
+	.byte		$00
+	.endrepeat
+
+valHrbPCSR0:
+	.repeat	VAL_BEN_NUMOVCE
+	.byte		$00
+	.endrepeat
+
+valHrbPC00:
+	.repeat	VAL_BEN_NUMOVCE
+	.byte		$F0
+	.endrepeat
+
+;Held past its note off by the sustain pedal.  The key is cleared
+;either way, because the note is logically over and a new one may
+;take the voice - this is what remembers something is still
+;sounding.  Exactly valBenVHld0's job on the SID side.
+valHrbHld0:
+	.repeat	VAL_BEN_NUMOVCE
+	.byte		$00
+	.endrepeat
+
 
 ;One octave of F-numbers, G to F sharp, MEASURED.
 ;
@@ -150,6 +220,39 @@ valHrbA0:
 	.byte		$00
 valHrbB0:
 	.byte		$00
+
+;What _herbieVApply is building.  All five are assembled before any
+;of them is written, so a clamp or a branch part way through cannot
+;leave the chip holding half an update.
+valHrbApM4:
+	.byte		$00
+valHrbApC4:
+	.byte		$00
+valHrbApC6:
+	.byte		$00
+valHrbApC8:
+	.byte		$00
+valHrbApC0:
+	.byte		$00
+
+;Velocity as an attenuation in TL steps, 0 to 63.
+valHrbAtt:
+	.byte		$00
+
+;Velocity to total level, indexed by velocity >> 2.
+;
+;Amplitude roughly proportional to (v/127) ** 1.5, which puts 100 at
+;3dB down and 15 at 28dB - against 9.75 and 42 for the straight line
+;this replaced.  The entry for each bucket is taken at v = i * 4 + 3,
+;so the last one is velocity 127 and is exactly nought.
+;
+;It bottoms out at 63 rather than running to silence, because 63 IS
+;the field - 47dB down is as quiet as an operator goes.
+valHrbVelT:
+	.byte		63, 50, 42, 37, 33, 30, 27, 24
+	.byte		22, 21, 19, 17, 16, 15, 13, 12
+	.byte		11, 10, 9, 8, 7, 7, 6, 5
+	.byte		4, 4, 3, 2, 2, 1, 1, 0
 
 valHrbTmp:
 	.byte		$00
@@ -247,14 +350,25 @@ strHrbFlt:
 ;what the first hardware run gave.
 ;
 ;Speaker left, speaker right, then the two headphone sides.  Each
-;coefficient is sixteen bits so both bytes are written.  The
-;numbers are opl2test.s's, and are the one thing worth taking from
-;that file.
+;coefficient is sixteen bits so both bytes are written.
+;
+;$B31A, which is munch's valMnchLLVol - what every digi source is
+;already set to, and about -3dB.
+;
+;NOT full scale, deliberately.  This is a summing mixer into
+;sixteen bits with no headroom management at all, so a source at
+;full scale is a source that clips the moment anything else plays.
+;
+;It was $A0A0, from opl2test.s along with the rest of that file's
+;numbers - and it is worth being honest that this change is worth
+;0.95dB.  The device sounded quiet for two other reasons entirely:
+;a velocity curve that cost 9.75dB at velocity 100, and a key off
+;that wrote $B0 as nought and took the block with it.
 valHrbMixer:
-	.byte		$1C, $A0, $1D, $A0
-	.byte		$3C, $A0, $3D, $A0
-	.byte		$DC, $A0, $DD, $A0
-	.byte		$FC, $A0, $FD, $A0
+	.byte		$1C, $1A, $1D, $B3
+	.byte		$3C, $1A, $3D, $B3
+	.byte		$DC, $1A, $DD, $B3
+	.byte		$FC, $1A, $FD, $B3
 
 
 ;-----------------------------------------------------------
@@ -731,6 +845,27 @@ herbieProgram:
 		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::car)
 		JSR	_herbieOper
 
+;	The five bytes a controller or a velocity can reach, kept as
+;	the PATCH has them.  The chip cannot be read back, so this is
+;	the only copy of the unmodified value that survives.
+		LDX	valHrbVce
+
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::mod + 1)
+		LDA	(ptrBenitoA32 + 2), Y
+		STA	valHrbPMTL0, X
+
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::car + 1)
+		LDA	(ptrBenitoA32 + 2), Y
+		STA	valHrbPCTL0, X
+
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::car + 2)
+		LDA	(ptrBenitoA32 + 2), Y
+		STA	valHrbPCAD0, X
+
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::car + 3)
+		LDA	(ptrBenitoA32 + 2), Y
+		STA	valHrbPCSR0, X
+
 ;	And $C0, which is per CHANNEL rather than per operator.  The
 ;	high nibble is forced on: the core ignores it, an unfixed core
 ;	needs it, and a real OPL3 reads it as all four outputs
@@ -739,14 +874,275 @@ herbieProgram:
 		LDA	(ptrBenitoA32 + 2), Y
 		AND	#$0F
 		ORA	#$F0
-		TAX
 
+;	Shadowed with the high nibble ALREADY forced, so the feedback
+;	controller can mask against it without having to know why it
+;	is there.
+		LDX	valHrbVce
+		STA	valHrbPC00, X
+
+		TAX
 		LDA	valHrbVce
 		CLC
 		ADC	#$C0
 		JSR	_herbieWrite
 
+;	And now the five that are not simply the patch.  They were
+;	written raw above; this puts the controllers and the velocity
+;	on top of them.
 		LDX	valHrbVce
+		JSR	_herbieVApply
+
+		LDX	valHrbVce
+		RTS
+
+
+;-----------------------------------------------------------
+_herbieVApply:
+;-----------------------------------------------------------
+;	Rebuild and write the five registers that channel controllers
+;	and velocity reach, for the voice in .X, which survives.
+;
+;	Every one of them starts from the patch shadow rather than
+;	from what is currently on the chip.  That is what makes each
+;	controller absolute against the patch instead of relative to
+;	whatever the last one left behind - two controllers on one
+;	register compose, rather than drifting apart.
+;
+;	A voice with no channel gets the patch exactly as authored.
+
+		STX	valHrbVce
+
+		TXA
+		ASL
+		TAY
+
+		LDA	valHrbOpOf, Y
+		STA	valHrbTmp2
+		LDA	valHrbOpOf + 1, Y
+		STA	valHrbTmp2 + 1
+
+		LDA	valHrbPMTL0, X
+		STA	valHrbApM4
+		LDA	valHrbPCTL0, X
+		STA	valHrbApC4
+		LDA	valHrbPCAD0, X
+		STA	valHrbApC6
+		LDA	valHrbPCSR0, X
+		STA	valHrbApC8
+		LDA	valHrbPC00, X
+		STA	valHrbApC0
+
+;	Velocity as an attenuation, through a table.
+;
+;	It was (127 - v) >> 1, which is linear in TOTAL LEVEL - and
+;	total level is 0.75dB a step, so that is linear in DECIBELS.
+;	A velocity does not mean that.  It put a firm note at 100 a
+;	full 9.75dB down on its own, which is most of why the whole
+;	device sounded quiet.
+;
+;	A table because the curve wanted is logarithmic and the
+;	arithmetic to approximate it costs more than 32 bytes.
+		LDA	valHrbVel0, X
+		LSR
+		LSR
+		TAY
+		LDA	valHrbVelT, Y
+		STA	valHrbAtt
+
+		LDY	valHrbChn0, X
+		CPY	#VAL_BEN_NUMMCHN
+		LBCS	@vel0
+
+;	CC 71, feedback - $C0 bits 3 to 1.  Timbre / Harmonic
+;	Intensity, and feedback is exactly that: how hard operator 1
+;	drives itself.  Three bits, so the top three of the value.
+		LDA	valBenOFbk0, Y
+		CMP	#$FF
+		BEQ	@bri0
+
+	.repeat	4
+		LSR
+	.endrepeat
+		ASL
+		AND	#$0E
+		STA	valHrbTmp
+
+		LDA	valHrbApC0
+		AND	#$F1
+		ORA	valHrbTmp
+		STA	valHrbApC0
+
+@bri0:
+;	CC 74, brightness - the modulator's total level.  On an FM
+;	patch that IS brightness, and it is the single most useful
+;	live control the chip has.
+;
+;	Total level is an ATTENUATION, so the sense inverts: 127 is
+;	brightest and that is TL 0.  KSL in the top two bits is patch
+;	data and survives untouched.
+		LDA	valBenOBri0, Y
+		CMP	#$FF
+		BEQ	@atk0
+
+		LSR
+		EOR	#$3F
+		STA	valHrbTmp
+
+		LDA	valHrbApM4
+		AND	#$C0
+		ORA	valHrbTmp
+		STA	valHrbApM4
+
+@atk0:
+;	CC 73, attack, on the carrier - the carrier's envelope is the
+;	loudness envelope, so it carries the same musical meaning it
+;	does on a SID voice.  The modulator's is timbral and stays
+;	patch data.
+;
+;	Effect is at the NEXT note on, the same rule _benitoSAtk
+;	states for the SID, and for the same reason: the chip uses
+;	attack and decay only while it is in those phases.
+		LDA	valBenAtk0, Y
+		CMP	#$FF
+		BEQ	@dcy0
+
+		JSR	@rate
+
+	.repeat	4
+		ASL
+	.endrepeat
+		STA	valHrbTmp
+
+		LDA	valHrbApC6
+		AND	#$0F
+		ORA	valHrbTmp
+		STA	valHrbApC6
+
+@dcy0:
+;	CC 75, decay - the low nibble of the same register.
+		LDA	valBenDcy0, Y
+		CMP	#$FF
+		BEQ	@rel0
+
+		JSR	@rate
+		STA	valHrbTmp
+
+		LDA	valHrbApC6
+		AND	#$F0
+		ORA	valHrbTmp
+		STA	valHrbApC6
+
+@rel0:
+;	CC 72, release.  Sustain level shares the byte and is patch
+;	data - there is no controller for it, because CC 11 already
+;	means expression and a second loudness knob would fight it.
+		LDA	valBenRel0, Y
+		CMP	#$FF
+		BEQ	@vel0
+
+		JSR	@rate
+		STA	valHrbTmp
+
+		LDA	valHrbApC8
+		AND	#$F0
+		ORA	valHrbTmp
+		STA	valHrbApC8
+
+@vel0:
+;	Velocity onto the CARRIER's total level - and which operator
+;	that is depends on CNT.  With CNT clear only operator 2 is
+;	heard, so only it scales.  With CNT set both are heard and
+;	both must.
+;
+;	Always scaling operator 2 is silently wrong on every additive
+;	patch, and scaling the modulator in FM mode does not change
+;	loudness at all - it changes brightness.  Inaudible in one
+;	direction, a filter sweep in the other.
+		LDA	valHrbApC4
+		LDX	valHrbApC4
+		JSR	@atten
+		STA	valHrbApC4
+
+		LDA	valHrbApC0
+		AND	#$01
+		BEQ	@write0
+
+		LDA	valHrbApM4
+		LDX	valHrbApM4
+		JSR	@atten
+		STA	valHrbApM4
+
+@write0:
+		LDA	valHrbTmp2
+		CLC
+		ADC	#$40
+		LDX	valHrbApM4
+		JSR	_herbieWrite
+
+		LDA	valHrbTmp2 + 1
+		CLC
+		ADC	#$40
+		LDX	valHrbApC4
+		JSR	_herbieWrite
+
+		LDA	valHrbTmp2 + 1
+		CLC
+		ADC	#$60
+		LDX	valHrbApC6
+		JSR	_herbieWrite
+
+		LDA	valHrbTmp2 + 1
+		CLC
+		ADC	#$80
+		LDX	valHrbApC8
+		JSR	_herbieWrite
+
+		LDA	valHrbVce
+		CLC
+		ADC	#$C0
+		LDX	valHrbApC0
+		JSR	_herbieWrite
+
+		LDX	valHrbVce
+		RTS
+
+@atten:
+;	Add the velocity attenuation to the total level in .A, keeping
+;	the key scale bits from .X and clamping rather than wrapping -
+;	an overflow here would come out as a note louder than the one
+;	below it, which is the worst possible failure for a velocity.
+		AND	#$3F
+		CLC
+		ADC	valHrbAtt
+		CMP	#$40
+		BCC	@atten0
+
+		LDA	#$3F
+
+@atten0:
+		STA	valHrbTmp
+
+		TXA
+		AND	#$C0
+		ORA	valHrbTmp
+
+		RTS
+
+@rate:
+;	A channel envelope value into an OPL rate.
+;
+;	The stored 0 to 15 runs SHORT TO LONG, because that is what a
+;	SID envelope value means and the byte is shared with the SID.
+;	An OPL field is a RATE and runs the other way, so it inverts -
+;	and 0 is not the slowest rate, it is one that never advances
+;	at all, so the slowest usable one is 1.
+		EOR	#$0F
+		BNE	@rate0
+
+		LDA	#$01
+
+@rate0:
 		RTS
 
 
@@ -798,13 +1194,28 @@ herbieVoiceOn:
 
 		STX	valHrbVce
 
-		JSR	herbieProgram
-
-;	Key off first.  KEY-ON lives in the same register as the
-;	pitch, so without this a second note would slide rather than
-;	retrigger - legato by accident.
-		LDX	valHrbVce
+;	Key off FIRST, which it now has two reasons to be.  KEY-ON
+;	lives in the same register as the pitch, so without this a
+;	second note would slide rather than retrigger - legato by
+;	accident.  And it clears the channel, so anything seated
+;	before it would be thrown away.
+;
+;	Silencing before reprogramming is the better order in any
+;	case: the operator registers are rewritten with the gate
+;	already down rather than under a sounding note.
 		JSR	herbieVoiceOff
+
+;	The channel and the velocity, which herbieProgram is about to
+;	apply - _herbieVApply reads both.
+		LDX	valHrbVce
+
+		LDA	valBenCurCh
+		STA	valHrbChn0, X
+
+		LDA	valBenBuf0 + 2
+		STA	valHrbVel0, X
+
+		JSR	herbieProgram
 
 ;	The channel's pitch offset, in 256ths of a semitone.  This is
 ;	where bend, vibrato and portamento all arrive - the OPL
@@ -840,15 +1251,36 @@ herbieVoiceOn:
 herbieVoiceOff:
 ;-----------------------------------------------------------
 ;	Release the OPL channel in .X, which survives.
+;
+;	The channel goes with it.  A silent voice must not answer a
+;	controller, or CC 74 would go on brightening whatever a
+;	channel last played long after it had stopped.
+;
+;	KEY-ON ONLY.  $B0 does not hold just the gate - the block and
+;	the top two bits of the F-number live there as well, so
+;	writing nought here dropped every release to block 0 with the
+;	F-number truncated.  Several octaves below the note that was
+;	playing, which is not a wrong note but an inaudible one, and
+;	it is why the release controller appeared to do nothing.
+;
+;	It still retriggers.  The chip keys on at the 0 to 1 EDGE of
+;	this bit, not at the write, so dropping the bit is all a
+;	retrigger has ever needed.
 
 		STX	valHrbVce
 
 		LDA	#$FF
 		STA	valHrbKey0, X
+		STA	valHrbChn0, X
 		LDA	#$00
 		STA	valHrbGate0, X
+		STA	valHrbHld0, X
 
-		LDX	#$00
+		LDA	valHrbB0v0, X
+		AND	#(255 - $20)
+		STA	valHrbB0v0, X
+		TAX
+
 		LDA	valHrbVce
 		CLC
 		ADC	#$B0

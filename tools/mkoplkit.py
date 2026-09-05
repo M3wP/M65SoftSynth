@@ -222,9 +222,116 @@ def song(patch, poly):
     return bytes(ev)
 
 
-def playable(bank, patch, poly):
+#   The running order, printed as well as played - a section that is
+#   silent when it should not be is only diagnosable if you know
+#   which one it was.
+CCPLAN = [
+    'velocity      5 notes, 127 100 70 40 15 - each quieter than the last',
+    'CC 74         one held note, brightness 0 up to 127 and back',
+    'CC 71         one held note, feedback stepped through all 8',
+    'CC 73         3 notes, attack fast then slower then slowest',
+    'CC 75         3 notes, decay fast then slower then slowest',
+    'CC 72         3 notes, release fast then slower then slowest',
+    'CC 64         pedal DOWN, 4 staccato notes, they should all ring',
+    'CC 64         pedal UP - all four stop together',
+    'CC 121        reset, then one plain note - the patch as authored',
+]
+
+
+def ccsong(patch):
+    """One controller a section, two beats of silence between.
+
+    Nothing musical anywhere, for the same reason the scale fixture
+    has none: a tune hides a wrong nibble inside an arrangement.
+    """
+    ev = bytearray()
+
+    def add(delay, *b):
+        ev.extend(vlq(delay))
+        ev.extend(b)
+
+    def cc(n, v, delay=0):
+        add(delay, 0xB0, n, v)
+
+    def note(n, vel, hold, gap=0):
+        add(0, 0x90, n, vel)
+        add(hold, 0x80, n, 0)
+        if gap:
+            add(gap, 0xB0, 0x7A, 0x00)      # local control, a no-op pad
+
+    GAP = 192                               # two beats
+
+    add(0, 0xC0, patch)
+
+#   1.  Velocity.  Uneven steps, because total level is logarithmic
+#       and even steps in the controller are not even to the ear.
+    for v in (127, 100, 70, 40, 15):
+        note(69, v, 72)
+        add(24, 0xB0, 0x7A, 0x00)
+
+#   2.  CC 74, brightness, under ONE held note - it is heard for as
+#       long as the note lasts, so a live sweep is the whole point.
+    add(GAP, 0x90, 69, 100)
+    for v in (0, 16, 32, 48, 64, 80, 96, 112, 127,
+              112, 96, 80, 64, 48, 32, 16, 0):
+        cc(0x4A, v, 24)
+    add(24, 0x80, 69, 0)
+    cc(0x4A, 64)
+
+#   3.  CC 71, feedback.  Eight states, so eight steps and no more -
+#       a finer sweep would just repeat itself.
+    add(GAP, 0x90, 69, 100)
+    for v in (0, 18, 36, 54, 72, 90, 108, 127):
+        cc(0x47, v, 48)
+    add(48, 0x80, 69, 0)
+    cc(0x47, 0)
+
+#   4, 5, 6.  The envelope trio, on SEPARATE notes.  These take
+#       effect at the next note on by decision, so a sweep under a
+#       held note would prove nothing and would look exactly like
+#       the feature being broken.
+#
+#       96 rather than 127 at the slow end: the mapping puts 127 at
+#       rate 1, which on this chip is seconds, and a correct
+#       implementation would sound like silence.
+#       And the release section holds its gap open for two beats
+#       rather than half of one.  A release is only audible AFTER
+#       the note off and the next note on drops KEY-ON again, so
+#       that gap is the entire window the controller can be heard
+#       in - and the slowest setting takes several times half a
+#       beat.  Attack and decay do not want it: both happen with
+#       the key still down, and the silence only makes the section
+#       harder to follow.
+    for num in (0x49, 0x4B, 0x48):
+        tail = 192 if num == 0x48 else 48
+        add(GAP, 0xB0, 0x7A, 0x00)
+        for v in (0, 56, 96):
+            cc(num, v)
+            note(69, 100, 144)
+            add(tail, 0xB0, 0x7A, 0x00)
+        cc(num, 0)
+
+#   7.  The pedal.  Four staccato notes that should all still be
+#       ringing when the fourth ends, then stop together on the lift.
+    add(GAP, 0xB0, 0x40, 127)
+    for n in (57, 61, 64, 69):
+        add(0, 0x90, n, 100)
+        add(24, 0x80, n, 0)
+        add(24, 0xB0, 0x7A, 0x00)
+
+    cc(0x40, 0, 192)
+
+#   8.  Reset, then one plain note - the patch exactly as authored.
+    add(GAP, 0xB0, 0x79, 0x00)
+    note(69, 100, 192)
+
+    add(96, 0xFF, 0x2F, 0x00)
+    return bytes(ev)
+
+
+def playable(bank, patch, poly, cc=False):
     """MThd, MTrk, the bank, and a map pointing channel 0 at the OPL."""
-    trk = song(patch, poly)
+    trk = ccsong(patch) if cc else song(patch, poly)
     chan = default_map()
     chan[0] = [DEV_OPL, (FLG_POLY if poly else 0) | 0]
 
@@ -259,6 +366,10 @@ def main():
                          'without a fixed note)')
     ap.add_argument('--poly', action='store_true',
                     help='map channel 0 POLY, and put a chord in the SMF')
+    ap.add_argument('--cc', action='store_true',
+                    help='write the CONTROLLER fixture instead of the '
+                         'scale - velocity, 71, 72, 73, 74, 75 and the '
+                         'pedal, one to a section')
     a = ap.parse_args()
 
     body = b''
@@ -301,9 +412,15 @@ def main():
         if a.patch >= idx:
             ap.error('--patch %d, but the bank only has %d'
                      % (a.patch, idx))
-        open(a.mid, 'wb').write(playable(body, a.patch, a.poly))
+        open(a.mid, 'wb').write(playable(body, a.patch, a.poly, a.cc))
         print('wrote %s, playing patch %d on channel 0%s'
               % (a.mid, a.patch, ', POLY' if a.poly else ''))
+
+        if a.cc:
+            print()
+            print('running order, two beats of silence between each -')
+            for i, line in enumerate(CCPLAN):
+                print('  %d.  %s' % (i + 1, line))
         if a.sbi:
             print()
             print('*** --sbi was used, so this file CONTAINS IMPORTED')
