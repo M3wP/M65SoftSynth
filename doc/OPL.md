@@ -219,15 +219,16 @@ semitone and are already shared by bend, vibrato and portamento
 
 - the integer part of `note + offset` selects the table entry
 - the fractional part interpolates linearly toward the next entry, using
-  `$400` as the entry above `$3C7`
-- if the result reaches `$400`, halve it and increment the block
+  twice entry 0 as the entry above the top of the table
+- if the result reaches `$400`, halve it and increment the block - which is
+  not optional once the table is retuned; see below
 
 One 16x8 multiply. Linear interpolation across a semitone is what every OPL
 tracker does and the worst-case error is a fraction of a cent. Because it
 consumes `valBenPBOf0`, **the OPL inherits all three controllers on the day
 the driver lands**, with no new per-voice state.
 
-### The octave to check first
+### The octave, and where it came from
 
 **This table is stock AdLib and was never retuned for this machine.** The
 canonical octave is
@@ -240,20 +241,57 @@ table entered at G rather than at C, which is precisely what an offset of
 original driver's own convention and not an adjustment for the MEGA65's bus or
 port arrangement.
 
-That still leaves an octave unaccounted for. At the AdLib clock, F-number
-`$200` in block 0 sounds at about 24.3Hz, while MIDI note 31 is 49.0Hz.
-Rewritten against a C-based table the offset is `block = (note div 12) - 2`,
-where the convention most AdLib drivers use is `- 1` - so it is one octave, in
-the note numbering, in code that came from elsewhere. The likeliest reading is
-that whatever produced the source material numbered its notes an octave down.
+It is an octave low all the same, and the fix falls out of the requirement
+below rather than out of a hardware test.
 
-The table itself is also uniformly about 16 cents flat, because `$200` is a
-round number where the note wants `$205`. That is inherited too, it is
-consistent across the whole table so intervals are unaffected, and it is worth
-correcting when the table is rebuilt rather than living with.
+### The requirement: A=440 at note 69
 
-**One note against a SID voice settles both**, and it should be settled before
-the table is trusted, because everything else here assumes the table is right.
+The OPL has to agree with the SID and the DAC, because this engine plays them
+in the same bar. So MIDI note 69 is 440Hz, equal temperament, and both open
+questions become arithmetic.
+
+**The note offset is 19, not 31.** MIDI 19 is G0 - table entry 0, block 0 - and
+note 69 then falls on index 2 at block 4. The old `-$1F` put it at block 3,
+which is the missing octave. `SBC #$1F` becomes `SBC #$13`.
+
+**And the 16 cents is two errors stacked**, only the smaller of them this
+driver's:
+
+- **About 10 cents is stock AdLib, a software bug from 1987.** The canonical
+  table was generated assuming a sample rate of 50,000Hz where the chip runs
+  3.579545MHz / 72 = **49,715.9Hz**. `1200 * log2(49716/50000)` is **-9.9
+  cents**, and the table shows its working: entry 0 is `$157` = 343, and
+  `16.3516 * 2^20 / 50000` = 342.9. Every AdLib card ever made was that flat.
+- **About 7 cents is local.** Re-entering the table at G rounded `$202` down to
+  `$200`, which is -6.8 on its own.
+
+The 9.9 is authentic and somebody covering a SCUMM score might want it. The 6.8
+is a slip. Neither survives the argument above: against a SID voice a uniform
+16 cents is beating, not character. If an authentic detune is ever wanted it
+belongs in a patch's transpose byte, where it can be switched off.
+
+Recomputed as `fnum = f * 2^20 / 49715.9` at block 0:
+
+    valBenNoteFreqs:
+        .word   $205, $223, $244, $267      ; G  G# A  A#
+        .word   $28B, $2B2, $2DB, $306      ; B  C  C# D
+        .word   $334, $365, $399, $3CF      ; D# E  F  F#
+
+Worst entry is +1.45 cents, A is -0.04, and MIDI 69 comes out at 439.99Hz.
+Usable range is MIDI 19 to 114 - 24.5Hz to 5.92kHz at block 7 - and the
+existing clamp below the bottom stays as it is.
+
+**This costs the wrap its tidiness, and the interpolation has to notice.** The
+old table's one elegant property was that 2 x `$200` is exactly `$400`, so
+running off the top of the octave needed no thought. Entry 0 is now `$205`, so
+the entry above `$3CF` is `$40A` - which does not fit the ten bit field. The
+bend path needs an explicit normalise: **if the interpolated F-number reaches
+`$400`, halve it and step the block.** The seam stays exact, because halving
+1034 gives 517 back.
+
+**Generate and check these rather than trusting them here.** They want a
+`tools/oplcheck.py` beside `patchcheck.py` and `bendcheck.py`, which exist for
+precisely this: a single wrong table entry still assembles and still sounds.
 
 ## Driver rules carried over from the old code
 
