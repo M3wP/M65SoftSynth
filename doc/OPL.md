@@ -360,9 +360,32 @@ with the sign taken from which way the pitch moves when the F-number is nudged
 up by one.
 
 The SID is the right reference precisely because quincy calibrated it; see
-`CLOCKS.md` for what that is worth. And this is **one sustained pair of notes
-for ten seconds**, not a sweep - it is what tuning has always been, and it is
-the only part of any of this that needs a person.
+`CLOCKS.md` for what that is worth. And this is **a sustained pair of notes for
+ten seconds**, not a sweep - it is what tuning has always been, and it is the
+only part of any of this that needs a person.
+
+##### Use two notes, A3 and A4
+
+M3wP hears A3 more clearly than A4, which decides it on its own - a
+measurement that cannot be made accurately is not a measurement. But the pair
+earns its place beyond that, because of where the two notes land.
+
+**A3 is MIDI 57 and A4 is MIDI 69. With the offset at 19 both are table entry
+2, `$244`, one block apart** - block 3 and block 4. Same F-number, adjacent
+blocks. So the pair separates two faults that a single note cannot:
+
+- **A wrong clock** is multiplicative. It gives the *same* cents error at both,
+  and because beating scales with frequency the beat rate **doubles** from A3
+  to A4.
+- **Wrong block arithmetic** breaks the octave itself. A3 and A4 are then not
+  1:2 apart at all, and the two beat rates do not stand in that ratio.
+
+Neither note alone distinguishes them, and the block shift is otherwise
+untested by anything here.
+
+A4 keeps its own use. A cent is 0.254Hz there against 0.127Hz at A3, so it
+gives twice the beats per cent and refines the number once A3 has said roughly
+where it is. Sound each against its own SID note, one pair at a time.
 
 Nothing about the design moves whatever the number turns out to be. The table's
 shape is equal temperament either way; only the twelve constants scale, and a
