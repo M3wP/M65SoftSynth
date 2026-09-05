@@ -948,7 +948,9 @@ sixteen-entry step table. One stored byte, two devices, and the controllers
 moved out of the SID-only dispatch chain into the device-independent group at
 the top of `_benitoCCChange` because only the *application* differs.
 
-The step table is geometric, modelled at `VAL_DEL_MODHZ`:
+The step table is geometric, modelled at `VAL_SYN_MODHZ` - 250Hz, and
+**both programs really do run at it now**, which they did not when the table
+was written:
 
 | value | | value | | value | | value | |
 |---|---|---|---|---|---|---|---|
@@ -960,6 +962,45 @@ The step table is geometric, modelled at `VAL_DEL_MODHZ`:
 Entry 0 crosses the whole range in a single tick, which is why **a channel told
 zero behaves exactly as one never told at all** - and that equivalence is what
 lets this ship without changing how any existing bank sounds.
+
+### The clock under it
+
+A table in milliseconds needs a clock in milliseconds, and Rene did not have
+one. `benitoModulate` was called once per **MIDI tick**, and the tick follows
+the tempo and the PPQN: 192Hz at 120bpm and 96 PPQN, 960Hz at 480. So every
+envelope time in Rene was multiplied by 250/tickrate, and the table meant one
+thing in Delia and something else next door.
+
+Measured on hardware, reading `valBenDEnvH0` over the monitor while a fixture
+played:
+
+| CC 73 | table | Rene before | Rene now |
+|---|---|---|---|
+| 80 | 279ms | 346ms | 287ms |
+| 127 | 2001ms | 2.73s | 1.99s |
+
+Both errors are 250/192 = 1.30, which is what says the mechanism was understood
+rather than guessed at.
+
+The vibrato had the same problem and was solved the other way about:
+`benitoSetLFORate` rescaled the LFO's **increment** to whatever rate the tick
+happened to be. That works while the clock has one consumer. It does not scale
+to two, and the envelope proved it - so the clock is fixed instead of each
+consumer being bent to fit it.
+
+Rene accumulates. `valRenModInc` is how much of a modulation step one tick is
+worth, 16.16, computed in `reneCalcTimer` from the microseconds per pulse it
+already has; each tick adds it to `valRenModAcc` and runs the whole steps it has
+earned. Above 250Hz of ticks most run none, below it some run two, and the
+long-run rate is 250Hz whatever the tempo does. Capped at `VAL_SYN_MODMAX`
+steps, for the same reason `cntRenCatch` exists: an interrupt with no ceiling on
+its work is a late tick waiting to happen. Only a file under about 16 PPQN can
+reach it.
+
+Delia was already right - it divides its 1ms interrupt down - and is unchanged
+apart from taking the constant from the shared header. `benitoSetLFORate` is
+now called by nothing; it is kept because a build that wanted modulation on the
+tick would need exactly that arithmetic and there is no other record of it.
 
 **The cost, which is the part that needed designing.** `_benitoSetDACLvl` runs
 volume, velocity, expression and a constant-power pan split - four multiplies
@@ -987,6 +1028,27 @@ zero. `valBenDKey0` is cleared immediately - the note is over as far as MIDI is
 concerned, and a second note off must not restart the fade - while
 `valBenDBas0` stays until the fade finishes, because the voice is still
 sounding and still has a pitch to follow.
+
+**And a note does not start its envelope until it starts making sound.** Once
+`sandyStart` stopped starting the voice - it raises `flgSndPend0` and
+`sandyPoll` begins the sample on the next pass of the main loop - an envelope
+seated at note on was already stepping before there was anything to apply it
+to. `VAL_BEN_ENVP_PEND` is seated instead, and `_benitoDACEnvStep` promotes it
+to ATK when `flgSndGate0` says the voice has begun, then falls into the attack
+so the first step lands on that same tick. Pending scales the level like the
+moving phases do, at a gain of zero, which is what holds the note at silence
+until it starts.
+
+The phase constants are ordered IDLE, HELD, ATK, REL, PEND on purpose: the two
+that cost nothing sit below the three that want a tick, so every "is this voice
+interesting" test is one compare. The step is cheaper now than it was before
+pending existed.
+
+The gate is cleared by `_benitoDACEnvOn` rather than left to `sandyStart`.
+`sandyStart` does clear it, through `sandyStop`, but it runs well after the
+envelope is seated - and in Delia the modulation tick is an interrupt while the
+note on is not, so a walk landing in between would find the gate of the note
+being replaced still up and promote a note that had not begun.
 
 `_benitoChanSilence` was corrected at the same time. Its DAC branch wrote `$00`
 to `$D720` directly, leaving the ring loaded and the alarm armed - exactly what

@@ -60,7 +60,7 @@ VAL_DEL_VERCOL		=	48
 ;250Hz is a flat divider off the tick, well past what an ear resolves as
 ;steps on a 5.5Hz swing, and it costs twelve key tests and a flag test
 ;when nothing is modulating.
-VAL_DEL_MODHZ		=	250
+VAL_DEL_MODHZ		=	VAL_SYN_MODHZ
 VAL_DEL_MODMS		=	1000 / VAL_DEL_MODHZ
 
 ;Phase increment for that rate: 5.5Hz of a 16 bit phase, rounded.

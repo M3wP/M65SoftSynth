@@ -69,6 +69,32 @@ numConvHeapPtr		=	$C6
 ;chip RAM directly, so both see the same bytes.
 ADDR_SCREEN			=	$E000
 
+;How often anything clocked in REAL time is stepped - the sample
+;envelope, the vibrato, and the portamento that is coming.  Shared,
+;because the step tables are calibrated in milliseconds and a table
+;that means one thing in Delia and another in Rene is not a table.
+;
+;Delia divides its 1ms interrupt down to this.  Rene's interrupt is
+;the MIDI tick and moves with the tempo, so it accumulates instead -
+;see valRenModInc.
+VAL_SYN_MODHZ		=	250
+
+;The vibrato's phase increment at that rate: 5.5Hz over a 16 bit
+;phase.  Rene used to size this from the tempo, which it no longer
+;needs to do now that the clock underneath it is fixed.
+VAL_SYN_MODINC		=	(11 * 65536 + VAL_SYN_MODHZ) / (2 * VAL_SYN_MODHZ)
+
+;Microseconds per modulation step, which is what a tick period gets
+;divided by to say how much of a step it is worth.
+VAL_SYN_MODUS		=	1000000 / VAL_SYN_MODHZ
+
+;Most modulation steps one tick may run before it gives up and lets
+;the next one carry the rest.  Only a file under about 16 PPQN can
+;reach it, and the same bound for the same reason as cntRenCatch:
+;an interrupt with no ceiling on its work is a late tick waiting to
+;happen.
+VAL_SYN_MODMAX		=	8
+
 ADDR_COLOUR			=	$0000
 BANK_COLOUR			=	$0FF8
 

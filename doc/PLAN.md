@@ -19,6 +19,7 @@ believed rather than known.
 |---|---|
 | `demo1`, after the wiring fix | the hats sit at CC 10 = 80. Before the fix they came out on the wrong side of centre on two of the four DAC channels |
 | `test/env1`, `test/svol1` | the controllers themselves are verified; these fixtures are not |
+| `test/denv1` | new, and the first thing that ever tested the SAMPLE envelope. Part 3 is the one that matters - see below |
 | `EDIT BEGIN`, and the `.mid` load route | never exercised on hardware |
 
 ## Order
@@ -31,9 +32,13 @@ last two reorderings had to be applied eight times.
 2. ~~**The late ticks**~~ - DONE. The track is buffered into chip RAM and
    the sample note-on DMA is out of the interrupt. `robot` now plays four
    minutes without a late tick. What is left is below, under **The residual**.
-3. **Start per-note clocks when the voice sounds, not when the event
-   arrives.** The deferred note-on created this and the envelope shows it
-   now. **Portamento cannot be built until it is fixed**, so it comes first.
+3. ~~**Start per-note clocks when the voice sounds**~~ - DONE. A PENDING
+   envelope phase, promoted by the modulation walk when the voice actually
+   sounds. Portamento is unblocked, and the promotion point is where it
+   hooks - see below. Building the fixture for it turned up a second fault
+   and that is fixed too: **Rene's modulation clock was the MIDI tick**, so
+   every envelope time scaled with the tempo. It runs at a true 250Hz now,
+   measured. See `STRUCTURE.md`, "The clock under it".
 4. **The remaining controllers** - legato, then portamento, then loop
    suppression. Suppression needs nothing from the expansion below: with no
    expansion a suppressed loop plays once and reaches its tail, which is the
@@ -176,53 +181,85 @@ arrive over the network. It DOES get the deferred note-on, because that is in
 `sandy`, and it wants the same listening check: a note that starts one poll
 late rather than immediately.
 
-## Per-note clocks must start when the voice sounds
+## Per-note clocks start when the voice sounds
 
-**Introduced by the deferred note-on, and the reason it is worth stating as a
-rule rather than a bug: it will catch every time-driven per-note feature from
-here on, and there are two of those coming.**
+**The rule, which is the part that outlives the fix:** anything clocked per
+note - envelope, glide, and whatever comes after - starts from the moment the
+VOICE sounds, not from the moment the EVENT is handled. Those were the same
+instant until the note-on DMA moved out of the tick, and nothing in the code
+said which one it had been relying on.
 
-`benitoEvent` seats the envelope phase at the moment the MIDI note on is
-handled. `sandyStart` no longer starts the voice at that moment - it raises
-`flgSndPend0` and `sandyPoll` begins the sample on the next pass of the main
-loop. So the envelope is already stepping before there is any sound to apply
-it to, and the first part of the attack happens in silence.
+`VAL_BEN_ENVP_PEND` is what enforces it. `_benitoDACEnvOn` seats it instead of
+ATK, and `_benitoDACEnvStep` - the DAC walk, which already visits every sample
+voice on every tick - promotes it to ATK when `flgSndGate0` says the voice
+started, then falls straight into the attack so the first step lands on the
+very tick that saw it. Nothing steps while pending, and nothing needed a
+callback from sandy back into benito.
 
-On the envelope that is mild: a short attack loses proportionally more of
-itself, a long one loses nothing worth hearing.
+**`_benitoDACEnvOn` clears the gate itself**, and that is the part that is easy
+to get wrong. `sandyStart` does clear it, through `sandyStop`, but it is called
+well after the envelope is seated. In Delia the modulation tick is an interrupt
+and the note on is not, so a walk landing between the two would find the gate of
+the note being REPLACED still up and promote a note that had not begun. Cleared
+before the phase is seated, the worst an interrupt in the middle can see is the
+old phase with the gate down, which is a state nothing acts on.
 
-**On portamento it would be serious.** A glide is a pitch that is *supposed*
-to be somewhere specific at a given moment. Start its clock before the note
-sounds and the first thing anybody hears is a note already off its starting
-pitch, by an amount that varies with whatever the main loop happened to be
-doing. That is not a small error, it is a wrong note that changes run to run -
-and Delia is worse than Rene here, because `nigelPoll` runs ahead of
-`sandyPoll` in its main loop, so the delay follows network traffic.
+The phases were reordered while they were being touched - IDLE, HELD, ATK, REL,
+PEND - so that "does this voice want a tick" is one compare rather than two, in
+the step, in the level apply and in `_benitoEnvCheck`. The step's common case is
+now cheaper than it was before the pending phase existed.
 
-### The shape of the fix
+**A note off while pending needs nothing extra**, which was worth checking
+rather than assuming. With no release the `@dstop` path calls `sandyStop` -
+cancelling the deferred start - and writes IDLE. With a release it seats REL,
+and REL stepping down from a gain of zero underflows on its first tick and
+lands on `@fin`, which is the same `sandyStop` and the same IDLE one tick
+later.
 
-A **pending** envelope phase, beside the four that exist. `benitoEvent` seats
-that instead of ATK; the DAC walk in `benitoModulate` already visits every
-sample voice on every tick, so it promotes pending to ATK when the voice has
-actually started - `flgSndGate0` is set by `_sandyBegin` at the end of the
-hardware setup and is exactly the signal. Nothing steps while pending, and
-nothing needs a callback from sandy into benito.
+### Where portamento hooks
 
-The same promotion point serves portamento when it is built, which is why this
-belongs in the walk rather than in the envelope.
+`@promote`, and nowhere else. That is the one place in the engine that knows a
+particular voice has just begun making sound, and a glide wants exactly that
+signal at exactly that moment.
 
-**State the rule where it will be read:** anything clocked per note - envelope,
-glide, and whatever comes after - starts from the moment the VOICE sounds, not
-from the moment the EVENT is handled. Those were the same instant until the
-note-on DMA moved out of the tick, and nothing in the code said which one it
-had been relying on.
+### `test/denv1`
 
-### Worth checking while in there
+Built with it, because nothing tested the sample envelope at all - `env1` is a
+SID fixture and the two envelopes share only their controller numbers.
 
-A note off arriving while the voice is still pending. `sandyStop` clears
-`flgSndPend0`, so the sample is correctly cancelled - but the envelope would be
-sitting in a pending phase that will now never be promoted, and it has to reach
-IDLE rather than wait for a gate that is not coming.
+    python tools/mkmidi.py denv1 --out test/denv1.mid
+    python tools/mkbank.py drums --mid test/denv1.mid --out test/denv1.mma \
+        --base none --chan 9=DAC:0,PKEY
+
+Six parts on one DAC voice. Part 0 is the reference, 1 sweeps CC 73, 2 sweeps
+CC 72, 3 retriggers a voice that is still gated, 4 fires the shortest notes a
+MIDI file can express, and 5 is part 0 again - which is what says 3 and 4 left
+nothing behind.
+
+It went through two wrong shapes before it was any use, and both are worth
+remembering because both looked like engine faults:
+
+- **A 170ms kick against attacks of 51ms, 346ms and 2.7s.** Two of the four
+  test points were over before the envelope had done anything, so three hits
+  sounded nearly the same and the report was "it barely fades". The sample has
+  to outlast the longest thing being measured; note 36 is the 1252ms kick now.
+- **An "ordinary hit" that was not.** Part 4 set CC 73 and never put it back,
+  so the hit meant to prove the channel had recovered was itself running a
+  346ms attack. It came out quiet, which is exactly the symptom that part
+  exists to rule out. CC 121 lands before it now.
+
+Both were found by ear, on hardware, by someone who could not tell where in
+the file they were - which is why Rene now prints the beat, top right.
+
+**What it is honest to expect.** Parts 3 and 4 are FAULT tests, not level
+tests. The clock error this item fixes is under a millisecond in Rene, because
+`sandyPoll` follows the tick closely, and the envelope starts from a gain of
+zero whether or not it was promoted early - so nothing about it is audible.
+Delia is the one that can stretch it, since `nigelPoll` runs first and network
+traffic pushes the poll out; even there it is a few milliseconds against a
+39ms attack. The reason to do it was never the envelope. It was that portamento
+- a pitch that is supposed to be somewhere specific at a given moment - turns
+the same few milliseconds into a wrong note.
 
 ## One flag for the raster debug
 

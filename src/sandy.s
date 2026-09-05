@@ -191,6 +191,12 @@ valSndPSav0:
 ;read back, so there is no way to ask.  This is the GATE - set
 ;at note on, cleared at note off - which is what a channel
 ;display is actually reporting.
+;
+;Since the start was deferred it is _sandyBegin that sets it and
+;not sandyStart, which makes it the answer to "has this voice
+;actually STARTED" as well.  benito's envelope reads it for
+;exactly that, and clears it itself at note on so a retrigger
+;cannot see the gate of the note it is replacing.
 flgSndGate0:
 	.res	VAL_SND_NUMCHAN, $00
 

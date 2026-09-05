@@ -772,6 +772,23 @@ readChunkID:
 valRenMSPP:
 	.dword		VAL_REN_DEFTEMPO / VAL_BEN_DEFPPQNT
 
+;How much of a modulation step one tick is worth, 16.16, and the
+;running fraction of one that has not been spent yet.
+;
+;Rene's interrupt IS the MIDI tick, so its rate follows the tempo and
+;the PPQN - 192Hz at 120bpm and 96 PPQN, 960Hz at 480 PPQN.  Anything
+;calibrated in milliseconds has to be clocked from something steadier
+;than that, so the tick earns fractions of a modulation step and runs
+;the whole ones it has accumulated.
+valRenModInc:
+	.dword		$00000000
+valRenModAcc:
+	.dword		$00000000
+
+;The divisor above, in memory because the math unit reads it there.
+valRenModUS:
+	.word		VAL_SYN_MODUS
+
 
 
 ;-----------------------------------------------------------
@@ -893,9 +910,14 @@ reneSetTimer:
 		LDA	#%00010001
 		STA	$DC0E
 
-;	The vibrato speed is fixed in Hz, so it has to be rebuilt from
-;	the pulse rate that was just chosen
-		JSR	benitoSetLFORate
+;	The vibrato speed is fixed in Hz, and so is the clock that
+;	steps it now - benitoModulate runs at VAL_SYN_MODHZ in both
+;	programs.  So the increment is a constant rather than
+;	something rebuilt from the tempo, which is what
+;	benitoSetLFORate was for.
+		LDA	#<VAL_SYN_MODINC
+		LDX	#>VAL_SYN_MODINC
+		JSR	benitoSetLFOStep
 
 		RTS
 

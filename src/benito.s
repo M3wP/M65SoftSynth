@@ -112,10 +112,19 @@ VAL_BEN_NUMSCHP		=	4		;the SID chips themselves
 VAL_BEN_ENVMAX		=	$7F
 VAL_BEN_ENVFULL		=	$7F00
 
+;The phases.  The ORDER is load bearing: IDLE and HELD are the two
+;that cost nothing, so everything at ATK or above is "this voice
+;wants a tick" and one compare answers it - in the step, in the
+;level apply and in _benitoEnvCheck.
 VAL_BEN_ENVP_IDLE	=	$00
-VAL_BEN_ENVP_ATK	=	$01
-VAL_BEN_ENVP_HELD	=	$02
+VAL_BEN_ENVP_HELD	=	$01
+VAL_BEN_ENVP_ATK	=	$02
 VAL_BEN_ENVP_REL	=	$03
+
+;Asked for, not yet sounding.  Seated at note on and promoted to ATK
+;by the modulation walk once sandyPoll has actually started the
+;voice - see _benitoDACEnvOn.  Above ATK, so it is walked.
+VAL_BEN_ENVP_PEND	=	$04
 VAL_BEN_NUMDVCE		=	4		;audio DMA channels
 VAL_BEN_NUMMCHN		=	16		;MIDI channels
 
@@ -846,6 +855,9 @@ valBenPedal0:
 ;
 ;Held already scaled to the SID's four bits, so note on is a compare and
 ;a store per field.
+	.export	valBenAtk0
+	.export	valBenDcy0
+	.export	valBenRel0
 valBenAtk0:
 	.repeat	VAL_BEN_NUMMCHN
 	.byte		$FF
@@ -1289,6 +1301,9 @@ valBenDPan0:
 ;ph is the phase.  Only ATK and REL are stepped - IDLE and HELD cost a
 ;compare and nothing else, and flgBenEnv says whether any voice is in
 ;one of the two moving phases at all.
+	.export	valBenDEPh0
+	.export	valBenDEnvH0
+	.export	valBenDChn0
 valBenDEPh0:
 	.byte	$00, $00, $00, $00
 
@@ -5353,18 +5368,20 @@ _benitoDACEnvApply:
 ;	Write voice X's cached level pair to the hardware, scaled by
 ;	its envelope.
 ;
-;	Only a RISING or FADING voice pays the two multiplies.  Idle
-;	and held write the pair straight through, so a synth using no
-;	envelope is exactly as expensive as before and loses nothing
-;	to a gain of 127/128 either.
+;	Only a RISING, FADING or PENDING voice pays the two
+;	multiplies.  Idle and held write the pair straight through, so
+;	a synth using no envelope is exactly as expensive as before
+;	and loses nothing to a gain of 127/128 either.
+
+;	Pending scales too, and at a gain of zero: it is what holds a
+;	note that has been asked for but has not started at silence
+;	until it does.
 ;
 ;	.X survives.  valBenTmp0 and valBenTmp2 do not.
 
 		LDA	valBenDEPh0, X
 		CMP	#VAL_BEN_ENVP_ATK
-		BEQ	@scale
-		CMP	#VAL_BEN_ENVP_REL
-		BEQ	@scale
+		BCS	@scale
 
 		LDA	valBenDLvO0, X
 		STA	valBenTmp2
@@ -5442,6 +5459,9 @@ _benitoDACEnvOn:
 ;	Seat voice X's envelope at note on, from the attack standing on
 ;	the channel that drives it.
 ;
+;	The envelope does NOT start here - it is seated PENDING and the
+;	modulation walk promotes it when the voice actually sounds.
+;
 ;	$FF means the channel was never told and zero means it was told
 ;	"instant".  Both come to the same thing - full level from the
 ;	first sample, which is what this did before there was an
@@ -5466,7 +5486,24 @@ _benitoDACEnvOn:
 		STA	valBenDEnvL0, X
 		STA	valBenDEnvH0, X
 
-		LDA	#VAL_BEN_ENVP_ATK
+;	The gate down first, and this is the whole reason the pending
+;	phase exists.  sandyStart no longer starts the voice - it raises
+;	flgSndPend0 and sandyPoll begins the sample on the next pass of
+;	the main loop - so a clock started HERE would be running before
+;	there was any sound to apply it to.
+;
+;	sandyStart does clear the gate, through sandyStop, but it is
+;	called well after this and the two are not adjacent.  In Delia
+;	the modulation tick is an interrupt and the note on is not, so
+;	a walk landing in between would find the gate of the note this
+;	one is REPLACING still up, and promote a note that has not
+;	begun.  Cleared before the phase is seated, so the worst an
+;	interrupt in the middle can see is the old phase with the gate
+;	down - a state nothing acts on.
+		LDA	#$00
+		STA	flgSndGate0, X
+
+		LDA	#VAL_BEN_ENVP_PEND
 		STA	valBenDEPh0, X
 
 		LDA	#$FF
@@ -5496,8 +5533,12 @@ _benitoDACEnvStep:
 ;	the level if it moved.
 ;
 ;	Called at VAL_DEL_MODHZ for every sounding sample voice, so the
-;	common case has to be cheap: a load and two compares for a
-;	voice that is neither rising nor fading.
+;	common case has to be cheap: a load, one compare and a branch
+;	for a voice that is neither rising nor fading.
+;
+;	It is also where a PENDING voice is promoted, because the walk
+;	is the one thing that already visits every sample voice on
+;	every tick.
 ;
 ;	The step is looked up live rather than cached per voice, so a
 ;	controller moved during a long fade takes effect on that fade.
@@ -5506,11 +5547,40 @@ _benitoDACEnvStep:
 
 		LDA	valBenDEPh0, X
 		CMP	#VAL_BEN_ENVP_ATK
+		BCS	@moving
+
+;	IDLE or HELD, which is most voices most of the time.
+		RTS
+
+@moving:
+;	BCS left the flags alone, so this still answers the compare
+;	above.
 		BEQ	@attack
+
 		CMP	#VAL_BEN_ENVP_REL
 		BEQ	@release
 
+;	PEND.  The note was asked for but sandyPoll has not started the
+;	voice yet, so nothing steps and the gain stays at zero.
+;
+;	flgSndGate0 is set by _sandyBegin at the end of the hardware
+;	setup, on both the streaming and the resident path, which is
+;	exactly the moment sound begins.
+;
+;	This is the promotion point for EVERY per note clock, not just
+;	this one - portamento wants the same signal at the same place,
+;	which is why it is here rather than folded into the attack.
+		LDA	flgSndGate0, X
+		BNE	@promote
+
 		RTS
+
+@promote:
+		LDA	#VAL_BEN_ENVP_ATK
+		STA	valBenDEPh0, X
+
+;	And fall into the attack, so the first step lands on the very
+;	tick that saw the voice start rather than the one after it.
 
 @attack:
 		PHY
@@ -5606,8 +5676,11 @@ _benitoDACEnvStep:
 ;-----------------------------------------------------------
 _benitoEnvCheck:
 ;-----------------------------------------------------------
-;	Recompute flgBenEnv from the four sample voices.  Only the two
-;	MOVING phases count - a held voice needs no tick.
+;	Recompute flgBenEnv from the four sample voices.  Anything at
+;	ATK or above counts: the two moving phases because they step,
+;	and PEND because the walk is what promotes it - clear the flag
+;	on a pending voice and it would wait for a tick that never
+;	comes.
 ;
 ;	.A, .X and .Y survive.
 
@@ -5621,9 +5694,7 @@ _benitoEnvCheck:
 @loop0:
 		LDA	valBenDEPh0, X
 		CMP	#VAL_BEN_ENVP_ATK
-		BEQ	@set
-		CMP	#VAL_BEN_ENVP_REL
-		BEQ	@set
+		BCS	@set
 
 		DEX
 		BPL	@loop0
@@ -5648,9 +5719,18 @@ benitoSetLFORate:
 ;
 ;		inc = us_per_pulse * 5.5 * 65536 / 1000000
 ;
-;	Rene calls this wherever it sets the CIA, because the pulse
-;	rate it just chose is the only thing that says how far the
-;	LFO has to travel each tick.
+;	NOTHING CALLS THIS.  It existed because Rene stepped the LFO
+;	once per MIDI tick, so the increment had to chase whatever
+;	rate the tempo and the PPQN happened to give.  That approach
+;	rescales one consumer of the clock; it does not scale to the
+;	envelope beside it or the portamento after that, and the
+;	envelope proved it by running 30% slow.
+;
+;	The clock itself is fixed at VAL_SYN_MODHZ now, in both
+;	programs, and both set the increment with benitoSetLFOStep.
+;	Kept because a build that wants modulation ON the tick would
+;	need exactly this, and it is the only record of how that
+;	arithmetic went.
 
 		__BEN_MATH_MEM32_IMM32	valRenMSPP, VAL_BEN_MODSCL
 

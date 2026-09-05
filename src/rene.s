@@ -90,6 +90,19 @@ cntRenCatch:
 
 cntRenTick:
 	.word		$0000
+
+;Beats since play started, and the ticks left of the current one.
+;
+;A tick is not a number anybody can act on - a tester asked to listen
+;at a particular moment needs somewhere musical to be, and "beat 41" is
+;somewhere.  Counted from the PPQN the header gave, so it follows the
+;file rather than the wall clock, and printed only when it changes.
+cntRenBeat:
+	.word		$0000
+cntRenPPQ:
+	.word		$0001
+flgRenBeat:
+	.byte		$00
 cntRenNEvt:
 	.dword		$00000000
 
@@ -219,6 +232,18 @@ main:
 ;	picked up within microseconds of coming due.
 		JSR	sandyPoll
 
+;	The beat, if it moved.  Out here rather than in the tick
+;	because printing is five stores and a divide loop, and the
+;	whole point of this session was getting work OUT of the tick.
+		LDA	flgRenBeat
+		BEQ	@nobeat
+
+		LDA	#$00
+		STA	flgRenBeat
+
+		JSR	showBeat
+
+@nobeat:
 ;		LDA	#$03
 ;		STA	$D020
 ;
@@ -287,9 +312,22 @@ main:
 		EOR	#$01
 		STA	flgRenPlay
 
-;	A fresh run gets a fresh verdict on whether it kept up
+;	A fresh run gets a fresh verdict on whether it kept up, and a
+;	fresh count of where it is
 		LDA	#$00
 		STA	flgRenLate
+		STA	cntRenBeat
+		STA	cntRenBeat + 1
+		STA	cntRenPPQ + 1
+
+		STA	valRenModAcc
+		STA	valRenModAcc + 1
+		STA	valRenModAcc + 2
+		STA	valRenModAcc + 3
+
+		LDA	#$01
+		STA	cntRenPPQ
+		STA	flgRenBeat
 
 		CLI
 
@@ -407,6 +445,28 @@ main:
 
 
 ;-----------------------------------------------------------
+showBeat:
+;-----------------------------------------------------------
+;	The beat, top right of line one.
+;
+;	numConvPRTINT writes five characters every time and blanks its
+;	leading zeros to spaces, so the field cleans up after itself
+;	and a restart cannot leave the tens of the last one standing.
+
+		LDA	#<(ADDR_SCREEN + 74)
+		STA	numConvHeapPtr
+		LDA	#>(ADDR_SCREEN + 74)
+		STA	numConvHeapPtr + 1
+
+		LDA	cntRenBeat
+		STA	numConvVALUE
+		LDA	cntRenBeat + 1
+		STA	numConvVALUE + 1
+
+		JMP	numConvPRTINT
+
+
+;-----------------------------------------------------------
 felicityIdle:
 ;-----------------------------------------------------------
 ;	Rene has nothing it must keep doing while a file name is
@@ -484,6 +544,19 @@ resetSong:
 		STA	flgRenRsrt
 
 		STA	valRenLstS
+
+		STA	cntRenBeat
+		STA	cntRenBeat + 1
+		STA	cntRenPPQ + 1
+
+		STA	valRenModAcc
+		STA	valRenModAcc + 1
+		STA	valRenModAcc + 2
+		STA	valRenModAcc + 3
+
+		LDA	#$01
+		STA	cntRenPPQ
+		STA	flgRenBeat
 
 		CLI
 
@@ -1090,6 +1163,35 @@ reneCalcTimer:
 		STA	valBenPP128
 
 @setit:
+;	How much of a modulation step this tick is worth, 16.16.  The
+;	divide leaves the whole part at $D76C and the fraction at
+;	$D768, most significant byte last - so the two bytes either
+;	side of $D76C are exactly the 16.16 answer, in order.
+		__REN_DIV_MEM32_MEM16 valRenMSPP, valRenModUS
+
+		LDA	$D76A
+		STA	valRenModInc
+		LDA	$D76B
+		STA	valRenModInc + 1
+		LDA	$D76C
+		STA	valRenModInc + 2
+		LDA	$D76D
+		STA	valRenModInc + 3
+
+;	A tempo fast enough to round this to nothing would stop every
+;	time driven thing dead rather than slow it, so floor it at the
+;	smallest fraction there is.  Same guard, and the same reason,
+;	as the one benitoSetLFORate used to carry.
+		LDA	valRenModInc
+		ORA	valRenModInc + 1
+		ORA	valRenModInc + 2
+		ORA	valRenModInc + 3
+		BNE	@setit0
+
+		LDA	#$01
+		STA	valRenModInc
+
+@setit0:
 		JSR	reneSetTimer
 
 		RTS
@@ -1261,6 +1363,35 @@ plyrIRQ:
 		LDA	#$04
 		STA	cntRenCatch
 
+;	One tick off the beat.  Sixteen bit because the PPQN is, and
+;	decremented before it is tested so the FIRST playing tick lands
+;	on beat one - which is where an event at tick zero happens.
+		LDA	cntRenPPQ
+		BNE	@beat0
+
+		DEC	cntRenPPQ + 1
+
+@beat0:
+		DEC	cntRenPPQ
+
+		LDA	cntRenPPQ
+		ORA	cntRenPPQ + 1
+		BNE	@loop0
+
+		LDA	valBenPPQN
+		STA	cntRenPPQ
+		LDA	valBenPPQN + 1
+		STA	cntRenPPQ + 1
+
+		INC	cntRenBeat
+		BNE	@beat1
+
+		INC	cntRenBeat + 1
+
+@beat1:
+		LDA	#$01
+		STA	flgRenBeat
+
 @loop0:
 		LDA	cntRenNEvt
 		ORA	cntRenNEvt + 1
@@ -1275,16 +1406,16 @@ plyrIRQ:
     STA $D020
 
 		JSR	handleEvent
-		BCS	@fail0
+		LBCS	@fail0
 
     PLA 
     STA $D020
 
 		LDA	flgRenRsrt
-		BNE	@finish
+		LBNE	@finish
 
 		JSR	readVariLen
-		BCS	@fail0
+		LBCS	@fail0
 
 		__REN_MOV_MEM32_MEM32 cntRenNEvt, valRenBuf0
 
@@ -1316,15 +1447,66 @@ plyrIRQ:
 @skip0:
 		JSR	benitoPulse
 
-;	The vibrato used to step inside benitoPulse.  It steps here
-;	instead, at the same rate and in the same order, because
-;	Delia needed to clock it from somewhere else - see the
-;	comment on benitoModulate.
+;	The modulation clock, which is NOT the tick.
 ;
-;	The pulse IS Rene's clock, so benitoSetLFORate has already
-;	sized the increment from the period reneSetTimer was given
-;	and the two still agree.
+;	Everything benitoModulate steps is calibrated in real time -
+;	the envelope table is in milliseconds, the vibrato in Hz - and
+;	the tick is not: it follows the tempo and the PPQN.  Calling
+;	modulate once per tick therefore scaled every one of those
+;	times by 250/tickrate, which measured 30% slow at 120bpm and
+;	96 PPQN and would be four times FAST at 480.
+;
+;	So the tick earns a fraction of a modulation step and runs the
+;	whole ones it has earned.  Above 250Hz of ticks most run none;
+;	below it some run two.  Delia divides its 1ms interrupt down to
+;	the same rate, so the two programs now agree about what a
+;	millisecond in a table means.
+		CLC
+		LDA	valRenModAcc
+		ADC	valRenModInc
+		STA	valRenModAcc
+		LDA	valRenModAcc + 1
+		ADC	valRenModInc + 1
+		STA	valRenModAcc + 1
+		LDA	valRenModAcc + 2
+		ADC	valRenModInc + 2
+		STA	valRenModAcc + 2
+		LDA	valRenModAcc + 3
+		ADC	valRenModInc + 3
+		STA	valRenModAcc + 3
+
+;	The whole part is what is owed.  Capped, because an interrupt
+;	with no ceiling on its work is a late tick waiting to happen -
+;	and only a file under about 16 PPQN can reach the ceiling.
+		LDA	valRenModAcc + 3
+		BNE	@mod0
+
+		LDA	valRenModAcc + 2
+		CMP	#VAL_SYN_MODMAX
+		BCC	@mod1
+
+@mod0:
+		LDA	#VAL_SYN_MODMAX
+
+@mod1:
+		TAX
+		BEQ	@mod3
+
+;	Spent, including anything the cap threw away - carrying a debt
+;	the next tick cannot pay either would only grow it.
+		LDA	#$00
+		STA	valRenModAcc + 2
+		STA	valRenModAcc + 3
+
+@mod2:
+		PHX
 		JSR	benitoModulate
+		PLX
+
+		DEX
+		BNE	@mod2
+
+@mod3:
 
 ;	Left over from bringing the player up.  The values behind these
 ;	are still live - the key loop edits them - it is only the display

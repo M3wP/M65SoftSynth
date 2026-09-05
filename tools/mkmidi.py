@@ -567,6 +567,123 @@ def env1():
     return s
 
 
+def denv1():
+    """CC 73 and CC 72 on a SAMPLE channel - the DAC envelope, and that
+    its clock starts when the VOICE sounds.
+
+    Nothing tested the sample envelope before this.  env1 is a SID
+    fixture - channel 0, a voice patch - and the two envelopes share
+    only their controller numbers.
+
+    Channel 9 is one DAC voice, PERKEY, so the key picks the patch.
+    Everything here is note 36 bar one snare, so anything that changes
+    is the controller and nothing else.
+
+    Note 36 is deliberately the LONG kick, 1252ms.  The first version
+    of this used the synthesised 170ms one and could not test its own
+    subject: an attack of 346ms against 170ms of audio never gets past
+    half way, and one of 2.7s never starts, so three of the four test
+    points sounded nearly the same and the fixture looked like an
+    engine fault.  The sample has to outlast the longest thing being
+    measured.
+
+        0   the kit as designed - four hits, nothing sent
+        1   CC 73 attack, 0/40/80/127 before each hit, on half bar
+            notes.  Instant, a softened transient, a clear swell, then
+            a swell so slow the sample runs out inside it.
+        2   CC 72 release, the same four, on one beat notes with a bar
+            of air after each so the tail is the only thing to listen
+            to.  Note off falls at 500ms with 750ms of sample left, so
+            the first three releases differ audibly and the fourth is
+            slow enough that the data runs out first.
+        3   a retrigger while the voice is still sounding: a kick
+            held a whole bar and a snare started halfway through it,
+            so the second note takes the voice while the first is
+            still gated.  That is the case the gate clear in
+            _benitoDACEnvOn guards, and it is a FAULT test - both
+            notes must simply be there and swell normally.  The
+            timing error it prevents is under a millisecond and
+            nobody can hear it; what would be audible is the fault it
+            would become if the clear were dropped and the voice were
+            left waiting for a gate that had already been consumed.
+        4   the shortest notes a MIDI file can express, one tick, four
+            of them, with an attack set so they go pending.  Nothing
+            should stick and nothing should hang.  CC 121 lands
+            BEFORE the hit that follows, so that hit really is
+            ordinary and really does say the channel came back - the
+            first version left the attack standing and the "ordinary"
+            hit came out quiet, which proved nothing about anything.
+        5   CC 121, then part 0 again.  It should sound exactly as
+            part 0 did, which is what says 3 and 4 left nothing
+            behind.
+
+    Every part opens with CC 121 so it does not inherit the one before
+    it.  Parts 3 and 4 then set their own attack, because CC 121 puts
+    it back to $FF - and $FF is the INSTANT path, which seats no
+    pending phase at all.  A part that meant to test pending and
+    opened with only a reset would test nothing.
+    """
+    s = Score()
+    s.tempo(120)
+
+    vals = [0, 40, 80, 127]
+
+    #	The reference.  Nothing is sent at all.
+    for i in range(4):
+        s.note(i * BAR, 9, 36, HALF, 110)
+
+    #	1 and 2 - one controller each, always set BEFORE the note
+    for part, num in enumerate((73, 72)):
+        t = BAR * 4 * (part + 1)
+        #	A beat early, so it cannot land after the controller set for
+        #	this part's FIRST note, which sits at at - 1
+        s.cc(t - BEAT, 9, 121, 0)
+
+        for i, v in enumerate(vals):
+            at = t + i * BAR
+            s.cc(at - 1, 9, num, v)
+            s.note(at, 9, 36, HALF if num == 73 else BEAT, 110)
+
+    #	3 - a second note takes the voice while the first is still
+    #	gated, which is the case the gate clear in _benitoDACEnvOn
+    #	guards.
+    #
+    #	279ms rather than the slowest there is: the kick is 170ms, so
+    #	an attack of 2 seconds reaches under a tenth of full before the
+    #	sample runs out and there is nothing left to listen to.
+    t = BAR * 12
+    s.cc(t - BEAT, 9, 121, 0)
+    s.cc(t - BEAT + 1, 9, 73, 80)
+
+    s.note(t, 9, 36, BAR, 110)
+    s.note(t + BEAT * 2, 9, 38, HALF, 110)
+
+    #	4 - one tick notes, with an attack set so they actually go
+    #	pending.  Then an ordinary hit to say the channel came back.
+    t = BAR * 14
+    s.cc(t - BEAT, 9, 121, 0)
+    s.cc(t - BEAT + 1, 9, 73, 80)
+
+    for i in range(4):
+        s.note(t + i * BEAT, 9, 36, 1, 110)
+
+    #	The attack goes back FIRST.  Without this the hit meant to
+    #	prove the channel recovered is itself running a 346ms attack,
+    #	which makes it quiet - and a quiet hit here reads as the fault
+    #	the part exists to rule out.
+    s.cc(t + BAR - 1, 9, 121, 0)
+    s.note(t + BAR, 9, 36, HALF, 110)
+
+    #	5 - CC 121 hands the patch back
+    t = BAR * 16
+    s.cc(t, 9, 121, 0)
+
+    for i in range(4):
+        s.note(t + BEAT + i * BAR, 9, 36, HALF, 110)
+
+    return s
+
+
 def svol1():
     """CC 7 on a SID channel - master volume, and that it is CHIP state.
 
@@ -627,7 +744,7 @@ def svol1():
 
 TESTS = {'ring1': ring1, 'sync1': sync1, 'sync2': sync2, 'demo1': demo1,
          'wave1': wave1, 'pulse1': pulse1, 'tempo1': tempo1,
-         'env1': env1, 'svol1': svol1}
+         'env1': env1, 'svol1': svol1, 'denv1': denv1}
 
 
 def main():
