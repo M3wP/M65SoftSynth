@@ -270,16 +270,105 @@ is a slip. Neither survives the argument above: against a SID voice a uniform
 16 cents is beating, not character. If an authentic detune is ever wanted it
 belongs in a patch's transpose byte, where it can be switched off.
 
-Recomputed as `fnum = f * 2^20 / 49715.9` at block 0:
+Recomputed as `fnum = f * 2^20 / fs` at block 0, with `fs` the rate the
+F-numbers scale against - **see the warning below, because that number is not
+established**. At the AdLib rate of 49,715.9Hz:
 
     valBenNoteFreqs:
         .word   $205, $223, $244, $267      ; G  G# A  A#
         .word   $28B, $2B2, $2DB, $306      ; B  C  C# D
         .word   $334, $365, $399, $3CF      ; D# E  F  F#
 
-Worst entry is +1.45 cents, A is -0.04, and MIDI 69 comes out at 439.99Hz.
-Usable range is MIDI 19 to 114 - 24.5Hz to 5.92kHz at block 7 - and the
-existing clamp below the bottom stays as it is.
+Worst entry is +1.45 cents, A is -0.04, and MIDI 69 comes out at 439.99Hz -
+**if `fs` is 49,715.9**. Usable range is MIDI 19 to 114 - 24.5Hz to 5.92kHz at
+block 7 - and the existing clamp below the bottom stays as it is.
+
+### But `fs` is not established, and the table rests on it
+
+49,715.9Hz is 3.579545MHz / 72 - the NTSC colourburst crystal an **AdLib card**
+used. Nothing establishes that the MEGA65 core clocks its OPL from anything
+like it. An FPGA is far likelier to divide a clock it already has than to
+synthesise a colourburst, and where a nominal figure and an actual one differ a
+reimplementation usually takes the nominal.
+
+The error does not have to be small. Dividing 40.5MHz by 11 gives 3.6818MHz,
+which is **+48 cents** - a quarter tone sharp, and unmistakable against a SID.
+
+**So the twelve values above are provisional.** The method is right and the
+arithmetic is right; the constant they are built on is a guess about somebody
+else's VHDL.
+
+#### Read the core, first
+
+Free, exact, no hardware run, and it answers more than it is asked. The MEGA65
+core is open and M3wP has it - they patched the `$C0` decode in it themselves.
+Whatever clocks the OPL is written down in there, and the same look settles
+whether the timers exist, which the next section turns on.
+
+A measurement can only say what the number is. The source says that *and* why,
+which is what stops it moving under a future core.
+
+#### Then have quincy time it
+
+**`quincy.s` is already the right instrument and it already exists.** Its
+reference is the audio DMA, off the fixed 40.5MHz system clock, reproducible to
+one part in a million - 991258 against 991259 on two runs. It measures the CIA
+tick and the SID oscillator separately against it, so an OPL measurement is the
+same shape as `_quincyMeasSID` counting OSC3 half cycles, not a new idea.
+
+On a real part **timer 1 ticks at exactly `fs/4`**, which gives the sample rate
+without needing the divider chain, the crystal, or what the VHDL author
+intended. Time a long span *defined by the OPL* rather than counting inside a
+span defined by us:
+
+    $04 <- $60          mask both timers
+    $02 <- $00          timer 1 preset 0, so a period is 256 ticks
+    $04 <- $80          reset the flags
+    $04 <- $21          start timer 1, timer 2 masked
+
+    then N times: poll status bit 6, and clear with $04 <- $80
+    with the audio DMA timing the whole run
+
+    fs = N * 256 * 4 / seconds
+
+A period is about 20.6ms at the AdLib rate, so polling is unhurried and 64
+periods is about 1.3 seconds. The DMA resolves that far finer than the fraction
+of a cent this needs.
+
+**The timers are reported unimplemented in this core.** That does not make the
+attempt pointless - it makes its failure the answer. If the flag never sets,
+they are not there, and quincy already has that path: `strQncNoOs` is what it
+reports for a SID whose OSC3 will not read back. One boot says either "`fs` is
+this" or "there are no timers", and both are worth knowing.
+
+It would also settle the write-timing question above, which needs the same
+status polling. One addition, three answers.
+
+#### If the timers really are absent, beat it against a SID
+
+The oldest method and a good one. Sound an OPL A and a SID A together and count
+the beats: two notes a small interval apart beat at their difference in Hertz,
+so the count *is* the measurement.
+
+**A cent at A440 is 0.254Hz.** Counting beats over ten seconds to within one
+beat puts `fs` inside half a cent - better than the table's own worst entry.
+Then
+
+    fs = 49715.9 * (440 +/- beats_per_second) / 440
+
+with the sign taken from which way the pitch moves when the F-number is nudged
+up by one.
+
+The SID is the right reference precisely because quincy calibrated it; see
+`CLOCKS.md` for what that is worth. And this is **one sustained pair of notes
+for ten seconds**, not a sweep - it is what tuning has always been, and it is
+the only part of any of this that needs a person.
+
+Nothing about the design moves whatever the number turns out to be. The table's
+shape is equal temperament either way; only the twelve constants scale, and a
+factor near a power of two is absorbed by the block. What *would* move is the
+note offset, so establish `fs` **before** `SBC #$13` is written down anywhere
+but here.
 
 **This costs the wrap its tidiness, and the interpolation has to notice.** The
 old table's one elegant property was that 2 x `$200` is exactly `$400`, so
@@ -292,6 +381,13 @@ bend path needs an explicit normalise: **if the interpolated F-number reaches
 **Generate and check these rather than trusting them here.** They want a
 `tools/oplcheck.py` beside `patchcheck.py` and `bendcheck.py`, which exist for
 precisely this: a single wrong table entry still assembles and still sounds.
+
+It should take `fs` as an argument rather than baking it in, so that whatever
+the core turns out to use regenerates the table in one command, and it should
+walk every MIDI note against every bend offset asserting the F-number stays
+inside ten bits and monotonic. That is the check the wrap note below actually
+needs, and it is a hundred thousand evaluations that take no time and make no
+sound.
 
 ## Driver rules carried over from the old code
 
@@ -364,11 +460,11 @@ an address write and 23us after a data write - so this is a property of the
 core rather than of the part it implements. Worth remembering if the core ever
 changes underneath.
 
-### Confirming it, cheaply
+### Confirming it, if there is anything to confirm it with
 
-**There is no ready bit to poll.** The status port gives bit 7 IRQ, bit 6
-timer 1 expired, bit 5 timer 2 expired, and nothing else - the chip has no
-busy flag. So this can be measured but never handshaken.
+**There is no ready bit to poll.** A YM3812's status register carries an IRQ
+bit and two timer flags and nothing else - there was never a busy flag. So this
+can be measured but never handshaken.
 
 The timers are the only readable thing the chip has, and they exercise a full
 address-then-data write:
@@ -377,17 +473,24 @@ address-then-data write:
     $04 <- $80          reset the flags
     read status         expect $00
     $02 <- $FF          timer 1, a single 80us tick
-    $04 <- $21          start timer 1, unmasked
+    $04 <- $21          start timer 1, timer 2 masked
     wait ~100us
     read status         expect $C0
     $04 <- $60, $80     clear
 
 Run it with no delay at all; a pass confirms what the stubs already imply.
 
-It only exercises `$02`, `$04` and one status read, so a nine-channel stress
-test could still disagree with it. It is worth the few bytes anyway, because
-the alternative is discovering a timing problem through an intermittently
-wrong note much later.
+**But the timers are reported unimplemented in this core**, in which case there
+is nothing readable on this chip at all and this test cannot run. That is the
+same question quincy is being asked below, so ask it once and both sections get
+their answer.
+
+If it cannot run, the evidence stands on the stubs - weaker than a measurement,
+but not nothing, since somebody removed those delays from a driver that went on
+working. What is left after that is audible and coarse: a patch load and a held
+note either sound like the patch or do not. Worth remembering as a suspect if
+notes ever come out intermittently wrong, because a dropped register write is
+exactly that shape.
 
 If a delay ever does turn out to be needed, two mitigations, both cheap and
 both hanging off per-channel arrays that already exist: cache the last patch
