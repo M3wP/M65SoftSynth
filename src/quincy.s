@@ -158,6 +158,28 @@ VAL_QNC_MIDHI		=	$C0
 ;the screen and a hang.
 VAL_QNC_PTRMX		=	$08
 
+;The OPL timer measurement.  Timer 1 ticks at fs/4 on a real part,
+;so one period at preset 0 is 256 ticks - 1024/fs seconds, about
+;20.6ms at the AdLib rate - and sixty four of them is a shade over
+;1.3 seconds.
+;
+;	fs = N * 1024 * Fcia / ticks
+;
+;N * 1024 * 256 premultiplied keeps the divide's quotient well
+;clear of the bottom of its range, the same worry _quincySIDPass
+;has, and the extra 256 is taken back off by reading the product
+;one byte higher.  So the answer comes out in whole Hz, which at
+;50kHz is 0.035 cents - far finer than anything that matters.
+VAL_QNC_OPLN		=	64
+VAL_QNC_OPLSC		=	$01000000
+
+;How long one timer period may take before the timers are called
+;absent, in units of 65536 polls.  A real period is about 20.6ms;
+;this is an order of magnitude past that and still a blink.  It is
+;the difference between a nought on the screen and a hang, the
+;same as VAL_QNC_SPINMX.
+VAL_QNC_OPLMX		=	$10
+
 ;How far apart the two startup passes may be before the measurement
 ;is refused and the compiled constants stand.  1024 Hz on a
 ;megahertz is 0.1%, about 1.7 cents - well inside anything audible,
@@ -441,6 +463,11 @@ quincyCalibrate:
 ;	CIA and inherits whatever Fcia it is given.  Measured before the
 ;	DMA it inherited the raster's 0.19% error along with it.
 		JSR	_quincyMeasSID
+
+	.if	DEF_SYN_OPLCAL
+;	And the OPL, which is a ratio against Fcia the same way.
+		JSR	_quincyMeasOPL
+	.endif
 
 		JSR	_quincyReport
 
@@ -1193,6 +1220,241 @@ _quincyRelease:
 		RTS
 
 
+	.if	DEF_SYN_OPLCAL
+;-----------------------------------------------------------
+_quincyOPLWr:
+;-----------------------------------------------------------
+;	Register in .A, value in .X.  Address port then data port,
+;	back to back.
+;
+;	No delay between them: the OPL driver that actually works
+;	has its waits stubbed out and went on working.  See
+;	doc/OPL.md, "Write timing".
+;
+;	Z IS PRESERVED.  It is the third index register and
+;	LDA (zp),Z with Z zero is the ordinary 32 bit indirect, so
+;	code elsewhere reads Z as nought without ever setting it.
+;	Leaving a port number in it would break the next such
+;	access somewhere entirely unrelated.  _write_OPL in the old
+;	driver brackets itself the same way.
+
+		PHZ
+
+		LDZ	#VAL_OPL_PRTREG
+		NOP
+		STA	(ptrQncOPL32), Z
+
+		TXA
+		LDZ	#VAL_OPL_PRTVAL
+		NOP
+		STA	(ptrQncOPL32), Z
+
+		PLZ
+		RTS
+
+
+;-----------------------------------------------------------
+_quincyOPLFlag:
+;-----------------------------------------------------------
+;	Spin until timer 1's flag shows in the status register, then
+;	clear it ready for the next period.  Carry set if it never
+;	came.
+;
+;	That is what a core without the timers looks like, and it is
+;	the answer this is really asking for - the same shape as
+;	_quincyOsc3Half returning carry on a core with no readback.
+
+		PHZ
+
+		LDA	#$00
+		STA	valQncSpin
+		STA	valQncSpin + 1
+		STA	valQncSpin + 2
+
+		LDZ	#VAL_OPL_PRTSTA
+
+@loop:
+		NOP
+		LDA	(ptrQncOPL32), Z
+		AND	#$40
+		BNE	@done
+
+		INC	valQncSpin
+		BNE	@loop
+		INC	valQncSpin + 1
+		BNE	@loop
+
+		INC	valQncSpin + 2
+		LDA	valQncSpin + 2
+		CMP	#VAL_QNC_OPLMX
+		BCC	@loop
+
+		SEC
+		PLZ
+		RTS
+
+@done:
+		LDA	#$04
+		LDX	#$80
+		JSR	_quincyOPLWr
+
+		CLC
+		PLZ
+		RTS
+
+
+;-----------------------------------------------------------
+_quincyMeasOPL:
+;-----------------------------------------------------------
+;	The OPL's sample rate, by timing its own timer against the
+;	CIA the DMA has just calibrated.
+;
+;	It matters because the FM's F-number table scales with it,
+;	and 3.579545MHz is what an ADLIB CARD used rather than
+;	anything this machine promises.  Being wrong by 40.5/11
+;	would be a quarter tone.  Timer 1 ticks at fs/4 on a real
+;	part, so timing a span the OPL itself defines needs no
+;	knowledge of the divider chain or the crystal.
+;
+;	THE TIMERS ARE BELIEVED UNIMPLEMENTED IN THIS CORE, and that
+;	is not a reason to leave this out.  Its failure is the
+;	answer, reported the way a SID with no oscillator readback
+;	already is, and a later core that implements them finds the
+;	measurement already written.
+;
+;	Fcia has to be calibrated before this runs, exactly as
+;	_quincyMeasSID does - and for the same reason, since both
+;	are ratios against it.
+
+		LDA	#$00
+		STA	valQncOplN
+
+		STA	valQncFopl
+		STA	valQncFopl + 1
+		STA	valQncFopl + 2
+		STA	valQncFopl + 3
+
+;	The window onto the ports
+		LDA	#<(.loword(ADDR_OPL_PAGE))
+		STA	ptrQncOPL32
+		LDA	#>(.loword(ADDR_OPL_PAGE))
+		STA	ptrQncOPL32 + 1
+		LDA	#<(.hiword(ADDR_OPL_PAGE))
+		STA	ptrQncOPL32 + 2
+		LDA	#>(.hiword(ADDR_OPL_PAGE))
+		STA	ptrQncOPL32 + 3
+
+;	Mask both timers, give timer 1 a full 256 tick period, clear
+;	whatever the flags were, then start it with timer 2 still
+;	masked.
+		LDA	#$04
+		LDX	#$60
+		JSR	_quincyOPLWr
+
+		LDA	#$02
+		LDX	#$00
+		JSR	_quincyOPLWr
+
+		LDA	#$04
+		LDX	#$80
+		JSR	_quincyOPLWr
+
+		LDA	#$04
+		LDX	#$21
+		JSR	_quincyOPLWr
+
+		JSR	_quincyStartCIA
+
+;	Line up on a period boundary before timing anything
+		JSR	_quincyOPLFlag
+		LBCS	@dead
+
+		JSR	_quincyReadCIA
+
+		__REN_MOV_MEM32_MEM32	valQncT0, valQncNow
+
+		LDX	#VAL_QNC_OPLN
+@loop0:
+		PHX
+
+		JSR	_quincyOPLFlag
+		LBCS	@dead0
+
+		PLX
+		DEX
+		BNE	@loop0
+
+		JSR	_quincyReadCIA
+		JSR	_quincyElapsed
+
+;	fs * 256 = OPLSC * Fcia / ticks.  Divide FIRST, the same way
+;	the SID pass does, because OPLSC times Fcia would not fit
+;	the dividend.
+		LDA	#<(.loword(VAL_QNC_OPLSC))
+		STA	$D770
+		LDA	#>(.loword(VAL_QNC_OPLSC))
+		STA	$D771
+		LDA	#<(.hiword(VAL_QNC_OPLSC))
+		STA	$D772
+		LDA	#>(.hiword(VAL_QNC_OPLSC))
+		STA	$D773
+
+		LDA	valQncTick
+		STA	$D774
+		LDA	valQncTick + 1
+		STA	$D775
+		LDA	valQncTick + 2
+		STA	$D776
+		LDA	valQncTick + 3
+		STA	$D777
+
+@wait0:
+		BIT	$D70F
+		BMI	@wait0
+
+		__REN_MOV_MEM32_MEM32	valQncTmp32, $D76A
+
+		__BEN_MATH_MEM32_MEM32	valQncFcia, valQncTmp32
+
+;	One byte HIGHER than the SID pass reads its product, which is
+;	where the extra 256 in OPLSC comes back off.  Whole Hz.
+		LDA	$D77B
+		STA	valQncFopl
+		LDA	$D77C
+		STA	valQncFopl + 1
+		LDA	$D77D
+		STA	valQncFopl + 2
+		LDA	$D77E
+		STA	valQncFopl + 3
+
+		LDA	#VAL_QNC_OPLN
+		STA	valQncOplN
+
+@quiet:
+;	Stop the timer whatever happened, so nothing is left running
+;	behind the player.
+		LDA	#$04
+		LDX	#$60
+		JSR	_quincyOPLWr
+
+		RTS
+
+@dead0:
+		PLX
+
+@dead:
+;	No timers.  valQncOplN stays zero and the report says so
+;	rather than printing a number that means nothing.
+		LDA	#$00
+		STA	valQncFopl
+		STA	valQncFopl + 1
+		STA	valQncFopl + 2
+		STA	valQncFopl + 3
+
+		JMP	@quiet
+	.endif
+
+
 ;-----------------------------------------------------------
 _quincyRow:
 ;-----------------------------------------------------------
@@ -1439,6 +1701,37 @@ _quincyReport:
 		LDX	#$09
 		JSR	_quincyRow
 
+	.if	DEF_SYN_OPLCAL
+;	The OPL's rate, and the period count that says whether the
+;	rate above came from a real measurement.  64 is a pass; 0
+;	means this core has no OPL timers and fs has to come from
+;	the beat method instead - see doc/OPL.md.
+		LDA	#<strQncFopl
+		STA	ptrTemp0
+		LDA	#>strQncFopl
+		STA	ptrTemp0 + 1
+
+		__REN_MOV_MEM32_MEM32	valQncTmp32, valQncFopl
+
+		LDX	#$0A
+		JSR	_quincyRow
+
+		LDA	#<strQncOplN
+		STA	ptrTemp0
+		LDA	#>strQncOplN
+		STA	ptrTemp0 + 1
+
+		LDA	valQncOplN
+		STA	valQncTmp32
+		LDA	#$00
+		STA	valQncTmp32 + 1
+		STA	valQncTmp32 + 2
+		STA	valQncTmp32 + 3
+
+		LDX	#$0B
+		JSR	_quincyRow
+	.endif
+
 		RTS
 
 
@@ -1497,6 +1790,14 @@ strQncFcB:
 
 strQncFps:
 	.defPStr	"  FRAMES/SEC X1000"
+
+	.if	DEF_SYN_OPLCAL
+strQncFopl:
+	.defPStr	"  OPL SAMPLE RATE"
+
+strQncOplN:
+	.defPStr	"  OPL TIMER PERIODS"
+	.endif
 
 
 valQncNow:
@@ -1586,6 +1887,18 @@ valQncFrCnt:
 
 valQncOsc3:
 	.byte		$00
+
+	.if	DEF_SYN_OPLCAL
+;The OPL's sample rate in whole Hz, and the number of timer
+;periods it was measured over.  The count is the one that says
+;whether the rate means anything: VAL_QNC_OPLN is a pass, zero is
+;a core with no OPL timers.
+valQncFopl:
+	.dword		$00000000
+
+valQncOplN:
+	.byte		$00
+	.endif
 
 ;Set only when the two raster runs agreed and the frames were a
 ;plausible length.  Zero means the raster reference is unusable on

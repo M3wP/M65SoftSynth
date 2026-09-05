@@ -42,6 +42,14 @@ valRenKeyIn			=	$9F
 ;page map stays in one place - which is how $9F was known to be free.
 ptrRenSong32		=	$98
 
+;Quincy's window onto the OPL, four bytes at $A4.  ONE pointer
+;rather than three: the register, data and status ports differ
+;only in their low byte, so Z carries the port and this holds the
+;page.  $A4 to $A7 is the gap between nigel's pointers and
+;mustafa's - both of nigel's are two bytes wide and mustafa starts
+;at $A8.
+ptrQncOPL32			=	$A4
+
 ;Exported so it lands in the linker's label file as well.  The
 ;address is fixed and will not move, but a harness that reads it
 ;out of obj/*.lbl cannot be wrong about it either.
@@ -96,6 +104,31 @@ ADDR_SCREEN			=	$E000
 ;anything.
 	.define		DEF_SYN_RASTDBG		0
 	.define		DEF_SYN_BEATS		0
+
+;Quincy measures the OPL's sample rate as well as the CIA and the
+;SID.  It matters because the FM's F-number table scales with it
+;and nothing establishes what the core clocks the OPL from - see
+;doc/OPL.md.  A quarter tone is in play, not a rounding error.
+;
+;OFF by default for two reasons, neither of them cost.  Nothing
+;consumes the number yet, so measuring it at every boot of a
+;shipped build is scaffolding.  And these ports sit in the
+;cartridge IO page - the FM landed at $DF40 by oversight rather
+;than by design - so writing there unasked on somebody else's
+;machine is not obviously free.
+;
+;The timers are believed unimplemented in the core, which does NOT
+;make this pointless: its failure is the answer, and if a later
+;core implements them the measurement is already written.
+	.define		DEF_SYN_OPLCAL		0
+
+;The OPL's three ports, in the slow device window.  $DF40, $DF50
+;and $DF60.  Addressed through ptrQncOPL32 with Z carrying the
+;port, so the page is what the pointer holds.
+ADDR_OPL_PAGE		=	$07FFDF00
+VAL_OPL_PRTREG		=	$40
+VAL_OPL_PRTVAL		=	$50
+VAL_OPL_PRTSTA		=	$60
 
 ;How often anything clocked in REAL time is stepped - the sample
 ;envelope, the vibrato, and the portamento that is coming.  Shared,
