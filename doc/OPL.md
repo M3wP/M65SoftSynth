@@ -335,14 +335,23 @@ A period is about 20.6ms at the AdLib rate, so polling is unhurried and 64
 periods is about 1.3 seconds. The DMA resolves that far finer than the fraction
 of a cent this needs.
 
-**The timers are reported unimplemented in this core.** That does not make the
-attempt pointless - it makes its failure the answer. If the flag never sets,
-they are not there, and quincy already has that path: `strQncNoOs` is what it
-reports for a SID whose OSC3 will not read back. One boot says either "`fs` is
-this" or "there are no timers", and both are worth knowing.
+**Built, and the answer is no.** `_quincyMeasOPL` is in `quincy.s` behind
+`DEF_SYN_OPLCAL`, and it was run on hardware on **2026-09-05**:
 
-It would also settle the write-timing question above, which needs the same
-status polling. One addition, three answers.
+    OPL SAMPLE RATE
+    OPL TIMER PERIODS      0
+
+**There are no OPL timers on this core.** The measurement did exactly what it
+was designed to do - it ran, it failed, and the failure is the answer, reported
+the way `strQncNoOs` already reports a SID with no oscillator readback.
+
+It stays in the tree. The cost is 478 bytes with the flag on and nothing with
+it off, and a core that implements the timers finds the measurement already
+written. It would settle the write-timing question at the same time, off the
+same status polling.
+
+It also means **there is no readable state on this chip at all**, which is what
+sends `fs` to the ear.
 
 #### If the timers really are absent, beat it against a SID
 
@@ -359,10 +368,31 @@ Then
 with the sign taken from which way the pitch moves when the F-number is nudged
 up by one.
 
-The SID is the right reference precisely because quincy calibrated it; see
-`CLOCKS.md` for what that is worth. And this is **a sustained pair of notes for
-ten seconds**, not a sweep - it is what tuning has always been, and it is the
-only part of any of this that needs a person.
+This is **a sustained pair of notes for ten seconds**, not a sweep - it is what
+tuning has always been, and it is the only part of any of this that needs a
+person.
+
+##### But not against the SID, on this core
+
+The same calibration run that found no OPL timers also printed **`SID CLOCK: NO
+OSC 3 READBACK ON THIS CORE`**. `Fsid` is a compiled constant here, not a
+measurement, so beating the OPL against a SID would be setting one unknown
+against another and calling the difference an answer.
+
+**Use the DAC.** Its rate derives from the audio DMA, which is timed off the
+fixed 40.5MHz system clock - the one reference on this machine quincy pins to a
+part in a million, and the reason `_quincyMeasDMA` is the authority rather than
+the raster. See `CLOCKS.md`.
+
+And the calibrated tone already exists: **`test/Sine 22050 C4 x4.raw`**, 337
+samples over exactly four cycles, seamless at the loop join, sounding **+0.63
+cents** from C4. It was built to be compared against. Transposition is a rate
+multiplier, so that 0.63 holds at A3 and A4 alike and simply subtracts from the
+result.
+
+**Two instruments on this core now refuse to read back** - oscillator 3 and the
+OPL timers. Readback is where this core is thin, and any future plan that leans
+on one should assume it may not be there and say what it will do instead.
 
 ##### Use two notes, A3 and A4
 
