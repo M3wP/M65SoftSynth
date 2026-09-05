@@ -757,6 +757,39 @@ both hanging off per-channel arrays that already exist: cache the last patch
 per channel so an unchanged program change writes nothing, and keep
 pitch-only updates to their two writes.
 
+## What a real collection actually uses
+
+Surveyed with `sbiimport.py --report` over 1198 SBI instruments. The point
+of importing was that data somebody else made, to a spec we did not write,
+finds assumptions that data made to fit never would. Mostly it **confirms**
+the design - which is worth recording just as firmly, because the
+alternative is re-arguing the same points later with nothing but reasoning.
+
+**Nothing truncates.** Not one operator in 2396 carries an OPL3 waveform bit,
+so the entire collection is playable on this chip with no silent
+substitution. That was the open risk under "eight waveforms means an OPL3
+editor", and for real-world SBI data it appears not to bite.
+
+| | count | why it matters |
+|---|---|---|
+| additive (`CNT` 1) | **169** of 1198 | The velocity trap has teeth: 14% of a working collection would be silently wrong if the driver always scaled operator 2 |
+| operators using `KSR` | **838** of 2396 | Key scaling was called "not optional" on reasoning alone. 35% is the reasoning being right |
+| operators using `KSL` | **956** of 2396 | Likewise, 40% |
+| operators using `AM` | **500** | Keeping the chip's LFO switches as patch data is correct - they are instrument identity, used by a fifth of everything |
+| operators using `VIB` | **613** | And the `$50` record's depth bits are load-bearing rather than ballast |
+| `MULT` 0 on **both** operators | **140** | Basses, sounding an octave down. `MULT` 0 is x0.5, not x1 - a driver that got that wrong would put a tenth of the collection an octave out |
+| feedback values used | **all 8**, evenly | CC 71 has material to be judged against |
+
+The commonest ratios are 1:1 (253), then 0:0, 0:1, 1:2 and 2:1 - so the
+simple harmonic ratios dominate, as expected, and the interesting ones are a
+long tail.
+
+**One real gap: every one of the 1198 is melodic.** The extended fields carry
+no percussion role anywhere in the collection, so **rhythm mode cannot be
+tested from imported data** - the roles have to be assigned by hand, or a kit
+authored from scratch. Worth knowing before the rhythm path is built and
+somebody goes looking for a drum bank to try it on.
+
 ## Still to decide
 
 - **Bank select.** `PLAN.md` flags the record-byte and drum-map-page questions
