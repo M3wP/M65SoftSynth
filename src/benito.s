@@ -844,6 +844,22 @@ valBenPedal0:
 	.byte		$00
 	.endrepeat
 
+;Loop suppression, CC 67 or CC 80, per MIDI channel.  Zero off.
+;
+;A looping sample sustains for ever and never reaches whatever the
+;patch put after its loop.  Suppressing the loop is the only way to
+;hear that tail, so one sample can hold two endings and this chooses
+;between them.
+;
+;It only goes ONE way, which is why it is named suppression rather
+;than a toggle: a loop that has been left cannot be rejoined, so
+;lifting the pedal changes nothing that is already sounding - only
+;what the next note on does.
+flgBenSupp0:
+	.repeat	VAL_BEN_NUMMCHN
+	.byte		$00
+	.endrepeat
+
 ;Portamento, CC 65 on and off and CC 5 the time, per MIDI channel.
 ;
 ;The time is already scaled to the step table's sixteen entries, so a
@@ -2537,6 +2553,18 @@ _benitoCCChange:
 		CMP	#$41
 		LBEQ	@portsw
 
+;	Two numbers, one control, the same way CC 74 and CC 16 both
+;	reach the filter cutoff.  67 is the SOFT PEDAL, which this
+;	synth has never implemented and which is where a performer's
+;	foot already is; 80 is General Purpose 5, which is what a file
+;	should send, because a file claiming 67 is claiming something
+;	about una corda that it does not mean.
+		CMP	#$43
+		LBEQ	@loopsup
+
+		CMP	#$50
+		LBEQ	@loopsup
+
 ;	The envelope controllers are device independent, because the
 ;	CHANNEL STATE is - both devices read the same byte and only the
 ;	application differs.  A SID seats it into $D405/$D406 at note
@@ -2795,6 +2823,50 @@ _benitoCCChange:
 
 		RTS
 
+@loopsup:
+;	CC 67 or CC 80, loop suppression.  A switch, so 64 and up, like
+;	the pedals it sits among.
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+
+		LDA	valBenBuf0 + 2
+		CMP	#$40
+
+		LDA	#$00
+		BCC	@lsset
+
+		LDA	#$FF
+
+@lsset:
+		STA	flgBenSupp0, X
+
+		CMP	#$00
+		BEQ	@lsdone
+
+;	And take effect NOW, on whatever this channel is already
+;	sounding.  That is the whole point of putting it on a pedal:
+;	the decision is made during the note, not before it.
+;
+;	A sample voice index and a sandy channel are the same number,
+;	which is why there is no map to walk.
+		TXA
+		LDX	#$00
+
+@lsloop:
+		CMP	valBenDChn0, X
+		BNE	@lsnext
+
+		JSR	sandySuppress
+
+@lsnext:
+		INX
+		CPX	#VAL_BEN_NUMDVCE
+		BNE	@lsloop
+
+@lsdone:
+		RTS
+
 @porttim:
 ;	CC 5, Portamento Time.  Scaled to the step table's four bits
 ;	here, so a note on is a compare and a store - the same trade the
@@ -2852,7 +2924,7 @@ _benitoCCChange:
 ;	Hence the refusal below rather than a plain write.
 		LDA	valBenBuf0
 		JSR	_benitoChanDev
-		BCS	@exit2
+		LBCS	@exit2
 
 		CMP	#VAL_BEN_DEV_SID
 		BEQ	@exsid
@@ -4285,7 +4357,40 @@ _benitoNoteOn:
 		ROL	valSndPLLen + 3
 
 @snd80:
+;	The pedal, if it is down when the note starts.  Taken out of
+;	the control byte here rather than left to sandySuppress after
+;	the fact, so the note never loops even once - a resident sample
+;	short enough to be unrolled could have wrapped before anything
+;	had a chance to say otherwise.
+;
+;	.X is the register offset here and must survive, so this goes
+;	through .Y.
+;	There is no LDY abs,Y, and the channel has to index the flag -
+;	so .X borrows the job and the register offset goes on the
+;	stack.  PLX sets the flags from what it pulled, which is why
+;	the test below re-derives them from .A.
+		PHX
+
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+
+		LDA	flgBenSupp0, X
+
+		PLX
+
+		CMP	#$00
+		BEQ	@snd81
+
 		LDA	valBenSmpCtl
+		AND	#(VAL_BEN_ADCTL_LOOP ^ $FF)
+
+		BRA	@snd82
+
+@snd81:
+		LDA	valBenSmpCtl
+
+@snd82:
 		STA	valSndPCtl
 
 @finish:
@@ -5137,6 +5242,7 @@ _benitoResetCtrl:
 		STA	flgBenLeg0, X
 		STA	flgBenPort0, X
 		STA	valBenPTim0, X
+		STA	flgBenSupp0, X
 
 		JSR	_benitoPedalUp
 

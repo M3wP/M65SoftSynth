@@ -161,6 +161,7 @@ channel numbers.
 | 64 | sustain pedal |
 | 5 | portamento time — higher is slower, 0 is a jump |
 | 65 | portamento on/off |
+| 67 *or* 80 | loop suppression — see below. **Not** the soft pedal |
 | 68 | legato — a note on for a channel that is already sounding changes its **pitch** instead of retriggering |
 | 70 | filter mode and routing: 0 off, 1 low, 2 band, 4 high, 5 notch |
 | 71 | filter resonance |
@@ -174,6 +175,26 @@ channel numbers.
 
 Pitch bend works. Velocity scales the patch's sustain *down*, so write a patch as
 it should sound at full velocity.
+
+**Loop suppression is on the soft pedal, and it is not a soft pedal.** A
+looping sample sustains for ever and never reaches whatever the patch put after
+its loop — the loop runs until something stops it, so playback never gets there.
+Suppressing the loop is the only way to hear that tail, which means **one sample
+can hold two endings and your foot chooses between them**.
+
+It takes effect on a note that is *already sounding*, which is the whole reason
+it is on a pedal rather than in the file: it is a decision made during the note.
+On a sustained wind or an organ, letting the loop go is how the note closes out.
+
+It only goes one way. A loop that has been left cannot be rejoined, so lifting
+the pedal changes nothing that is already sounding — only what the next note
+does. CC 121 lifts it.
+
+Two numbers reach it, the same way CC 74 and CC 16 both reach the filter cutoff:
+**CC 67** because that is where a performer's foot already is and this synth has
+never implemented una corda, and **CC 80** because that is what a *file* should
+send — a file claiming 67 is claiming something about soft pedalling it does not
+mean.
 
 **Portamento is triggered by legato**, which is the usual MIDI mono-mode rule:
 the note glides when it *continues* a sounding one, and jumps when it does not.

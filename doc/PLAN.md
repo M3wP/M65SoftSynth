@@ -39,11 +39,8 @@ last two reorderings had to be applied eight times.
    and that is fixed too: **Rene's modulation clock was the MIDI tick**, so
    every envelope time scaled with the tempo. It runs at a true 250Hz now,
    measured. See `STRUCTURE.md`, "The clock under it".
-4. **The remaining controllers.** ~~Legato~~ and ~~portamento~~ are DONE on
-   both devices, with `test/leg1` and `test/port1`. **Loop suppression, CC 80,
-   is all that is left** - and it needs nothing from the expansion below: with
-   no expansion a suppressed loop plays once and reaches its tail, which is the
-   answer it should give anyway.
+4. ~~**The remaining controllers**~~ - DONE. Legato, portamento and loop
+   suppression, with `test/leg1`, `test/port1` and `test/loop1`.
 5. **Rene's build knobs**, then the loaders, then the panels.
 6. **Loop expansion**, whenever. It is an optimisation and nothing waits on
    it - only on the record field being reserved for it.
@@ -347,7 +344,42 @@ Measured on hardware: CC 5 = 40 is 39ms a semitone, so an octave should take
 expected: glide when the note continues, jump when it does not, with no new
 decision to make.
 
-### Loop suppression, CC 80
+### ~~Loop suppression~~ - DONE, and it moved to a pedal
+
+**M3wP's call and the right one**: it went on **CC 67**, the soft pedal, with
+CC 80 kept beside it. The argument was ergonomic and it beat the tidier one -
+suppression is a decision made DURING a note, both hands are busy, and a foot is
+the right limb. CC 67 is unimplemented here and never likely to be wanted, so
+nothing was displaced.
+
+The objection raised and answered: soft pedal down means *quieter* to every
+pianist alive, while suppression can make a sample louder. It is the wrong name
+for what it does on a cymbal - and nobody will reach for it there. On a
+sustained wind or an organ, which is what it is for, letting the loop go IS how
+the note closes out nicely, and the pedal reads correctly.
+
+**Clearing `flgSndLoop0` was not enough on its own.** A looping sample's first
+run is deliberately capped at the end of its LOOP rather than its data, so the
+tail is never read - which is right for normal playback and exactly wrong here.
+`valSndEnd0` keeps the sample end per channel now, and `sandySuppress` sets the
+remaining count to `end - src`: finish the iteration you are in, then play on
+through the tail.
+
+Streaming and resident channels needed **opposite** treatment, which was the
+trap. A streaming channel's `$D720` loop bit makes the RING wrap and is set
+whether the sample loops or not, so touching it would stop the channel dead. A
+resident one has its whole sample in the ring with the hardware looping it and
+is never polled again, so `$D720` is the only place its loop exists.
+
+Measured on hardware. The trumpet loops at 42092 for 1770 and is 63184 long, so
+there are 19322 samples of tail - 438ms, plus 93ms of drain. The pedal pressed
+two seconds into a sounding note cleared `flgSndLoop0` on the tick it arrived
+and the voice stopped 550ms later against 531ms predicted, four seconds before
+its own note off.
+
+### The original sketch, kept for the reasoning
+
+Loop suppression, CC 80
 
 From the ProTracker gap analysis: the one MOD effect worth having that we do
 not, once arpeggio turns out to be legato.

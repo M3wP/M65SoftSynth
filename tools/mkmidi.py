@@ -571,6 +571,67 @@ def env1():
     return s
 
 
+def loop1():
+    """CC 67 and CC 80, loop suppression, on a sample channel.
+
+    The trumpet loops at sample 42092 for 1770, and is 63184 long - so
+    there are 19322 samples of TAIL, about 440ms, that normal playback
+    never reaches.  The loop runs until something stops it and playback
+    never gets past it.  Suppressing the loop is the only way to hear
+    that tail, which is the whole point: one sample, two endings.
+
+        ch 9   DAC voice 0, the looping trumpet
+
+    Every note is six seconds long, which is four times the sample, so
+    anything still sounding at the end of one is sounding because it
+    LOOPED.
+
+        0   the reference.  No pedal - it loops for the whole six
+            seconds and stops because the note off says so.
+        1   CC 67 down two seconds in.  The note should close out
+            through its tail about 440ms later and then be SILENT for
+            the remaining four seconds, with no click and no cut.
+        2   CC 80 down BEFORE the note.  Same ending, but from the
+            first pass - one second and a half of trumpet, then
+            silence.  Two controller numbers, one control.
+        3   CC 121, then the reference again.  It must loop like part
+            0 did, which is what says the pedal lifts.
+
+    Part 1 is the one that matters.  It is the only part that proves
+    suppression reaches a note that is ALREADY sounding, which is why
+    the control is on a pedal rather than in the file.
+    """
+    s = Score()
+    s.tempo(120)
+
+    s.prog(0, 9, 0)
+
+    LONG = BAR * 3
+
+    #	0 - the reference
+    s.cc(BAR - BEAT, 9, 121, 0)
+    s.note(BAR, 9, 60, LONG, 110)
+
+    #	1 - the pedal, two seconds into a sounding note
+    t = BAR * 5
+    s.cc(t - BEAT, 9, 121, 0)
+    s.note(t, 9, 60, LONG, 110)
+    s.cc(t + BAR, 9, 67, 127)
+
+    #	2 - CC 80, down before the note starts
+    t = BAR * 9
+    s.cc(t - BEAT, 9, 121, 0)
+    s.cc(t - BEAT + 1, 9, 80, 127)
+    s.note(t, 9, 60, LONG, 110)
+
+    #	3 - and CC 121 puts it back
+    t = BAR * 13
+    s.cc(t - BEAT, 9, 121, 0)
+    s.note(t, 9, 60, LONG, 110)
+
+    return s
+
+
 def port1():
     """CC 5 and CC 65, portamento, on a SID channel and a sample channel.
 
@@ -880,7 +941,7 @@ def svol1():
 TESTS = {'ring1': ring1, 'sync1': sync1, 'sync2': sync2, 'demo1': demo1,
          'wave1': wave1, 'pulse1': pulse1, 'tempo1': tempo1,
          'env1': env1, 'svol1': svol1, 'denv1': denv1,
-         'leg1': leg1, 'port1': port1}
+         'leg1': leg1, 'port1': port1, 'loop1': loop1}
 
 
 def main():

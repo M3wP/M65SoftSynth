@@ -197,6 +197,7 @@ valSndPSav0:
 ;actually STARTED" as well.  benito's envelope reads it for
 ;exactly that, and clears it itself at note on so a retrigger
 ;cannot see the gate of the note it is replacing.
+	.export	flgSndGate0
 flgSndGate0:
 	.res	VAL_SND_NUMCHAN, $00
 
@@ -214,7 +215,18 @@ valSndSrc0:
 valSndRem0:
 	.res	VAL_SND_NUMCHAN * 4, $00
 
+;One past the last byte of the sample, which is not the same as
+;one past the last byte the FIRST run reads - a looping patch stops
+;that run at the end of its loop.
+;
+;Kept so sandySuppress can put the difference back: suppression has
+;to reach the tail after the loop, and the tail is exactly the part
+;the run was capped to avoid.
+valSndEnd0:
+	.res	VAL_SND_NUMCHAN * 4, $00
+
 ;Where a looping sample goes back to, and for how long.
+	.export	flgSndLoop0
 flgSndLoop0:
 	.res	VAL_SND_NUMCHAN, $00
 valSndLpSrc0:
@@ -1873,6 +1885,93 @@ _sandyRingBase:
 
 
 ;-----------------------------------------------------------
+sandySuppress:
+;-----------------------------------------------------------
+;	Stop channel .X looping, NOW, on the note it is sounding.
+;
+;	It only goes one way.  A loop that has been left cannot be
+;	rejoined, so there is no matching un-suppress and the control
+;	above this is named for that.
+;
+;	The two kinds of channel need opposite treatment, which is the
+;	one thing to get right here:
+;
+;	A STREAMING channel's $D720 loop bit makes the RING wrap and is
+;	set whether the sample loops or not - so touching it would stop
+;	the channel playing at all.  Its loop lives in flgSndLoop0, and
+;	the refill reads that when the source runs out.
+;
+;	A RESIDENT one has its whole sample in the ring with the
+;	hardware looping it, and nothing polls it ever again - so
+;	$D720 is the only place its loop exists.
+;
+;	.A, .X and .Y survive.
+
+		PHA
+		PHY
+
+		LDA	flgSndGate0, X
+		BEQ	@exit
+
+		LDA	flgSndLoop0, X
+		BEQ	@exit
+
+		LDA	#$00
+		STA	flgSndLoop0, X
+
+		LDA	flgSndActv0, X
+		BEQ	@resident
+
+;	Streaming.  The rewind is off now, so all that is left is to
+;	let the run reach the end of the DATA rather than the end of
+;	the loop - finish the iteration it is in, then play the tail.
+;
+;	src is always inside the sample while a loop is running, so
+;	the subtraction cannot go negative.
+		TXA
+		ASL
+		ASL
+		TAY
+
+		SEC
+		LDA	valSndEnd0, Y
+		SBC	valSndSrc0, Y
+		STA	valSndRem0, Y
+		LDA	valSndEnd0 + 1, Y
+		SBC	valSndSrc0 + 1, Y
+		STA	valSndRem0 + 1, Y
+		LDA	valSndEnd0 + 2, Y
+		SBC	valSndSrc0 + 2, Y
+		STA	valSndRem0 + 2, Y
+		LDA	valSndEnd0 + 3, Y
+		SBC	valSndSrc0 + 3, Y
+		STA	valSndRem0 + 3, Y
+
+		BRA	@exit
+
+@resident:
+;	The hardware is doing the looping and nothing will poll this
+;	channel again, so the bit in $D720 IS the loop.  Read, modify,
+;	write - the same shape sandyStop uses on the same register.
+		TXA
+		ASL
+		ASL
+		ASL
+		ASL
+		TAY
+
+		LDA	$D720, Y
+		AND	#(VAL_BEN_ADCTL_LOOP ^ $FF)
+		STA	$D720, Y
+
+@exit:
+		PLY
+		PLA
+
+		RTS
+
+
+;-----------------------------------------------------------
 _sandyTakeParams:
 ;-----------------------------------------------------------
 ;	Copy the parameter block into channel .X's state.
@@ -1899,6 +1998,22 @@ _sandyTakeParams:
 		STA	valSndRem0 + 2, Y
 		LDA	valSndPLen + 3
 		STA	valSndRem0 + 3, Y
+
+;	And where the data actually stops, which the loop clamp below
+;	is about to hide from valSndRem0.
+		CLC
+		LDA	valSndPSrc
+		ADC	valSndPLen
+		STA	valSndEnd0, Y
+		LDA	valSndPSrc + 1
+		ADC	valSndPLen + 1
+		STA	valSndEnd0 + 1, Y
+		LDA	valSndPSrc + 2
+		ADC	valSndPLen + 2
+		STA	valSndEnd0 + 2, Y
+		LDA	valSndPSrc + 3
+		ADC	valSndPLen + 3
+		STA	valSndEnd0 + 3, Y
 
 ;	Silence for this patch depends on whether its data is
 ;	signed, which the control byte says.
