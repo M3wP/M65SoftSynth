@@ -33,6 +33,7 @@ SOURCES = \
 	$(SRCDIR)/austin.s \
 	$(SRCDIR)/felicity.s \
 	$(SRCDIR)/sandy.s \
+	$(SRCDIR)/herbie.s \
 	$(SRCDIR)/benito.s \
 	$(SRCDIR)/basil.s \
 	$(SRCDIR)/quincy.s \

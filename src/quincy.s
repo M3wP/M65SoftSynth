@@ -1242,12 +1242,12 @@ _quincyOPLWr:
 
 		LDZ	#VAL_OPL_PRTREG
 		NOP
-		STA	(ptrQncOPL32), Z
+		STA	(ptrSynOPL32), Z
 
 		TXA
 		LDZ	#VAL_OPL_PRTVAL
 		NOP
-		STA	(ptrQncOPL32), Z
+		STA	(ptrSynOPL32), Z
 
 		PLZ
 		RTS
@@ -1275,7 +1275,7 @@ _quincyOPLFlag:
 
 @loop:
 		NOP
-		LDA	(ptrQncOPL32), Z
+		LDA	(ptrSynOPL32), Z
 		AND	#$40
 		BNE	@done
 
@@ -1336,13 +1336,13 @@ _quincyMeasOPL:
 
 ;	The window onto the ports
 		LDA	#<(.loword(ADDR_OPL_PAGE))
-		STA	ptrQncOPL32
+		STA	ptrSynOPL32
 		LDA	#>(.loword(ADDR_OPL_PAGE))
-		STA	ptrQncOPL32 + 1
+		STA	ptrSynOPL32 + 1
 		LDA	#<(.hiword(ADDR_OPL_PAGE))
-		STA	ptrQncOPL32 + 2
+		STA	ptrSynOPL32 + 2
 		LDA	#>(.hiword(ADDR_OPL_PAGE))
-		STA	ptrQncOPL32 + 3
+		STA	ptrSynOPL32 + 3
 
 ;	Mask both timers, give timer 1 a full 256 tick period, clear
 ;	whatever the flags were, then start it with timer 2 still

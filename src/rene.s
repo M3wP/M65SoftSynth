@@ -54,6 +54,10 @@ bootstrap:
 
 	.include	"sandy.s"
 
+	.if	DEF_SYN_OPLTEST
+	.include	"herbie.s"
+	.endif
+
 
 ;===========================================================
 ;===========================================================
@@ -418,6 +422,66 @@ main:
 ;	HELP turns out to be a different code on some keyboard mapping
 ;	then a second way in is the difference between a report and a
 ;	shrug.
+	.if	DEF_SYN_OPLTEST
+;	The OPL, by ear.  O sounds A4 and P sounds A3 - the anchor
+;	note and the one that is heard more clearly - against the
+;	DAC's calibrated sine, and I stops them.  Counting the beats
+;	is how the chip's sample rate gets established, because its
+;	timers are not implemented and there is nothing else on it
+;	to read.  See doc/OPL.md.
+		CMP	#'o'
+		BNE	@tstopl0
+
+		JSR	herbieInit
+		LDA	#VAL_HRB_TESTA4
+		JSR	herbieNote
+
+		JMP	@next0
+
+@tstopl0:
+		CMP	#'p'
+		BNE	@tstopl1
+
+		JSR	herbieInit
+		LDA	#VAL_HRB_TESTA3
+		JSR	herbieNote
+
+		JMP	@next0
+
+@tstopl1:
+		CMP	#'i'
+		BNE	@tstopl2
+
+		JSR	herbieInit
+		JSR	herbieOff
+
+		JMP	@next0
+
+@tstopl2:
+;	The bend.  Full stop sharpens by one F-number step, comma
+;	flattens, and the screen says how far that is in cents and
+;	what sample rate the setting implies.  One step is 2.98
+;	cents at A and that is the chip's floor, not a choice.
+		CMP	#'.'
+		BNE	@tstopl3
+
+		LDA	#$01
+		JSR	herbieTune
+
+		JMP	@next0
+
+@tstopl3:
+		CMP	#','
+		BNE	@tstopl4
+
+		LDA	#$FF
+		JSR	herbieTune
+
+		JMP	@next0
+
+@tstopl4:
+	.endif
+
 		CMP	#VAL_REN_KEYHELP
 		BEQ	@doclock
 

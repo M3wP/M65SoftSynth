@@ -270,33 +270,44 @@ is a slip. Neither survives the argument above: against a SID voice a uniform
 16 cents is beating, not character. If an authentic detune is ever wanted it
 belongs in a patch's transpose byte, where it can be switched off.
 
-Recomputed as `fnum = f * 2^20 / fs` at block 0, with `fs` the rate the
-F-numbers scale against - **see the warning below, because that number is not
-established**. At the AdLib rate of 49,715.9Hz:
+**Measured, and anchored on the reading rather than derived back through the
+rate**, so that A is exactly what the ear chose and the rest sit in true ratio
+to it:
 
-    valBenNoteFreqs:
-        .word   $205, $223, $244, $267      ; G  G# A  A#
-        .word   $28B, $2B2, $2DB, $306      ; B  C  C# D
-        .word   $334, $365, $399, $3CF      ; D# E  F  F#
+    valHrbFreq:
+        .word   $20B, $22A, $24B, $26E      ; G  G# A  A#
+        .word   $293, $2BA, $2E4, $310      ; B  C  C# D
+        .word   $33E, $370, $3A4, $3DB      ; D# E  F  F#
 
-Worst entry is +1.45 cents, A is -0.04, and MIDI 69 comes out at 439.99Hz -
-**if `fs` is 49,715.9**. Usable range is MIDI 19 to 114 - 24.5Hz to 5.92kHz at
-block 7 - and the existing clamp below the bottom stays as it is.
+A is `$24B` = 587. Worst entry is +1.00 cents. The top entry 987 still clears
+the ten bit field and the doubling wrap is intact at 2 x 523 = 1046. Usable
+range is MIDI 19 to 114 - 24.5Hz to 5.92kHz at block 7 - and the clamp below
+the bottom stays as it is.
 
-### But `fs` is not established, and the table rests on it
+### `fs` is 49,124Hz, and the AdLib assumption was 20.8 cents out
+
+**Measured on hardware 2026-09-05** and confirmed in tune cold on the table
+above.
 
 49,715.9Hz is 3.579545MHz / 72 - the NTSC colourburst crystal an **AdLib card**
-used. Nothing establishes that the MEGA65 core clocks its OPL from anything
-like it. An FPGA is far likelier to divide a clock it already has than to
-synthesise a colourburst, and where a nominal figure and an actual one differ a
-reimplementation usually takes the nominal.
+used - and nothing ever established that this core clocks its OPL from anything
+like it. It does not. M3wP raised that as a risk and it was not a caution but a
+correction: **had the assumed table shipped, every FM note would have sounded a
+fifth of a semitone flat** against the SIDs and the samples, which is well past
+where an ear starts objecting.
 
-The error does not have to be small. Dividing 40.5MHz by 11 gives 3.6818MHz,
-which is **+48 cents** - a quarter tone sharp, and unmistakable against a SID.
+    440 * 65536 / 587 = 49,124Hz        (fclk / 72 would be 3.537MHz)
 
-**So the twelve values above are provisional.** The method is right and the
-arithmetic is right; the constant they are built on is a guess about somebody
-else's VHDL.
+**The octave is settled too, by observation rather than by arithmetic.** MIDI 69
+sounded as A4 - not A3, not A5 - so the offset of 19 is right and the old
+driver's 31 was an octave down, exactly as anchoring A=440 predicted.
+
+**The error bar is +/- 1.5 cents.** One F-number step is 2.98 cents at A, and
+587 is already the largest F-number this note can have - block 3 would double
+it past the ten bit field - so that is the chip's floor rather than a choice.
+It is comparable to the table's own worst entry, so there is little left to
+win; if better is ever wanted it has to come from **counting** beats against
+the DAC sine rather than from nulling them.
 
 #### Read the core, first
 

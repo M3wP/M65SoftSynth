@@ -50,6 +50,7 @@ into the middle of it - which is why the ethernet buffers are DMAed to and from
 | File | Role |
 |---|---|
 | `rene.s` | BASIC stub, `init`, `main` key loop, SMF parsing, `plyrIRQ`, tempo |
+| `herbie.s` | The OPL2 driver - minimal, behind `DEF_SYN_OPLTEST`, and only rene includes it so far. One channel, one hard coded patch, and the O / P / , / . keys that measured the chip sample rate. See [OPL.md](OPL.md) |
 
 **Delia only** - all documented in [DELIA.md](DELIA.md):
 
