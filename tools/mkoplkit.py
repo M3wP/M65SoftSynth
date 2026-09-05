@@ -329,9 +329,100 @@ def ccsong(patch):
     return bytes(ev)
 
 
-def playable(bank, patch, poly, cc=False):
+MODPLAN = [
+    'vibrato       one held note, wheel 0 up to 127 and back to 0',
+    'glide         legato + portamento, four notes climbing - each',
+    '              one SLIDES to the next instead of jumping',
+    'glide time    the same four, slower',
+    'all three     a held note with the wheel up, bent, while it',
+    '              is still gliding - they must ADD, not fight',
+]
+
+
+def modsong(patch):
+    """Vibrato, then glide, then all of it at once.
+
+    The last section is the point.  Each alone proves only that it
+    arrives; together is what proves they COMPOSE - and three
+    features that each work but cannot be combined is a worse
+    outcome than one that plainly does not, because it looks like
+    success right up until somebody uses two of them.
+    """
+    ev = bytearray()
+
+    def add(delay, *b):
+        ev.extend(vlq(delay))
+        ev.extend(b)
+
+    def cc(n, v, delay=0):
+        add(delay, 0xB0, n, v)
+
+    GAP = 192
+
+    add(0, 0xC0, patch)
+
+#   1.  Vibrato alone.  The wheel up and back under one held note.
+    add(0, 0x90, 69, 100)
+    for v in (0, 16, 32, 48, 64, 80, 96, 112, 127,
+              112, 96, 80, 64, 48, 32, 16, 0):
+        cc(0x01, v, 24)
+    add(24, 0x80, 69, 0)
+
+#   2.  Glide alone.  CC 68 as well as CC 65 - the glide is seated
+#       on a LEGATO CONTINUATION, so without the legato switch the
+#       notes retrigger and there is nothing to glide from.  This
+#       catches everybody once.
+#
+#       Overlapping note ons with no note off between them, which
+#       is what a continuation IS.
+    add(GAP, 0xB0, 0x44, 127)
+    cc(0x41, 127)
+    cc(0x05, 40)
+
+    add(0, 0x90, 57, 100)
+    for n in (60, 64, 69):
+        add(96, 0x90, n, 100)
+    add(192, 0x80, 69, 0)
+
+#   3.  The same again with a longer glide time, so a wrong step
+#       table shows up as the two sections sounding alike.
+    cc(0x05, 100, GAP)
+
+    add(0, 0x90, 57, 100)
+    for n in (60, 64, 69):
+        add(96, 0x90, n, 100)
+    add(288, 0x80, 69, 0)
+
+#   4.  All three.  A glide still running, the wheel up, and a bend
+#       on top - every one of them an offset in 256ths of a
+#       semitone, so they must ADD.
+    cc(0x01, 64, GAP)
+
+    add(0, 0x90, 57, 100)
+    add(48, 0x90, 69, 100)
+
+    for v in (0x2000, 0x2A00, 0x3400, 0x3FFF, 0x3400, 0x2A00,
+              0x2000, 0x1600, 0x0C00, 0x0000, 0x0C00, 0x2000):
+        add(24, 0xE0, v & 0x7F, (v >> 7) & 0x7F)
+
+    add(96, 0x80, 69, 0)
+
+    cc(0x01, 0)
+    cc(0x41, 0)
+    cc(0x44, 0)
+
+    add(96, 0xFF, 0x2F, 0x00)
+    return bytes(ev)
+
+
+def playable(bank, patch, poly, cc=False, mod=False):
     """MThd, MTrk, the bank, and a map pointing channel 0 at the OPL."""
-    trk = ccsong(patch) if cc else song(patch, poly)
+    if mod:
+        trk = modsong(patch)
+    elif cc:
+        trk = ccsong(patch)
+    else:
+        trk = song(patch, poly)
     chan = default_map()
     chan[0] = [DEV_OPL, (FLG_POLY if poly else 0) | 0]
 
@@ -366,6 +457,9 @@ def main():
                          'without a fixed note)')
     ap.add_argument('--poly', action='store_true',
                     help='map channel 0 POLY, and put a chord in the SMF')
+    ap.add_argument('--mod', action='store_true',
+                    help='write the MODULATION fixture - vibrato, '
+                         'glide, and both together under a bend')
     ap.add_argument('--cc', action='store_true',
                     help='write the CONTROLLER fixture instead of the '
                          'scale - velocity, 71, 72, 73, 74, 75 and the '
@@ -412,15 +506,21 @@ def main():
         if a.patch >= idx:
             ap.error('--patch %d, but the bank only has %d'
                      % (a.patch, idx))
-        open(a.mid, 'wb').write(playable(body, a.patch, a.poly, a.cc))
+        open(a.mid, 'wb').write(playable(body, a.patch, a.poly,
+                                         a.cc, a.mod))
         print('wrote %s, playing patch %d on channel 0%s'
               % (a.mid, a.patch, ', POLY' if a.poly else ''))
 
-        if a.cc:
+        if a.cc or a.mod:
             print()
             print('running order, two beats of silence between each -')
-            for i, line in enumerate(CCPLAN):
-                print('  %d.  %s' % (i + 1, line))
+            n = 0
+            for line in (MODPLAN if a.mod else CCPLAN):
+                if line.startswith('  '):
+                    print('      %s' % line.strip())
+                else:
+                    n += 1
+                    print('  %d.  %s' % (n, line))
         if a.sbi:
             print()
             print('*** --sbi was used, so this file CONTAINS IMPORTED')

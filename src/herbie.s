@@ -181,6 +181,24 @@ valHrbPC00:
 	.byte		$F0
 	.endrepeat
 
+;The portamento offset each voice is carrying, in 256ths of a
+;semitone with a fraction below that - so [F, L, H] is a signed 24
+;bit number and _herbieVAdj takes the top two bytes of it.
+;
+;Laid out as three arrays rather than one of three byte entries,
+;because that is how the SID's and the DAC's are laid out and one
+;one .X then serves all three.
+;
+;It runs from old - new toward ZERO, so the pitch heard on the tick
+;a legato note arrives is still the note that was already sounding
+;and the movement starts from there.
+valHrbPrF0:
+	.res	VAL_BEN_NUMOVCE, $00
+valHrbPrL0:
+	.res	VAL_BEN_NUMOVCE, $00
+valHrbPrH0:
+	.res	VAL_BEN_NUMOVCE, $00
+
 ;Held past its note off by the sustain pedal.  The key is cleared
 ;either way, because the note is logically over and a new one may
 ;take the voice - this is what remembers something is still
@@ -1147,16 +1165,136 @@ _herbieVApply:
 
 
 ;-----------------------------------------------------------
+_herbieVAdj:
+;-----------------------------------------------------------
+;	Build valHrbAdj for the voice in .X: the channel's bend, plus
+;	this voice's glide, plus the shared vibrato swing.
+;
+;	All three are offsets in 256ths of a semitone, so they simply
+;	ADD - which is the whole reason the bend was put in those
+;	units rather than in F-numbers.  One routine then carries
+;	whatever combination is standing and none of the three has to
+;	know about the others.
+;
+;	_benitoDACSwing is the sample voices' and is reused exactly as
+;	it is: offset in valBenTmp1, channel index in .Y, and it
+;	preserves both index registers.  The arithmetic was always
+;	shared - it simply had no caller on this side.
+;
+;	.X survives.  valBenTmp0 and valBenTmp2 do not.
+
+		LDY	valHrbChn0, X
+		CPY	#VAL_BEN_NUMMCHN
+		BCS	@none
+
+		TYA
+		ASL
+		TAY
+
+		LDA	valBenPBOf0, Y
+		STA	valBenTmp1
+		LDA	valBenPBOf0 + 1, Y
+		STA	valBenTmp1 + 1
+
+;	The glide.  Its fraction is below the 256ths and is the
+;	stepper's business, so only the top two bytes are pitch.
+		CLC
+		LDA	valBenTmp1
+		ADC	valHrbPrL0, X
+		STA	valBenTmp1
+		LDA	valBenTmp1 + 1
+		ADC	valHrbPrH0, X
+		STA	valBenTmp1 + 1
+
+;	And the swing on top, if the wheel is up at all.  A channel
+;	nobody has touched costs two loads and a branch.
+		LDA	valBenMDep0, Y
+		ORA	valBenMDep0 + 1, Y
+		BEQ	@seat
+
+		JSR	_benitoDACSwing
+
+@seat:
+		LDA	valBenTmp1
+		STA	valHrbAdj
+		LDA	valBenTmp1 + 1
+		STA	valHrbAdj + 1
+
+		RTS
+
+@none:
+;	No channel, so nothing is standing on this voice at all.
+		LDA	#$00
+		STA	valHrbAdj
+		STA	valHrbAdj + 1
+
+		RTS
+
+
+;-----------------------------------------------------------
+_herbieOPrtStep:
+;-----------------------------------------------------------
+;	Step OPL voice .X's glide.  Carry set means it MOVED and the
+;	caller has a pitch to rebuild; carry clear means there was
+;	nothing to do, which is the usual case.
+;
+;	The write is NOT done here, unlike the SID's and the DAC's
+;	steppers.  _herbieVPitch rebuilds from the sum of all three
+;	offsets anyway, so having the glide write as well would put
+;	two writes on a tick where one will do.
+;
+;	.X survives.
+
+		LDY	valHrbChn0, X
+		CPY	#VAL_BEN_NUMMCHN
+		BCS	@nostep
+
+		LDA	valHrbPrF0, X
+		STA	valBenTmp0
+		LDA	valHrbPrL0, X
+		STA	valBenTmp0 + 1
+		LDA	valHrbPrH0, X
+		STA	valBenTmp0 + 2
+
+		JSR	_benitoPrtStep
+		BCC	@nostep
+
+		LDA	valBenTmp0
+		STA	valHrbPrF0, X
+		LDA	valBenTmp0 + 1
+		STA	valHrbPrL0, X
+		LDA	valBenTmp0 + 2
+		STA	valHrbPrH0, X
+
+		SEC
+		RTS
+
+@nostep:
+		CLC
+		RTS
+
+
+;-----------------------------------------------------------
 _herbieVPitch:
 ;-----------------------------------------------------------
 ;	The voice in .X to its pitch registers, gate as it stands.
 ;	A silent voice writes nothing.
+;
+;	The offset is built HERE rather than by the caller.  It used
+;	to be seated by hand at each of the two call sites, and
+;	neither of them knew about a glide or an LFO - which is why
+;	the bend arrived and the other two did not.
 
 		STX	valHrbVce
 
 		LDA	valHrbKey0, X
 		CMP	#$FF
 		BEQ	@exit0
+
+		JSR	_herbieVAdj
+
+		LDX	valHrbVce
+		LDA	valHrbKey0, X
 
 		PHA
 		LDA	valHrbGate0, X
@@ -1217,17 +1355,10 @@ herbieVoiceOn:
 
 		JSR	herbieProgram
 
-;	The channel's pitch offset, in 256ths of a semitone.  This is
-;	where bend, vibrato and portamento all arrive - the OPL
-;	inherits all three by reading one array, which is what the
-;	interpolated F-number was for.
-		LDA	valBenCurCh
-		ASL
-		TAY
-		LDA	valBenPBOf0, Y
-		STA	valHrbAdj
-		LDA	valBenPBOf0 + 1, Y
-		STA	valHrbAdj + 1
+;	The pitch offset is NOT seated here any more.  _herbieVPitch
+;	builds it, from the bend AND the glide AND the swing - this
+;	site only ever knew about the first of the three, which is
+;	why the other two never arrived.
 
 ;	The patch's fixed note, if it has one - $00 means play the key
 ;	that arrived, anything else means always play that note.
@@ -1275,6 +1406,14 @@ herbieVoiceOff:
 		LDA	#$00
 		STA	valHrbGate0, X
 		STA	valHrbHld0, X
+
+;	And the glide.  A phrase that ends part way through one would
+;	otherwise leave the offset standing, and the next note on this
+;	voice would start bent by however far the last one still had
+;	to travel.
+		STA	valHrbPrF0, X
+		STA	valHrbPrL0, X
+		STA	valHrbPrH0, X
 
 		LDA	valHrbB0v0, X
 		AND	#(255 - $20)

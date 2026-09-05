@@ -1910,7 +1910,7 @@ benitoModulate:
 		LDA	flgBenEnv
 		ORA	flgBenMod
 		ORA	valBenPrtWk
-		BEQ	@exit
+		BEQ	@opl
 
 		LDX	#$00
 @loop1:
@@ -1937,6 +1937,50 @@ benitoModulate:
 		INX
 		CPX	#VAL_BEN_NUMDVCE
 		BNE	@loop1
+
+@opl:
+;	And the OPL's nine, under the same gate as the other two.
+;
+;	Unlike the SID's loop the rebuild is CONDITIONAL.  A SID
+;	writes two registers; the OPL writes two PORT PAIRS, which is
+;	four writes with a PHZ/PLZ around each, and doing that nine
+;	times a tick for a channel whose wheel is at rest is worth
+;	the load and the branch to avoid.
+		LDA	flgBenMod
+		ORA	valBenPrtWk
+		BEQ	@exit
+
+		LDX	#$00
+@loop2:
+		LDA	valHrbKey0, X
+		CMP	#$FF
+		BEQ	@next2
+
+;	The glide first, because it moves the BASE the vibrato swings
+;	around - though here both end up in one offset and one write,
+;	so the ordering is arithmetic rather than audible.
+		JSR	_herbieOPrtStep
+		BCS	@move2
+
+		LDY	valHrbChn0, X
+		CPY	#VAL_BEN_NUMMCHN
+		BCS	@next2
+
+		TYA
+		ASL
+		TAY
+
+		LDA	valBenMDep0, Y
+		ORA	valBenMDep0 + 1, Y
+		BEQ	@next2
+
+@move2:
+		JSR	_herbieVPitch
+
+@next2:
+		INX
+		CPX	#VAL_BEN_NUMOVCE
+		BNE	@loop2
 
 @exit:
 		RTS
@@ -4707,10 +4751,74 @@ _benitoNoteOn:
 		RTS
 
 @tstopch:
-;	OPL voice, index in .X.  Pushed the way the DAC's is, so a
-;	refused patch lands on @drop and unwinds both it and the
-;	note - following the convention rather than inventing a
-;	third depth for that label to know about.
+;	OPL voice, index in .X.
+;
+;	Legato first: this voice is already sounding and the channel
+;	says to join rather than restart.  The note changes pitch, the
+;	envelope does not, and a glide - if portamento is on - starts
+;	from where the old note was.
+;
+;	flgBenLeg0 is off until CC 68 turns it on, so an existing file
+;	takes @opnew every time for two loads and two branches.
+		LDY	valBenCurCh
+		LDA	flgBenLeg0, Y
+		BEQ	@opnew
+
+		LDA	valHrbKey0, X
+		CMP	#$FF
+		BEQ	@opnew
+
+;	The glide, seated from old - new BEFORE the key moves.  It is
+;	walked toward ZERO, so the pitch on this tick is still exactly
+;	the note that was already sounding and the movement starts
+;	from there.
+;
+;	Whole semitones only, in the high byte - a key difference is
+;	whole semitones by definition.
+		LDA	flgBenPort0, Y
+		BEQ	@opleg0
+
+		SEC
+		LDA	valHrbKey0, X
+		SBC	valBenBuf0 + 1
+		STA	valHrbPrH0, X
+
+		LDA	#$00
+		STA	valHrbPrF0, X
+		STA	valHrbPrL0, X
+
+		LDA	#$FF
+		STA	flgBenPrt
+
+		BRA	@opleg1
+
+@opleg0:
+;	Legato without portamento, so the note simply arrives at its
+;	new pitch without retriggering.
+		LDA	#$00
+		STA	valHrbPrF0, X
+		STA	valHrbPrL0, X
+		STA	valHrbPrH0, X
+
+@opleg1:
+;	The new key, then the pitch rebuilt through the same routine
+;	the bend and the walk use - so the glide, the wheel and the
+;	bend compose without any of them knowing about the others.
+;
+;	No key off anywhere in here.  That is what legato IS.
+		LDA	valBenBuf0 + 1
+		STA	valHrbKey0, X
+
+		JSR	_herbieVPitch
+
+		PLA
+		RTS
+
+@opnew:
+;	A new note.  Pushed the way the DAC's is, so a refused patch
+;	lands on @drop and unwinds both it and the note - following
+;	the convention rather than inventing a third depth for that
+;	label to know about.
 		PHX
 
 		LDA	#VAL_BEN_DEV_OPL
@@ -7893,24 +8001,15 @@ _benitoPBUpdate:
 
 @opl0:
 ;	The offset is already seated above; this is what makes a
-;	SOUNDING note follow it.  herbieVoiceOn reads valBenPBOf0 at
-;	note on, so without this a bend only ever took effect on the
-;	NEXT note - which is what M3wP heard, or rather did not.
+;	SOUNDING note follow it.  herbieVoiceOn reads it at note on,
+;	so without this a bend only ever took effect on the NEXT note
+;	- which is what M3wP heard, or rather did not.
 ;
 ;	_herbieVPitch writes the two pitch registers with the gate as
-;	it stands, which is the whole reason it exists apart from
-;	herbieVoiceOn.  A silent voice writes nothing.
+;	it stands, and builds the offset itself from the bend, the
+;	glide and the swing together.  A silent voice writes nothing.
 ;
 ;	_benitoChanDev left the voice in .X.
-		LDA	valBenCurCh
-		ASL
-		TAY
-
-		LDA	valBenPBOf0, Y
-		STA	valHrbAdj
-		LDA	valBenPBOf0 + 1, Y
-		STA	valHrbAdj + 1
-
 		JMP	_herbieVPitch
 
 
