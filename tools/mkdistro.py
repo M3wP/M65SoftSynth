@@ -79,6 +79,23 @@ EXCLUDE_EXT = {'.mp3', '.wav', '.flac', '.lps',
 #   the build tree.
 TOOL_EXT = {'.pas', '.lfm', '.lpr', '.lpi', '.exe'}
 
+#   The tools that MAKE things, which a tester needs if they are to write
+#   for the synth rather than only listen to it.  Without these the only
+#   instruments they can play are the ones already in the tests zip -
+#   fine for finding out whether it works, useless for finding out
+#   whether it is any good to write for, which is what a beta asks.
+#
+#   mkbank is NOT optional: mkoplkit, mkdemo2 and mkbalance all import
+#   it, so leaving it out ships three tools that cannot run.
+MAKE_TOOLS = [
+    ('mkbank.py',    'banks, device maps, drum maps and SysEx'),
+    ('mkoplkit.py',  'a rhythm mode kit, and FM patches beside it'),
+    ('mkdemo2.py',   'the FM demonstration, and the cymbal audition'),
+    ('mkbalance.py', 'one note on each device, to judge levels by ear'),
+    ('mkmidi.py',    "the SID side's worked examples"),
+    ('deliasend.py', 'a SysEx bank to Delia, over the network'),
+]
+
 
 def rel(*parts):
     return os.path.join(ROOT, *parts)
@@ -162,8 +179,65 @@ def write_zip(path, entries, quiet):
     return n
 
 
+def tools_readme():
+    """Written rather than kept, so it cannot drift from MAKE_TOOLS.
+
+    The list above is the one place a tool is named.  A hand kept
+    README beside it would be a second place, and the whole reason
+    this script exists is that _distro was kept by hand and drifted.
+    """
+    out = ['# The tools', '',
+           'Python 3. Run them from the folder you unpacked this into.',
+           '', '| | |', '|---|---|']
+
+    for f, what in MAKE_TOOLS:
+        out.append('| `%s` | %s |' % (f, what))
+
+    out += ['',
+            '`mkoplkit`, `mkdemo2` and `mkbalance` all import `mkbank`,',
+            'so keep them together.',
+            '',
+            'Every one of them takes `--help` and means it.',
+            '',
+            '## The shape of it',
+            '',
+            'A `.mma` is a standard MIDI file with two extra chunks: a',
+            'device map saying which MIDI channel drives which device and',
+            'voice, and a patch bank holding the instruments. One file',
+            'carries the music and everything it needs to make a sound.',
+            '',
+            'Rene plays them off the SD card. For Delia the same bank goes',
+            'over the network as SysEx - build it with `mkbank sysex` and',
+            'send it with `deliasend`.',
+            '',
+            '## Starting points',
+            '',
+            '```',
+            '# the FM demonstration, and a plain SMF beside it',
+            'python tools/mkdemo2.py --out demo2.mma',
+            '',
+            '# a drum kit and an FM patch, with something to play them',
+            'python tools/mkoplkit.py --out kit.m65b --mid kit.mma',
+            '',
+            '# one note on the SID, the sampler and the FM chip in turn',
+            'python tools/mkbalance.py --out balance.mma',
+            '',
+            '# that same bank, as SysEx, into a running Delia',
+            'python tools/mkbank.py sysex --mma demo2.mma --syx demo2.syx',
+            'python tools/deliasend.py --name DELIA-XXXX demo2.syx',
+            '```',
+            '',
+            'The patches in `mkoplkit.py` and `mkdemo2.py` are written out',
+            'one register per line with what each field does, so they can',
+            'be pushed around without decoding a hex constant first. That',
+            'is the intended way in.',
+            '']
+
+    return '\n'.join(out)
+
+
 def build_beta(quiet):
-    """What a tester runs: both programs, the doc, and the tools."""
+    """What a tester runs: both programs, the docs, and the tools."""
     out = rel(DISTRO)
 
     entries = []
@@ -176,7 +250,13 @@ def build_beta(quiet):
                  os.path.join(out, 'FORTESTERS.md'))
     entries.append((os.path.join(out, 'FORTESTERS.md'), 'FORTESTERS.md'))
 
-    entries.append((rel('tools', 'deliasend.py'), 'tools/deliasend.py'))
+    for f, _ in MAKE_TOOLS:
+        entries.append((rel('tools', f), 'tools/' + f))
+
+    readme = os.path.join(out, 'TOOLS.md')
+    with open(readme, 'w', newline='\n') as fh:
+        fh.write(tools_readme())
+    entries.append((readme, 'tools/TOOLS.md'))
 
     ins = rel('tools', 'insdesigner')
 

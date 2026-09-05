@@ -1,3 +1,8 @@
+"""SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual
+Copyright (c) 2026 M3wP
+
+All rights reserved pending commercial terms.  See LICENSE.
+"""
 """demo2 - the OPL playing a kit and a band at the same time.
 
 This is what rhythm mode is FOR, and the reason it is worth the three
