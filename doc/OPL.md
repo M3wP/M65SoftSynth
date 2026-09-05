@@ -288,6 +288,49 @@ Worth saying that modulator scaling **is** musically desirable - harder is
 brighter, as on a real instrument - but it has to be a deliberate, separate
 amount rather than a side effect of getting the algorithm wrong.
 
+### Expression and channel volume, which should be here
+
+**Designed, not built.** CC 11 and CC 7 do nothing on an FM channel today, and
+both should work - the machinery is already in place and it was left out for a
+bad reason.
+
+The controller map above was written **before velocity was built**. Velocity's
+whole job is turning a 0-127 value into an **attenuation in TL steps** and adding
+it to the carrier's total level, which is exactly what expression and channel
+volume need. Nobody revisited the map once that existed.
+
+Total level is a log-domain attenuator, so attenuations **add**:
+
+    att = velT[vel >> 2] + exprT[expr >> 2] + volT[vol >> 2]
+
+clamped at 63. That is also what MIDI means by velocity x expression x volume -
+a product in amplitude is a sum in decibels - so the arithmetic the spec asks
+for is the cheapest arithmetic available.
+
+What it needs, in full:
+
+- two more tables, or one table read three times
+- `_herbieVApply` summing them instead of taking velocity alone
+- CC 11 and CC 7 added to the live-push arm in `_benitoCCChange` that CC 71 and
+  CC 74 already use, which walks every sounding voice the channel owns
+
+**It would be better here than on the SID**, which is worth saying because the
+SID's version is the one everybody will have met first. A SID's sustain is a
+*ceiling the envelope can only fall to*, so expression can pull a sounding note
+down and can never lift it back - `_benitoVExpr` carries an explicit refusal
+rather than a plain write, because writing a higher sustain mid-note does
+nothing on real hardware.
+
+OPL total level is a direct attenuator on the operator's output, applied
+continuously rather than at an envelope transition. So FM expression is
+**bidirectional on a sounding note** - down and back up - which is what a
+performer expects and what the SID cannot give them.
+
+**The `CNT` rule applies to all three of them**, exactly as it does to velocity:
+with `CNT=0` only operator 2 is heard and only it scales; with `CNT=1` both are
+heard and both must. They go through the same `_herbieAtten` call, so getting
+this right once covers all three.
+
 ### MULT stays patch data
 
 `MULT` (`$20` bits 3-0) is the modulator's frequency against the carrier's, and
