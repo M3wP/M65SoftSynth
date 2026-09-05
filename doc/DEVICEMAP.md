@@ -124,6 +124,39 @@ DAC channels never spread. Sample voices hold one sound each - a kick, a
 snare, a pad - and reallocating one out from under a sound halfway through
 would only ever be a surprise.
 
+### POLY on the OPL
+
+The OPL spreads, like a SID and unlike the DAC - it is a melodic synth and its
+channels are interchangeable.
+
+**The existing mechanism is the whole answer and needs nothing added.** An
+entry on voice 0 with POLY, and another on voice 3 with POLY, gives the first
+MIDI channel three voices and the second the remaining six - because the second
+entry's claim is what stops the first one's spread. The map already expresses
+it.
+
+So there are **no fixed slices**, and offering them would take something away
+rather than add it: the boundary being the next entry means two voices here and
+seven there is expressible just by choosing where the entries start.
+
+**WIDE is meaningless on the OPL.** On SID the spread stops at the chip because
+the four are wired R, R, L, L, so a chord crossing from chip 1 to chip 2 would
+jump speaker in the middle of itself - WIDE is how you say you meant that. The
+OPL **cannot be panned at all**, not by the chip and not by the mixer, so there
+is no hazard to protect against and nothing for the flag to lift. POLY runs to
+voice 8.
+
+**Rhythm mode is the one real boundary, and it belongs in the bind.** A rhythm
+entry claims voices **6, 7 and 8** in pass 1, not just the one it names. Then a
+melodic POLY channel starting at 0 stops at 6 of its own accord, through the
+same machinery that already works - rather than through a rule about rhythm
+that the allocator would have to learn. One special case in
+`_benitoBindVoices`, and nothing else changes.
+
+That also makes the collision visible where it should be: two entries both
+wanting voice 7 is a thing InsDesigner can see and explain, which is exactly
+what the OPL trap below asks for.
+
 ### Allocation, and stealing
 
 `_benitoAllocVoice` picks the voice at note on. MONO hands back the mapped

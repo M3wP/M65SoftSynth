@@ -738,9 +738,12 @@ pitch-only updates to their two writes.
 - **Bank select.** `PLAN.md` flags the record-byte and drum-map-page questions
   as wanting an answer before 1.00.00. Answer them **with** this record, not
   after it - both want spare bytes in the same places.
-- **Voice allocation.** Nine melodic channels, or six under rhythm mode, is a
-  bigger pool than either existing device has. The channel/voice state split
-  described in `DEVICEMAP.md` is a prerequisite, not a nicety.
+- **Voice allocation is not a blocker.** Nine melodic channels, or six under
+  rhythm mode, is a bigger pool than either existing device has - but the
+  channel/voice split it needs is **already built** (`_benitoBindVoices`,
+  `valBenChDev0`, `valBenChVce0`; 251 bytes). What remains is parsing `M65D`
+  into those tables and the PERKEY lookup at note on. POLY itself needs nothing
+  new - see "POLY on the OPL" in `DEVICEMAP.md`.
 - **`EG-type` and the key scaling fields have no controller.** They are patch
   data only, along with `MULT`, the waveforms, and the chip's own AM and VIB
   switches. That is a deliberate line: patch data is what an instrument *is*,
