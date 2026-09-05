@@ -47,12 +47,29 @@ def test(name):
 
 
 def opl_fixture():
-    """test/opl1.mma - pulse1 with a fabricated OPL record dropped in.
+    """test/opl1.mma - pulse1 with OPL and reserved records dropped in.
 
-    A $30 record among real ones, big enough to span several chunks, to hold
-    the claim that the frame is genuinely type-agnostic: it must stream,
-    chunk and checksum exactly like any other and be refused only at the
-    point where the synth is asked to DO something with it.
+    Three additions, each holding a different claim.
+
+    A VALID $30 patch, which must be accepted and land byte for byte -
+    the path that opened when the driver arrived.
+
+    A MALFORMED $30, right type and wrong size, which must be refused by
+    the ENGINE rather than by the protocol.  benitoAcceptPBPage wants
+    exactly the core's size, not at least it: a record claiming more
+    would be read past its own end and one claiming less would leave
+    half an instrument behind with no way to know.
+
+    And a $50, still reserved, big enough to span several chunks - which
+    holds the original claim that the frame is type-agnostic: it must
+    stream, chunk and checksum exactly like any other and be refused
+    only where the synth is asked to DO something with it.
+
+    This file USED to carry a 600 byte $30 of nonsense and assert it was
+    refused.  That assertion outlived the behaviour - $30 is accepted now
+    - and the test went on passing because the record was also the wrong
+    size.  A green check for something that stopped being true is worth a
+    paragraph, because nothing in the output says anything is wrong.
 
     Built here rather than kept as a binary, so it is a fixture with a
     reason rather than a file nobody can regenerate.
@@ -70,11 +87,29 @@ def opl_fixture():
         body = src[pos + 8:pos + 8 + ln]
         pos += 8 + ln
         if tag == b'M65B':
-            # A plausible SHAPE for an OPL2 bank page - six hundred bytes of
-            # two operator register sets.  The contents are nonsense on
-            # purpose: nothing anywhere may look at them.
-            pay = bytes((i * 37 + 11) & 0xFF for i in range(600))
+            import mkbank
+
+            #  A real one, built the way the tools build them, so this
+            #  tests the format rather than a guess at it.
+            good = mkbank.meta8('OPLTEST') + mkbank.opl_core(
+                [0x21, 0x1F, 0xF0, 0x0F, 0x00],
+                [0x21, 0x00, 0xF0, 0x0F, 0x00], 0x0A)
             body = body + bytes([0x30, 5, 0,
+                                 (len(good) >> 8) & 0xFF,
+                                 len(good) & 0xFF]) + good
+
+            #  Right type, wrong size.  The protocol has no opinion; the
+            #  engine must be the one to refuse it.
+            bad = good + b'\x00'
+            body = body + bytes([0x30, 6, 0,
+                                 (len(bad) >> 8) & 0xFF,
+                                 len(bad) & 0xFF]) + bad
+
+            #  Reserved, and big enough to span several chunks.  The
+            #  contents are nonsense on purpose: nothing anywhere may
+            #  look at them.
+            pay = bytes((i * 37 + 11) & 0xFF for i in range(600))
+            body = body + bytes([0x50, 0, 0,
                                  (len(pay) >> 8) & 0xFF,
                                  len(pay) & 0xFF]) + pay
             ln = len(body)
@@ -96,9 +131,15 @@ CMD_EDIT, CMD_ABORT = 0x15, 0x16
 NAK_SUM, NAK_FRAME, NAK_TYPE, NAK_SIZE = 0x01, 0x02, 0x03, 0x04
 NAK_BUSY, NAK_FULL, NAK_ENGINE, NAK_COUNT, NAK_SHUT = 5, 6, 7, 8, 9
 
+#  $30 came off this list when herbie arrived.  RESERVED means "the
+#  protocol carries it and the engine has nothing to do with it", and
+#  that is now true of $50 alone.
 TYP_VOICE, TYP_SAMPLE, TYP_OPL, TYP_MAP, TYP_SET = (0x10, 0x20, 0x30,
                                                     0x40, 0x50)
-RESERVED = (TYP_OPL, TYP_SET)
+RESERVED = (TYP_SET,)
+
+#  sizeof(BEN_OPCH_CORE): meta[8] plus the sixteen of doc/OPL.md.
+OPL_CORE = 24
 
 PBNKSTRT, PBNKEND = 0x00020000, 0x00060000
 
@@ -296,6 +337,18 @@ class Scott(object):
         t = self.valScoType
         if t in (TYP_VOICE, TYP_SAMPLE):
             self.ptrPatchData += self.valScoSize
+        elif t == TYP_OPL:
+            #  benitoAcceptPBPage's own tests, transcribed.  One page,
+            #  because an OPL patch has no table to follow it, and
+            #  EXACTLY the core size - a record claiming more would be
+            #  read past its own end and one claiming less would leave
+            #  half an instrument behind with no way to know.
+            #
+            #  The engine refuses it, not the protocol, so the NAK is
+            #  ENGINE and not TYPE or SIZE.  That distinction is the
+            #  point of the malformed record in the fixture.
+            if self.valScoPage != 0 or self.valScoSize != OPL_CORE:
+                return self._nak(NAK_ENGINE)
         elif t == TYP_MAP:
             if self.valScoPage > 1:
                 return self._nak(NAK_TYPE)
@@ -578,15 +631,31 @@ def main():
         recs = records(mma)
         s = Scott()
         feed(s, b''.join(M.device_messages(recs)))
-        want = [r for r in recs if r[0] not in RESERVED]
+
+        #  Three ways a record can end, and they are checked apart.  A
+        #  single count of NAKs would go green if the engine refused
+        #  the wrong one.
+        reserved = [r for r in recs if r[0] in RESERVED]
+        malformed = [r for r in recs
+                     if r[0] == TYP_OPL and len(r[3]) != OPL_CORE]
+        want = [r for r in recs
+                if r not in reserved and r not in malformed]
+
         note = '%d/%d accepted, %d ACK, %d NAK, ready=%d' % (
             len(s.accepted), len(recs), s.acks, len(s.naks), s.flgScoRdy)
         check('%s: every record lands byte for byte' % name,
               s.accepted == want, note)
-        if any(r[0] in RESERVED for r in recs):
+
+        if malformed:
+            check('%s: a wrong sized OPL record is refused by the ENGINE'
+                  % name,
+                  NAK_ENGINE in [n[2] for n in s.naks],
+                  'the protocol has no opinion on it, which is right')
+
+        if reserved:
             check('%s: the reserved type is refused, and only at CLOSE'
                   % name,
-                  [n[2] for n in s.naks] == [NAK_TYPE, NAK_COUNT]
+                  [n[2] for n in s.naks][-2:] == [NAK_TYPE, NAK_COUNT]
                   and s.flgScoRdy == 0,
                   'device stays NOT READY, which is the honest answer')
 

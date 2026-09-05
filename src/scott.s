@@ -1117,7 +1117,7 @@ _scottClose:
 		CMP	#SCO_TYP_MAP
 		BEQ	@map0
 		CMP	#SCO_TYP_OPL
-		BEQ	@later0
+		BEQ	@patch0
 		CMP	#SCO_TYP_SET
 		BEQ	@later0
 
@@ -1127,13 +1127,22 @@ _scottClose:
 @later0:
 ;	Reserved.  The record has arrived in full and has been
 ;	verified against its own checksum - the ONLY thing missing
-;	is a driver to hand it to.  When the OPL lands this is one
-;	JSR, and nothing in the protocol, the tool or the file
-;	format has to change.
+;	is a driver to hand it to.
 ;
-;	It does not count towards DEVICE END, so a stream carrying
-;	OPL patches leaves the synth NOT READY.  That is the honest
-;	answer: it cannot play what it was sent.
+;	$30 used to be here and is not any more.  It cost exactly
+;	what this comment said it would: one branch target, with
+;	_scottAccept needing no change at all because it was
+;	already generic over the record type.  Nothing in the
+;	protocol, the tool or the file format moved.
+;
+;	$50 stays.  Its contents are designed - see doc/OPL.md - but
+;	nothing reads them yet, and accepting a record the engine
+;	ignores would report READY for a device that is not
+;	configured.
+;
+;	A reserved record does not count towards DEVICE END, so a
+;	stream carrying one leaves the synth NOT READY.  That is the
+;	honest answer: it cannot play what it was sent.
 		LDA	#SCO_NAK_TYPE
 		JMP	_scottNAK
 

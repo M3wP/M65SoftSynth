@@ -127,6 +127,8 @@ VAL_BEN_ENVP_REL	=	$03
 VAL_BEN_ENVP_PEND	=	$04
 VAL_BEN_NUMDVCE		=	4		;audio DMA channels
 VAL_BEN_NUMMCHN		=	16		;MIDI channels
+VAL_BEN_NUMOVCE		=	9		;OPL melodic channels
+VAL_BEN_NUMOPCH		=	32		;OPL patches, as the index masks
 
 ;Device classes for the channel map.  The M65D chunk's chip-plus-voice
 ;encoding folds into these when it loads: the runtime carries a class
@@ -316,6 +318,42 @@ ptrBenitoPBDes16=	$94
 		ssiz	.dword
 		psmp	.res	4
 	.endstruct
+
+;The OPL patch - see doc/OPL.md, "The record".  Eleven of these
+;bytes are the chip's own registers, which is why an FM patch is
+;SMALLER than a SID voice patch rather than larger.
+;
+;mod and car are each five registers in $20 $40 $60 $80 $E0 order.
+;That is not the order an SBI stores them in - SBI interleaves the
+;two operators - so tools/sbiimport.py de-interleaves and nothing
+;here ever sees the interleaved form.
+;
+;conn holds only the low nibble of $C0.  The high nibble is OPL3
+;output enables, tied off in this core, and the driver ORs $F0 back
+;on when it writes - so storing it would only give a patch a way to
+;be wrong about something that cannot matter.
+;
+;fixed is a MIDI note rather than a raw F-number: $00 plays the key,
+;anything else always plays that note.  It is a note and not an
+;F-number because this core does not run at the AdLib rate, so a raw
+;F-number from any AdLib bank is 20.8 cents out and would not retune
+;if the rate were ever measured again.
+	.struct	BEN_OPCH_CORE
+		meta	.res	8
+		fixed	.byte
+		fine	.byte
+		conn	.byte
+		mod		.res	5
+		car		.res	5
+		role	.byte
+		trans	.byte
+		rsvd	.byte
+	.endstruct				;24
+
+	.struct	BEN_OPCH_REF
+		type	.byte
+		core	.tag	BEN_OPCH_CORE
+	.endstruct				;25
 
 
 ;	Voice state lives in the per field arrays further down rather
@@ -1362,6 +1400,22 @@ idxBenSPc0:
 	.endrepeat
 
 
+;The OPL patches.  Thirty two rather than the voice side's sixty
+;four, because benitoAcceptPBPage masks the index to $1F - the wire
+;allows 0 to 127 and widening needs nothing from the protocol.
+	.export	recBenOPc0
+
+recBenOPc0:
+	.repeat	VAL_BEN_NUMOPCH * .sizeof(BEN_OPCH_REF)
+	.byte		$00
+	.endrepeat
+
+idxBenOPc0:
+	.repeat	VAL_BEN_NUMOPCH, I
+	.word		recBenOPc0 + ( .sizeof(BEN_OPCH_REF) * I )
+	.endrepeat
+
+
 ;Which output each DAC channel is wired to, 0 = left, 1 = right.
 ;
 ;The hardware is L, R, L, R.  The Amiga convention would be L, R, R, L,
@@ -2011,9 +2065,67 @@ benitoAcceptPBPage:
 		CMP	#$20
 		BEQ	@tstsamp
 
+		CMP	#$30
+		LBEQ	@tstopl
+
 @fail:
 		SEC
 		RTS
+
+@tstopl:
+;	One page, one fixed size, and no table to follow it - which
+;	makes this simpler than either of the others.  A voice patch
+;	has a wave table and a pulse table behind it and a sample
+;	arrives in as many pieces as it needs; sixteen bytes of
+;	registers is the whole instrument.
+		TAZ
+
+		INY
+		LDA	(ptrBenitoPBDes16), Y
+		AND	#$1F
+
+		ASL
+		TAX
+		LDA	idxBenOPc0, X
+		STA	ptrBenitoA32
+		LDA	idxBenOPc0 + 1, X
+		STA	ptrBenitoA32 + 1
+
+		INY
+		LDA	(ptrBenitoPBDes16), Y
+		LBNE	@fail
+
+;	Exactly the core's size.  Not at least - a record claiming
+;	more would be read past its own end, and one claiming less
+;	would leave half an instrument behind with no way to know.
+		LDY	#BEN_PBHD_DESC::sizeBE
+		LDA	(ptrBenitoPBDes16), Y
+		LBNE	@fail
+
+		INY
+		LDA	(ptrBenitoPBDes16), Y
+		CMP	#.sizeof(BEN_OPCH_CORE)
+		LBNE	@fail
+
+		LDY	#$00
+		TZA
+		STA	(ptrBenitoA32), Y
+
+		LDX	#.sizeof(BEN_OPCH_CORE) - 1
+		LDZ	#$00
+@oplcp0:
+		INY
+
+		NOP
+		LDA	(ptrBenitoPBDat32), Z
+		INZ
+
+		STA	(ptrBenitoA32), Y
+
+		DEX
+		BPL	@oplcp0
+
+		JMP	@accept
 
 @tstsamp:
 		TAZ
@@ -2491,6 +2603,33 @@ _benitoInitPB:
 		INX
 		CPX	#$40
 		BNE	@loop0
+
+
+		LDA	idxBenOPc0
+		STA	ptrBenitoA32
+		LDA	idxBenOPc0 + 1
+		STA	ptrBenitoA32 + 1
+
+		LDX	#$00
+@loop4:
+		LDA	#$00
+		LDY	#.sizeof(BEN_OPCH_REF) - 1
+@loop5:
+		STA	(ptrBenitoA32), Y
+		DEY
+		BPL	@loop5
+
+		CLC
+		LDA	ptrBenitoA32
+		ADC	#<.sizeof(BEN_OPCH_REF)
+		STA	ptrBenitoA32
+		LDA	ptrBenitoA32 + 1
+		ADC	#>.sizeof(BEN_OPCH_REF)
+		STA	ptrBenitoA32 + 1
+
+		INX
+		CPX	#VAL_BEN_NUMOPCH
+		BNE	@loop4
 
 
 		LDA	idxBenSPc0
