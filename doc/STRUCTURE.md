@@ -89,6 +89,7 @@ dependency-free and runs on any Python 3.
 | `mmadump.py` | Prints the event stream of a `.mma` |
 | `deliasend.py` | Finds Delia on the network and sends it a device, straight over UDP with no MIDI stack |
 | `patchcheck.py`, `bendcheck.py` | Model the engine's arithmetic against `benito.s` itself |
+| `mkoplkit.py` | Builds an OPL test bank: the five rhythm-mode drum patches, authored here because no imported collection has any, plus melodic patches picked one per FM ratio so a test bank is not six of the same thing |
 | `sbiimport.py` | Reads AdLib SBI instruments into M65B OPL records. De-interleaves the operator bytes, translates the percussion numbering, and refuses extended fields that do not look like extended fields. `--report` describes a collection without writing anything |
 | `oplcheck.py` | The same for the OPL: reads the F-number table out of `herbie.s`, models `_herbieFreq`, and walks every note against every bend offset. `--rate` regenerates the table for a newly measured sample rate |
 | `scottcheck.py` | 25 checks on the SysEx protocol, including a transcription of `scott.s` run against the real streams |

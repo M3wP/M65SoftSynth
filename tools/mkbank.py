@@ -56,6 +56,7 @@ import sys
 RATE = 22050
 VAL_STYP = 0x20
 VAL_VTYP = 0x10
+VAL_OTYP = 0x30
 
 
 # --------------------------------------------------------------- synthesis
@@ -259,6 +260,51 @@ def voice_patch(idx, name, table, atk, dcy, sus, rel):
     body = b''.join(bytes(e) for e in table)
     return (rec(VAL_VTYP, idx, 0, head) +
             rec(VAL_VTYP, idx, 1, body))
+
+
+#  The OPL roles.  0 is melodic; the rest are the five rhythm mode
+#  voices, numbered as the old driver's valBenMDVDRtbl has them.
+OPL_MELODIC, OPL_BD, OPL_SD, OPL_TOM, OPL_TC, OPL_HH = range(6)
+OPL_ROLES = {OPL_MELODIC: 'melodic', OPL_BD: 'BD', OPL_SD: 'SD',
+             OPL_TOM: 'TOM', OPL_TC: 'TC', OPL_HH: 'HH'}
+
+
+def opl_core(mod, car, c0, role=OPL_MELODIC, fixed=0, fine=0,
+             transpose=0):
+    """The sixteen bytes of an OPL patch - see doc/OPL.md, "The record".
+
+    mod and car are each five register bytes in $20 $40 $60 $80 $E0
+    order.  That is NOT the order an SBI stores them in - SBI
+    interleaves the two operators - so sbiimport de-interleaves on the
+    way in and this never sees the interleaved form.
+
+    Only the low nibble of c0 is kept.  The high nibble is OPL3 output
+    enables, ignored by this core, and the driver ORs $F0 back on when
+    it writes - so storing it would only give a patch a way to be
+    wrong about something that cannot matter.
+    """
+    if len(mod) != 5 or len(car) != 5:
+        raise ValueError('an operator is five registers, got %d and %d'
+                         % (len(mod), len(car)))
+    if role not in OPL_ROLES:
+        raise ValueError('role %r is not one of %s'
+                         % (role, sorted(OPL_ROLES)))
+    if not 0 <= fixed < 128:
+        raise ValueError('fixed note %d is not a MIDI note' % fixed)
+
+    body = bytes([fixed, fine & 0xFF, c0 & 0x0F])
+    body += bytes(b & 0xFF for b in mod)
+    body += bytes(b & 0xFF for b in car)
+    body += bytes([role, transpose & 0xFF, 0x00])
+    assert len(body) == 16, len(body)
+    return body
+
+
+def opl_patch(idx, name, mod, car, c0, **kw):
+    """One whole OPL patch record.  One page, unlike a voice patch -
+    there is no table to follow it."""
+    return rec(VAL_OTYP, idx, 0, meta8(name) + opl_core(mod, car, c0,
+                                                        **kw))
 
 
 MODS = {'SYNC': 0x02, 'RING': 0x04, 'TEST': 0x08}

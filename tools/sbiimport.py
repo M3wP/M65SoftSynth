@@ -48,11 +48,8 @@ import struct
 import argparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mkbank import rec, meta8, chunk                     # noqa: E402
-
-#  The OPL patch record type, mirroring the device map's class nibble:
-#  $10 voice, $20 sample, $30 OPL.  See DELIA.md.
-VAL_OTYP = 0x30
+from mkbank import (rec, meta8, chunk, opl_core,        # noqa: E402
+                    VAL_OTYP, OPL_ROLES)
 
 SBI_SIG = b'SBI\x1a'
 SBI_LEN = 52
@@ -66,9 +63,11 @@ OFF_C0 = 46
 #  trusted without a sanity test.
 OFF_PERC, OFF_TRANS, OFF_PNOTE = 47, 48, 49
 
-#  Our record, from doc/OPL.md.
+#  Our record, from doc/OPL.md.  The layout itself lives in mkbank,
+#  next to the voice and sample records, so there is one definition of
+#  it rather than one per tool.
 ROLE_MELODIC = 0x00
-ROLES = {0: 'melodic', 1: 'BD', 2: 'SD', 3: 'TOM', 4: 'TC', 5: 'HH'}
+ROLES = OPL_ROLES
 
 #  The AdLib bank's percussion numbering is by hardware channel and
 #  operator, not by our role byte, so it has to be translated rather than
@@ -149,17 +148,14 @@ class Patch(object):
         return bool(self.c0 & 0x01)
 
     def record(self):
-        """The sixteen bytes of doc/OPL.md's layout."""
-        body = bytes([self.fixed & 0x7F,
-                      0x00,                      # fine tune, none from SBI
-                      self.c0 & 0x0F])           # driver ORs $F0
-        body += bytes(self.mod)
-        body += bytes(self.car)
-        body += bytes([self.role,
-                       self.transpose & 0xFF,
-                       0x00])
-        assert len(body) == 16, len(body)
-        return body
+        """The sixteen bytes, built by mkbank so there is one of it.
+
+        SBI carries no fine tune, so that stays zero - the field exists
+        for patches authored here.
+        """
+        return opl_core(self.mod, self.car, self.c0,
+                        role=self.role, fixed=self.fixed,
+                        transpose=self.transpose)
 
 
 def load(path):
