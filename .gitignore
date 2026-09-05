@@ -68,3 +68,12 @@ __pycache__/
 /test/_sbi/
 *.sbi
 *.bnk
+
+# OPL test material.  Banks and MIDI built by mkoplkit for local
+# testing, and the reason it is a directory rather than a pattern:
+# a bank DERIVED from imported SBI is not an .sbi file, so the rule
+# above does not catch it.  One built with --sbi was one command
+# from being committed.
+#
+# Anything here worth keeping gets moved out deliberately.
+/test/_opl/

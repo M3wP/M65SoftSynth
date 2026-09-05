@@ -7772,6 +7772,29 @@ _benitoPBUpdate:
 		SBC	valBenTmp1 + 1
 		STA	valBenTmp1 + 1
 
+@opl0:
+;	The offset is already seated above; this is what makes a
+;	SOUNDING note follow it.  herbieVoiceOn reads valBenPBOf0 at
+;	note on, so without this a bend only ever took effect on the
+;	NEXT note - which is what M3wP heard, or rather did not.
+;
+;	_herbieVPitch writes the two pitch registers with the gate as
+;	it stands, which is the whole reason it exists apart from
+;	herbieVoiceOn.  A silent voice writes nothing.
+;
+;	_benitoChanDev left the voice in .X.
+		LDA	valBenCurCh
+		ASL
+		TAY
+
+		LDA	valBenPBOf0, Y
+		STA	valHrbAdj
+		LDA	valBenPBOf0 + 1, Y
+		STA	valHrbAdj + 1
+
+		JMP	_herbieVPitch
+
+
 @sign0:
 		TXA
 		ASL
@@ -7795,6 +7818,9 @@ _benitoPBUpdate:
 
 		CMP	#VAL_BEN_DEV_DAC
 		BEQ	@dac0
+
+		CMP	#VAL_BEN_DEV_OPL
+		BEQ	@opl0
 
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
