@@ -278,7 +278,30 @@ valHrbVelT:
 	.byte		11, 10, 9, 8, 7, 7, 6, 5
 	.byte		4, 4, 3, 2, 2, 1, 1, 0
 
+;Scratch.  A WORD, because herbieProgram keeps the two operator
+;offsets in it - it always did, and this was declared as one byte,
+;so valHrbTmp + 1 was the low byte of valHrbAdj below.
+;
+;Programming a patch therefore stomped the pitch offset, and got
+;away with it because herbieVoiceOn calls _herbieVPitch straight
+;afterwards and _herbieVAdj rebuilds the offset from nothing.  An
+;accident of ordering rather than a design, and it would have come
+;back the first time a patch was programmed without a pitch write
+;behind it.
 valHrbTmp:
+	.word		$0000
+
+;Which of an operator's five registers _herbieOper should write.
+;Bit 0 is $20 and bit 4 is $E0, shifted out as the loop runs.
+;
+;It exists because _herbieVApply overwrites four of the ten operator
+;registers the moment herbieProgram has finished writing them, plus
+;$C0 twice - sixteen port writes where eleven do.
+valHrbOpMsk:
+	.byte		$00
+
+;Which register the mask is currently on, 0 to 4.
+valHrbOpIdx:
 	.byte		$00
 
 ;The pitch offset, signed, in 256THS OF A SEMITONE.
@@ -805,39 +828,49 @@ herbieOff:
 ;-----------------------------------------------------------
 _herbieOper:
 ;-----------------------------------------------------------
-;	One operator: five registers, from the patch at offset .Y
-;	onto the operator whose offset is in .A.
+;	The registers named by valHrbOpMsk, from the patch at offset
+;	.Y onto the operator whose offset is in .A.  Bit 0 is $20 and
+;	bit 4 is $E0.
 ;
-;	Unrolled rather than looped.  The register bases are not a
-;	sequence - $20 $40 $60 $80 then $E0 - so a loop would need a
-;	table and an index, and the index would want a register this
-;	routine has already spent.
+;	It was unrolled with a fall-through, which is a good shape for
+;	five unconditional writes and a poor one for five conditional
+;	ones.  So it loops, over valHrbOpRg - the register table that
+;	has been sitting unused since this was a test rig.
+;
+;	The patch offset advances whether or not the register is
+;	written, because the mask says which registers to SEND, not
+;	which bytes the patch has.
 
 		STA	valHrbTmp2
 		STY	valHrbTmp2 + 1
 
-		LDA	#$20
-		JSR	@one
-		LDA	#$40
-		JSR	@one
-		LDA	#$60
-		JSR	@one
-		LDA	#$80
-		JSR	@one
-		LDA	#$E0
+		LDA	#$00
+		STA	valHrbOpIdx
 
 @one:
-		CLC
-		ADC	valHrbTmp2
-		PHA
+		LSR	valHrbOpMsk
+		BCC	@skip
 
 		LDY	valHrbTmp2 + 1
-		INC	valHrbTmp2 + 1
 		LDA	(ptrBenitoA32 + 2), Y
 		TAX
 
-		PLA
-		JMP	_herbieWrite
+		LDY	valHrbOpIdx
+		LDA	valHrbOpRg, Y
+		CLC
+		ADC	valHrbTmp2
+
+		JSR	_herbieWrite
+
+@skip:
+		INC	valHrbTmp2 + 1
+		INC	valHrbOpIdx
+
+		LDA	valHrbOpIdx
+		CMP	#$05
+		BNE	@one
+
+		RTS
 
 
 ;-----------------------------------------------------------
@@ -861,9 +894,23 @@ herbieProgram:
 		LDA	valHrbOpOf + 1, Y
 		STA	valHrbTmp + 1
 
+;	Only what _herbieVApply is not about to overwrite.
+;
+;	The modulator keeps $40 back - that is brightness, and CC 74
+;	and an additive patch's velocity both land on it.  The carrier
+;	keeps back $40, $60 and $80 - loudness and the two envelope
+;	bytes, which velocity and CC 72/73/75 reach.
+;
+;	%11101 and %10001.  Bit 0 is $20 and bit 4 is $E0.
+		LDA	#%00011101
+		STA	valHrbOpMsk
+
 		LDA	valHrbTmp
 		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::mod)
 		JSR	_herbieOper
+
+		LDA	#%00010001
+		STA	valHrbOpMsk
 
 		LDA	valHrbTmp + 1
 		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::car)
@@ -902,19 +949,16 @@ herbieProgram:
 ;	Shadowed with the high nibble ALREADY forced, so the feedback
 ;	controller can mask against it without having to know why it
 ;	is there.
+;
+;	Shadowed and NOT written.  _herbieVApply writes $C0 itself,
+;	with the feedback controller folded in - so writing it here as
+;	well would be the same register twice in the same note on.
 		LDX	valHrbVce
 		STA	valHrbPC00, X
 
-		TAX
-		LDA	valHrbVce
-		CLC
-		ADC	#$C0
-		JSR	_herbieWrite
-
-;	And now the five that are not simply the patch.  They were
-;	written raw above; this puts the controllers and the velocity
-;	on top of them.
-		LDX	valHrbVce
+;	And now the five the controllers and velocity reach.  Together
+;	with the six above that is eleven writes, which is every
+;	register the chip has for a channel and none of them twice.
 		JSR	_herbieVApply
 
 		LDX	valHrbVce
