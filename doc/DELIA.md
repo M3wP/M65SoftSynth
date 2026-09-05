@@ -311,6 +311,49 @@ on the day the OPL arrived.
 The wire allows `index` 0-127, though `benitoAcceptPBPage` masks it to 31
 today, so widening the engine later needs nothing from the protocol.
 
+### Room for bank select
+
+**The bank number is `page` bits 6-7.** Four banks, `page` itself 0-63, and
+today's records use pages 0, 1 and 2 with those bits clear - so every existing
+file is bank 0 already and nothing has to be rewritten.
+
+It is not in `index`, and the reason is worth keeping because it is the whole
+argument. The question is not which field is tidiest, it is **what today's
+reader does when handed a file it predates**:
+
+| field | how it is read now | an old reader given a banked record |
+|---|---|---|
+| `index` | `AND #$1F`, in three places | **silently loads bank 3's patch 5 as patch 5** - a wrong instrument, no complaint |
+| `page` | exact compare, else `@fail` | **rejects the record** |
+| `type` | `CMP #$10` / `CMP #$20` exact | rejects - but its low nibble mirrors the device map's *instance* nibble and should not be spent |
+
+`index` is the one field whose failure is silent, which makes it the one field
+the bank must not live in. `page` refuses the record instead, and a loud
+refusal is the right behaviour for a reader meeting a format it does not know.
+
+Using `page` also keeps the promise made two paragraphs up: `index` stays free
+to widen to 0-127.
+
+**The drum map question answers itself with the same field.** The map for bank
+N is `type $40`, `page 1`, bank N - the same page number in a different bank.
+`PLAN.md` proposed pages 1 to 4, which works, but would make the drum map the
+one thing in the format addressed differently from everything else and would
+need its own paragraph in every document from now on. One field answers both
+questions and needs none.
+
+**Driving it:** CC 0 latches the bank and **the next program change applies
+it**, which is what the spec says and what hardware does. So a kit change is a
+bank select followed by a program change, exactly how a drum machine is
+addressed. On a PERKEY channel the program number itself is still ignored - the
+key selects the patch - so the program change is purely the trigger that
+commits the latched bank. CC 32 is accepted and ignored.
+
+Bit 5 of `page` is left alone, so eight banks are available later without a
+format change if four ever proves mean.
+
+**None of this is built.** It is decided, so that the OPL record and anything
+else claiming bytes is designed around it rather than into it.
+
 ### The `$F7` bug this fixed on the way
 
 RTP-MIDI splits a long system exclusive across packets, and says so with the

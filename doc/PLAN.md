@@ -719,19 +719,21 @@ at 127 patches each is more than enough patches - the reason for four is **one
 drum map per bank**, so a piece can carry several kits and switch between them
 rather than fitting one map to everything.
 
-Two format questions it raises, worth answering before 1.00.00 rather than
-after, because both are wire format:
+It raised two format questions, and **both are now answered** - see "Room for
+bank select" in [DELIA.md](DELIA.md).
 
-- **Patches.** A record's `index` byte is a patch number today. A bank has to
-  live either in the record - a spare byte, or the high bits of something - or
-  in four separate `M65B` chunks. The first is smaller; the second needs no
-  reader change for bank 0 and so cannot break an existing file.
-- **Drum maps.** `M65D` page 1 is a single 128 byte map. Four of them wants
-  either pages 1 to 4 or a bank byte inside the record. Pages are the cheaper
-  read and match how `$10` already uses page 1 and page 2.
+**The bank is `page` bits 6-7**, for both patches and drum maps. Not `index`,
+and the reason is the one that matters: `index` is masked `AND #$1F` in three
+places, so an old reader hands back bank 3's patch 5 as patch 5 without
+complaint, while `page` is compared exactly and refuses the record. The bank
+must not live in the field whose failure is silent.
 
-Neither has to be built now. Both want deciding before anything else claims
-those bytes.
+The drum map for bank N is then `type $40`, `page 1`, bank N - the same page
+number in a different bank, rather than pages 1 to 4. One field, both
+questions, no special case.
+
+Still not built. Decided so that the OPL record and anything else claiming
+bytes is designed around it rather than into it.
 
 ### OPL2 support
 
