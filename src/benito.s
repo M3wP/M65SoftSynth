@@ -1041,6 +1041,11 @@ valBenPan0:
 ;This is the mapping the synth has always had, written down as data
 ;instead of being spelled CMP #$0C in a dozen places.  The M65D chunk
 ;replaces the contents and nothing else needs to change.
+	.export	valBenChDev0
+	.export	valBenChVce0
+	.export	valBenChFlg0
+	.export	valBenPPtr0
+
 valBenChDev0:
 	.repeat	VAL_BEN_NUMSVCE
 	.byte		VAL_BEN_DEV_SID
@@ -1601,6 +1606,15 @@ benitoInit:
 		JSR	_benitoInitSIDs
 
 		JSR	_benitoInitDACs
+
+;	The OPL, which needs bringing up whether or not a map ever
+;	points at it - herbieInit is what sets the port pointer and
+;	routes the FM into the mixer, and without it every register
+;	write goes through a null pointer into low memory and nothing
+;	is heard.  It was only ever called from the test keys, which
+;	is exactly the kind of gap a driver grown out of a test rig
+;	leaves behind.
+		JSR	herbieInit
 
 		JSR	_benitoInitCtrl
 

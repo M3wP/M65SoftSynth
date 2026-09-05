@@ -94,6 +94,10 @@ valHrbVce:
 ;The key each voice is sounding, $FF for silent.  Note off matches
 ;on it rather than trusting the channel, the same rule the SID side
 ;has always used.
+	.export	valHrbKey0
+	.export	valHrbGate0
+	.export	valHrbVce
+
 valHrbKey0:
 	.repeat	VAL_BEN_NUMOVCE
 	.byte		$FF
@@ -720,18 +724,18 @@ herbieProgram:
 		STA	valHrbTmp + 1
 
 		LDA	valHrbTmp
-		LDY	#BEN_OPCH_CORE::mod
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::mod)
 		JSR	_herbieOper
 
 		LDA	valHrbTmp + 1
-		LDY	#BEN_OPCH_CORE::car
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::car)
 		JSR	_herbieOper
 
 ;	And $C0, which is per CHANNEL rather than per operator.  The
 ;	high nibble is forced on: the core ignores it, an unfixed core
 ;	needs it, and a real OPL3 reads it as all four outputs
 ;	enabled - so it cannot be wrong and is not made conditional.
-		LDY	#BEN_OPCH_CORE::conn
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::conn)
 		LDA	(ptrBenitoA32 + 2), Y
 		AND	#$0F
 		ORA	#$F0
@@ -816,7 +820,7 @@ herbieVoiceOn:
 
 ;	The patch's fixed note, if it has one - $00 means play the key
 ;	that arrived, anything else means always play that note.
-		LDY	#BEN_OPCH_CORE::fixed
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::fixed)
 		LDA	(ptrBenitoA32 + 2), Y
 		BNE	@key0
 

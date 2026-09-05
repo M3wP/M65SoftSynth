@@ -132,6 +132,24 @@ KIT = [
 ]
 
 
+#   And one melodic instrument of our own, because every voice in the
+#   kit has a fixed note - so a scale on any of them is eight
+#   identical thumps, which is the fixed note field working as
+#   designed and no use for hearing whether the notes are right.
+#
+#   EG-type 1 on both operators is what makes it SUSTAIN: the
+#   envelope holds at the sustain level while the key is down instead
+#   of continuing to fall, which is the difference between an
+#   instrument and a drum.  Modulator TL 20 is enough modulation to
+#   be audibly FM rather than a sine, and feedback 2 gives it an edge
+#   without tipping into noise.
+OURS = [
+    ('REED', op(mult=1, eg=1, tl=20, ar=15, dr=4, sl=2, rr=6),
+             op(mult=1, eg=1, tl=0, ar=15, dr=4, sl=2, rr=6),
+     0x04),
+]
+
+
 def melodic(path, count):
     """A few imported instruments to fill the six melodic channels.
 
@@ -236,8 +254,9 @@ def main():
                          'chord and a bend on channel 0, with a map '
                          'pointing it at the OPL')
     ap.add_argument('--patch', type=int, default=5,
-                    help='which patch the SMF selects (default 5, the '
-                         'first melodic one)')
+                    help='which patch the SMF selects (default 5, REED '
+                         '- the melodic one, and the only patch here '
+                         'without a fixed note)')
     ap.add_argument('--poly', action='store_true',
                     help='map channel 0 POLY, and put a chord in the SMF')
     a = ap.parse_args()
@@ -250,6 +269,14 @@ def main():
         body += opl_patch(idx, name, mod, car, c0, role=role, fixed=note)
         print('  %2d  %-4s %-8s fixed note %3d  $C0 $%02X'
               % (idx, OPL_ROLES[role], name, note, c0))
+        idx += 1
+
+    print()
+    print('melodic, ours -')
+    for name, mod, car, c0 in OURS:
+        body += opl_patch(idx, name, mod, car, c0)
+        print('  %2d  %-8s sustaining, FM, feedback %d'
+              % (idx, name, (c0 >> 1) & 7))
         idx += 1
 
     if a.melodic:
