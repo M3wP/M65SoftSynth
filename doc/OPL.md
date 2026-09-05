@@ -384,11 +384,32 @@ fixed 40.5MHz system clock - the one reference on this machine quincy pins to a
 part in a million, and the reason `_quincyMeasDMA` is the authority rather than
 the raster. See `CLOCKS.md`.
 
-And the calibrated tone already exists: **`test/Sine 22050 C4 x4.raw`**, 337
-samples over exactly four cycles, seamless at the loop join, sounding **+0.63
-cents** from C4. It was built to be compared against. Transposition is a rate
-multiplier, so that 0.63 holds at A3 and A4 alike and simply subtracts from the
-result.
+And the reference tone now exists, built for this:
+**`test/Sine 22050 A4 16s [0 2205].raw`**. The numbers happen to be kind:
+
+    22050 / 440 = 2205 / 44, exactly
+
+so 2205 samples holding exactly 44 cycles sound at **440.000000Hz** with no
+residual whatsoever. It is generated as `sin(2 pi C i / N)` and so is seamless
+by construction - the step from the last sample back to the first is the same
+3278 as every other step across the zero crossing. 4410 bytes.
+
+**Its root key is MIDI 69**, which is the anchor the entire table is built on,
+and that removes the last error source too: at A4 the rate ratio is exactly 1
+and at A3 exactly one half, so neither test point carries any quantisation from
+`_benitoDACRate` either. Both ends of the comparison are exact, and the only
+uncertainty left is the ear - which is the whole point of choosing the notes
+that ear hears best.
+
+`test/Sine 22050 C4 x4.raw` stays. It is the older one, 337 samples over four
+cycles at +0.63 cents from C4, and it has a job of its own now: beating a SID
+against it says how far this core's compiled `Fsid` actually is, which nothing
+else can say while OSC 3 will not read back.
+
+**The OPL half of this test does not exist yet.** It needs a driver that can
+sound one note - the table, the note-to-F-number conversion and a key-on. That
+is the smallest useful piece of the driver and it is the piece worth writing
+first, because until `fs` is known every other number here is provisional.
 
 **Two instruments on this core now refuse to read back** - oscillator 3 and the
 OPL timers. Readback is where this core is thin, and any future plan that leans
