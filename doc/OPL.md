@@ -11,7 +11,7 @@ The prior art is in the tree and is worth reading before anything else:
 | | |
 |---|---|
 | `_OLD/OPL/benito.s` | 926 lines of ca65. A working OPL driver that already loads a SCUMM-style instrument table, allocates channels, and handles rhythm mode. Most of what follows is derived from it |
-| `_OLD/OPL/opl2test.s` | KickAssembler. A DRO replayer - it pushes a DOSBox OPL register capture at the chip. Proves the hardware and nothing about instruments |
+| `_OLD/OPL/opl2test.s` | KickAssembler. A DRO replayer - it pushes a DOSBox OPL register capture at the chip. **Ancient, and does not work properly.** Take nothing from it that the ca65 driver does not also show |
 
 Both predate the current engine and neither assembles against it.
 
@@ -240,44 +240,65 @@ the table is trusted, because everything else here assumes the table is right.
 
 ## Driver rules carried over from the old code
 
-- **`$C0` to `$C8` must be OR'd with `$F0`** - the output enables - or the
-  chip is silent. Both the old driver's init and the DRO player do it. Store
-  only FB and CNT in the patch byte and let the driver add `$F0`, so that no
-  hand-authored patch has to remember.
+- **Whether `$C0` needs its high nibble set is unresolved.** `benitoInit`
+  writes `$C0` <- `$F0` once, and there is a commented-out block in
+  `_write_OPL` that would have OR'd `#$30` into every `$C0`-family write. But
+  `_setup_channel` writes the patch's own byte **raw**, which overwrites that
+  `$F0` on the first melodic note. So either the core does not need those bits
+  or the instrument data already carries them. Settle it before deciding
+  whether the patch byte stores the whole register or only FB and CNT.
+- **Note off matches on the key, not merely on the channel.**
+  `_benitoNoteOff` scans `valBenChnAlloc` for the MIDI channel and then
+  compares `valBenChnNote` before releasing. That is the rule the SID side has
+  always used, and it is worth knowing that the OPL prior art agrees with it -
+  the DAC side is the odd one out, which is the open question in `PLAN.md`.
 - **`$B0` holds key-on, block and F-number high in one byte**, so every pitch
   change rewrites the gate. The old driver keeps `valBenChnB0Reg` per channel
   for this. It is the same shadow idiom, for the same reason, as
   `BEN_SCHN_DATA::gate` on the SID side.
-- **The mixer has to be told.** `InitMixer` in the DRO player programs
-  `$1C`/`$1D` speaker left, `$3C`/`$3D` speaker right, `$DC`/`$DD` and
-  `$FC`/`$FD` headphones, at a coefficient of `$A0`. `munch.s` programs the
-  digi sources and the masters and **none of those**. If the driver ever lands
-  and produces nothing, this is the first place to look, not the driver.
+- **The mixer has to be told.** `munch.s` programs the digi sources and the
+  masters, and nothing for the FM, so whatever coefficient the FM source holds
+  is at its power-on default. If a driver ever lands and produces no sound at
+  all, this is the first place to look, not the driver.
 
-## Write timing - open
+  The only numbers on hand are `opl2test.s`'s - `$1C`/`$1D` speaker left,
+  `$3C`/`$3D` speaker right, `$DC`/`$DD` and `$FC`/`$FD` headphones, at `$A0`
+  - and given the source they are a starting point, not a fact. They are at
+  least the right shape: `munch.s` uses the same `$D6F4`/`$D6F5` port pair and
+  the same index layout, with `$1E`/`$1F` the left master and `$10`-`$13` the
+  digi sources.
 
-Every register write is address, then data, on two separate ports. The old
-code puts a delay between them and after them:
+## Write timing
 
-    WaitOPLShort    $40 iterations of DEX/BNE
-    WaitOPL         $98 iterations, with the comment that $80 sometimes does
-                    NOT work and even $90 sometimes fails
+Every register write is address, then data, on two separate ports. The
+question is whether anything has to happen between them.
 
-At 40MHz `$98` is roughly 11us, so a full eleven-byte patch load is about
-125us. Against the 1kHz tick that is an eighth of the budget for a single
-note-on, and the SID equivalent is a handful of stores. **If the delay is
-real, it is the dominant engineering constraint on the whole feature.**
+**The working driver says no.** `_wait_OPL` and `_wait_short_OPL` in
+`_OLD/OPL/benito.s` are stubs - `PHX`, `PLX`, `RTS`, with the delay loops
+commented out - and `__BEN_WRITE_OPL_REG_IMM`'s call to `_wait_OPL` is
+commented out too. `_write_OPL` still calls both, so the structure survives at
+the cost of two `JSR`s, but nothing actually waits. Somebody took the delays
+out and the driver went on working.
 
-It may not be real. The YM3812 needs it - the datasheet asks for roughly 3.3us
-after an address write and 23us after a data write - but an FPGA
-reimplementation may hold the write itself and need nothing. The `$80`
-sometimes fails note may have been xemu, which is no longer a target.
+The `$98` iterations, and the comment that `$80` sometimes does not work and
+even `$90` sometimes fails, are from `opl2test.s` - which is ancient and does
+not work properly. They are not evidence about this chip.
+
+So **assume no delay**. A patch load is eleven back-to-back writes and a
+note-on costs roughly what a SID note-on costs. The 1kHz tick budget is not a
+design constraint for the OPL, and the caching that would otherwise be needed
+is not needed either.
+
+A real YM3812 does need the delay - the datasheet asks for about 3.3us after
+an address write and 23us after a data write - so this is a property of the
+core rather than of the part it implements. Worth remembering if the core ever
+changes underneath.
+
+### Confirming it, cheaply
 
 **There is no ready bit to poll.** The status port gives bit 7 IRQ, bit 6
-timer 1 expired, bit 5 timer 2 expired, and nothing else. The chip has no busy
-flag, so this has to be measured rather than handshaken.
-
-### The test
+timer 1 expired, bit 5 timer 2 expired, and nothing else - the chip has no
+busy flag. So this can be measured but never handshaken.
 
 The timers are the only readable thing the chip has, and they exercise a full
 address-then-data write:
@@ -291,18 +312,17 @@ address-then-data write:
     read status         expect $C0
     $04 <- $60, $80     clear
 
-Run it with the delay loop at `$98`, `$40`, `$10`, and removed entirely, and
-find where it stops returning `$C0`. Binary pass or fail, no ear involved.
+Run it with no delay at all; a pass confirms what the stubs already imply.
 
 It only exercises `$02`, `$04` and one status read, so a nine-channel stress
-test may still disagree with it - but it is the right first measurement, and
-if it passes with no delay at all then the 125us note-on disappears and the
-tick budget stops being a design constraint.
+test could still disagree with it. It is worth the few bytes anyway, because
+the alternative is discovering a timing problem through an intermittently
+wrong note much later.
 
-Two mitigations if the delay is real, both cheap and both hanging off
-per-channel arrays that already exist: cache the last patch per channel so an
-unchanged program change writes nothing, and keep pitch-only updates to their
-two writes.
+If a delay ever does turn out to be needed, two mitigations, both cheap and
+both hanging off per-channel arrays that already exist: cache the last patch
+per channel so an unchanged program change writes nothing, and keep
+pitch-only updates to their two writes.
 
 ## Still to decide
 

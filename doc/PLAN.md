@@ -746,9 +746,9 @@ This used to say an FM patch is a much larger thing than an ADSR plus a wave
 table; it is more structured and it is *smaller* - eleven bytes against a SID
 voice patch's twenty-three. The cost is the InsDesigner page and the driver.
 
-One number decides how hard the driver is, and it is not yet measured: whether
-the chip needs the delay between register writes that the old code carries. See
-**Write timing** in `OPL.md` for the test.
+The register write delay looked like it would decide how hard the driver is,
+and it does not: the working driver's waits are stubs. See **Write timing** in
+`OPL.md`.
 
 The format is already ready for it: `benitoAcceptPBPage` dispatches on the
 descriptor's **type** byte (`$10` voice, `$20` sample), and every patch carries
