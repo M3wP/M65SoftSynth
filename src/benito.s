@@ -979,6 +979,12 @@ valBenRel0:
 	.byte		$FF
 	.endrepeat
 
+;Set when any channel in the map is OPL with PERKEY - which is a
+;drum kit, and means rhythm mode.  Chip global, so one flag for the
+;whole map rather than one per channel.
+flgBenRhy:
+	.byte		$00
+
 ;CC 71, feedback, and CC 74, brightness - both OPL only, and both
 ;$FF for "never sent, so the patch's own value stands".
 ;
@@ -4872,6 +4878,25 @@ _benitoNoteOn:
 		JSR	_benitoNotePatch
 		LBCS	@drop
 
+;	Percussion?  On a PERKEY channel the key chose the patch and
+;	the patch carries its role.  Role 0 is melodic and falls
+;	through; 1 to 5 take none of what follows - no allocation,
+;	because the role IS the allocation, and no voice, because the
+;	hardware is fixed.
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::role)
+		LDA	(ptrBenitoA32 + 2), Y
+		BEQ	@opmel
+
+		CMP	#$06
+		BCS	@drop
+
+		JSR	herbieDrumOn
+
+		PLA
+		PLA
+		RTS
+
+@opmel:
 		PLX
 
 ;	Which of the channel's voices this note takes.  MONO hands
@@ -5307,6 +5332,31 @@ _benitoNoteOff:
 		BRA	@dev0
 
 @opl:
+;	A drum first.  Its key is one of five rather than one of
+;	nine, and scanning them is both cheaper than looking the
+;	patch up again and correct if the drum map has been changed
+;	underneath a sounding note.
+		LDA	valBenChFlg0, X
+		AND	#VAL_BEN_CHFLG_PKEY
+		BEQ	@oplvce
+
+		LDX	#$01
+@opldrm:
+		LDA	valHrbDKey0, X
+		CMP	valBenBuf0 + 1
+		BEQ	@opldof
+
+		INX
+		CPX	#$06
+		BNE	@opldrm
+
+		LBRA	@exit
+
+@opldof:
+		TXA
+		JMP	herbieDrumOff
+
+@oplvce:
 ;	Match on the KEY, not merely the channel.  The SID side has
 ;	always done this and the OPL prior art does too; the DAC is
 ;	the odd one out, which is the open question in PLAN.md rather
@@ -7204,6 +7254,9 @@ _benitoBindVoices:
 		DEX
 		BPL	@loop1a
 
+		LDA	#$00
+		STA	flgBenRhy
+
 ;	Now let each channel claim whatever it points at.  Two channels
 ;	claiming one voice is a bad map, and the last one wins - the
 ;	synth does not validate, that is the tool's job.
@@ -7223,6 +7276,35 @@ _benitoBindVoices:
 		JMP	@next
 
 @opl:
+;	A PERKEY OPL channel is a drum kit, and rhythm mode takes
+;	voices 6, 7 and 8 for its five percussion voices.  Claim all
+;	three HERE, in the first pass, so that no POLY channel can
+;	spread into them afterwards - a melodic channel mapped at
+;	voice 4 would otherwise reach straight through the kit and
+;	start notes on hardware rhythm mode has taken over.
+;
+;	It is CHIP GLOBAL: it costs the whole file three melodic
+;	voices, not just this channel.  The synth does not validate
+;	that, because it never validates a map - InsDesigner has to be
+;	the one to catch it.
+		LDA	valBenChFlg0, X
+		AND	#VAL_BEN_CHFLG_PKEY
+		BEQ	@oplmel
+
+		LDY	#$06
+@oplrhy:
+		TXA
+		STA	valHrbChn0, Y
+		INY
+		CPY	#VAL_BEN_NUMOVCE
+		BNE	@oplrhy
+
+		LDA	#$FF
+		STA	flgBenRhy
+
+		JMP	@next
+
+@oplmel:
 		LDA	valBenChVce0, X
 		CMP	#VAL_BEN_NUMOVCE
 		BCS	@next
@@ -7381,6 +7463,16 @@ _benitoBindVoices:
 		DEX
 		BPL	@loop4
 
+;	And rhythm mode last, once the reservation above is certain -
+;	it drops KEY-ON on 6, 7 and 8 on the way, and doing that
+;	before the spread had been stopped would silence a voice that
+;	was about to be given away again.
+		LDA	flgBenRhy
+		BEQ	@norhy
+
+		JSR	herbieRhythm
+
+@norhy:
 		RTS
 
 

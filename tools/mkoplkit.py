@@ -121,13 +121,29 @@ KIT = [
      op(mult=1, tl=0, ar=15, dr=5, rr=5),
      0x00),
 
-    #   TOP CYMBAL, channel 8's carrier.  Noise, and the longest tail in
-    #   the kit.  A high multiplier pushes it further from anything
-    #   harmonic, which is what makes it read as metal rather than as a
-    #   long snare.
+    #   TOP CYMBAL, channel 8's carrier.  Tuned by ear on hardware
+    #   over two rounds - see below for what each number is doing and
+    #   why the obvious values were all wrong.
+    #
+    #   mult 8, and that is not a tuning choice - the chip
+    #   derives a cymbal from the PHASE RELATIONSHIP between channel
+    #   7's modulator and channel 8's carrier, and at a low
+    #   multiplier that relationship makes a clang rather than a
+    #   cymbal.  It is also the way round the shared pitch: MULT is
+    #   per OPERATOR where the F-number is per CHANNEL, so this sits
+    #   well above the tom without moving the tom.
+    #
+    #   tl 20 rather than near full, because the mixer sums into
+    #   sixteen bits with no headroom and a crash at full scale
+    #   clips the moment a kick lands under it.
+    #
+    #   rr 5 chosen against rr 6 on hardware.  6 is the better
+    #   INSTRUMENT and 5 has more body, and body wins - a crash only
+    #   ever exists in a mix, so one judged alone is being judged in
+    #   the single context it will never be heard in.
     ('TC', OPL_TC, NOTE_TOM,
      MUTE,
-     op(mult=8, tl=2, ar=15, dr=3, rr=3),
+     op(mult=8, tl=20, ar=15, dr=10, rr=5),
      0x00),
 ]
 

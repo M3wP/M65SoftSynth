@@ -127,7 +127,7 @@ ADDR_SCREEN			=	$E000
 ;are off because scaffolding does not ship, not because they cost
 ;anything.
 	.define		DEF_SYN_RASTDBG		1
-	.define		DEF_SYN_BEATS		0
+	.define		DEF_SYN_BEATS		1
 
 ;Quincy measures the OPL's sample rate as well as the CIA and the
 ;SID.  It matters because the FM's F-number table scales with it

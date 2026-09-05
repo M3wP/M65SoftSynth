@@ -304,6 +304,56 @@ valHrbOpMsk:
 valHrbOpIdx:
 	.byte		$00
 
+;$BD as last written.  Chip global, and it carries three unrelated
+;things: the AM depth, the VIB depth, rhythm mode's enable, and the
+;five percussion triggers.  Shadowed because the chip cannot be read
+;back and every drum hit is a read-modify-write of this one byte.
+valHrbBD:
+	.byte		$00
+
+;The role being worked on, 1 to 5.
+valHrbRole:
+	.byte		$00
+
+;The key each drum is sounding, $FF for silent, indexed by ROLE -
+;so entry 0 is melodic and never used.  Note off scans these five
+;rather than looking the patch up again, which is both cheaper and
+;correct if the drum map has changed underneath it.
+valHrbDKey0:
+	.res	6, $FF
+
+;Role to its $BD trigger bit.
+valHrbRBit:
+	.byte		$00, $10, $08, $04, $02, $01
+
+;Role to the melodic channel whose PITCH registers it borrows.
+;
+;SD and HH both name channel 7; TOM and TC both name channel 8.
+;That is the chip and not a simplification - the hi-hat cannot be
+;tuned independently of the snare, so a five entry kit is really
+;three pitches.
+valHrbRChn:
+	.byte		$00, $06, $07, $08, $08, $07
+
+;Role to operator offset.  The bass drum is the only two operator
+;percussion voice, so its entry is its MODULATOR and the carrier is
+;three above it, exactly as a melodic channel's pair works.
+valHrbROp:
+	.byte		$00, $10, $14, $12, $15, $11
+
+VAL_HRB_ROLE_BD		=	$01
+
+;The operator offset the drum being programmed sits on.
+;
+;Its own byte and not a shared scratch, because _herbieOper keeps
+;ITS state in valHrbTmp2 and advances the patch offset in the high
+;half of it as it walks the five registers.  The bass drum is where
+;sharing it would have shown: two calls with a +3 between them, so
+;the carrier would have been programmed at wherever the modulator's
+;walk happened to finish.
+valHrbDOp:
+	.byte		$00
+
 ;The pitch offset, signed, in 256THS OF A SEMITONE.
 ;
 ;That is not an arbitrary unit: it is what valBenPBOf0 already
@@ -966,6 +1016,40 @@ herbieProgram:
 
 
 ;-----------------------------------------------------------
+_herbieAtten:
+;-----------------------------------------------------------
+;	Add the velocity attenuation in valHrbAtt to the total level
+;	byte in .A, keeping its key scale bits and clamping rather
+;	than wrapping.
+;
+;	The clamp is not defensive tidiness.  An overflow here comes
+;	out as a note LOUDER than the one below it, which is the worst
+;	failure a velocity can have - it does not sound like a bug, it
+;	sounds like the player.
+;
+;	.X and .Y survive.
+
+		STA	valHrbTmp + 1
+
+		AND	#$3F
+		CLC
+		ADC	valHrbAtt
+		CMP	#$40
+		BCC	@keep0
+
+		LDA	#$3F
+
+@keep0:
+		STA	valHrbTmp
+
+		LDA	valHrbTmp + 1
+		AND	#$C0
+		ORA	valHrbTmp
+
+		RTS
+
+
+;-----------------------------------------------------------
 _herbieVApply:
 ;-----------------------------------------------------------
 ;	Rebuild and write the five registers that channel controllers
@@ -1128,8 +1212,7 @@ _herbieVApply:
 ;	loudness at all - it changes brightness.  Inaudible in one
 ;	direction, a filter sweep in the other.
 		LDA	valHrbApC4
-		LDX	valHrbApC4
-		JSR	@atten
+		JSR	_herbieAtten
 		STA	valHrbApC4
 
 		LDA	valHrbApC0
@@ -1137,8 +1220,7 @@ _herbieVApply:
 		BEQ	@write0
 
 		LDA	valHrbApM4
-		LDX	valHrbApM4
-		JSR	@atten
+		JSR	_herbieAtten
 		STA	valHrbApM4
 
 @write0:
@@ -1173,28 +1255,6 @@ _herbieVApply:
 		JSR	_herbieWrite
 
 		LDX	valHrbVce
-		RTS
-
-@atten:
-;	Add the velocity attenuation to the total level in .A, keeping
-;	the key scale bits from .X and clamping rather than wrapping -
-;	an overflow here would come out as a note louder than the one
-;	below it, which is the worst possible failure for a velocity.
-		AND	#$3F
-		CLC
-		ADC	valHrbAtt
-		CMP	#$40
-		BCC	@atten0
-
-		LDA	#$3F
-
-@atten0:
-		STA	valHrbTmp
-
-		TXA
-		AND	#$C0
-		ORA	valHrbTmp
-
 		RTS
 
 @rate:
@@ -1426,6 +1486,229 @@ herbieVoiceOn:
 		STA	valHrbGate0, X
 
 		JMP	_herbieVPitch
+
+
+;-----------------------------------------------------------
+herbieRhythm:
+;-----------------------------------------------------------
+;	Turn rhythm mode on.  Chip global, and it CONSUMES melodic
+;	channels 6, 7 and 8 - so _benitoBindVoices has to have
+;	claimed them before anything spreads into them.
+;
+;	Their KEY-ON bits are dropped on the way, because a
+;	percussion voice keys on from $BD and a $B0 gate left
+;	standing would be a second, wrong one.
+
+		LDX	#$06
+@sil0:
+		STX	valHrbVce
+
+		LDA	valHrbB0v0, X
+		AND	#(255 - $20)
+		STA	valHrbB0v0, X
+		TAX
+
+		LDA	valHrbVce
+		CLC
+		ADC	#$B0
+		JSR	_herbieWrite
+
+		LDX	valHrbVce
+		INX
+		CPX	#VAL_BEN_NUMOVCE
+		BNE	@sil0
+
+		LDA	valHrbBD
+		ORA	#$20
+		STA	valHrbBD
+		TAX
+
+		LDA	#$BD
+		JMP	_herbieWrite
+
+
+;-----------------------------------------------------------
+_herbieBDWr:
+;-----------------------------------------------------------
+;	The shadow of $BD out to the chip.
+
+		LDX	valHrbBD
+		LDA	#$BD
+		JMP	_herbieWrite
+
+
+;-----------------------------------------------------------
+herbieDrumOff:
+;-----------------------------------------------------------
+;	Release the drum whose ROLE is in .A.
+
+		TAX
+
+		LDA	#$FF
+		STA	valHrbDKey0, X
+
+		LDA	valHrbRBit, X
+		EOR	#$FF
+		AND	valHrbBD
+		STA	valHrbBD
+
+		JMP	_herbieBDWr
+
+
+;-----------------------------------------------------------
+herbieDrumOn:
+;-----------------------------------------------------------
+;	Sound the drum whose ROLE is in .A, from the patch at
+;	(ptrBenitoA32 + 2), at velocity valBenBuf0 + 2.
+
+		STA	valHrbRole
+
+;	Key OFF first.  The chip keys a percussion voice on at the
+;	0 to 1 EDGE of its $BD bit, so a second hit on a drum that is
+;	still sounding has to drop the bit before raising it - miss
+;	this and a roll plays its first stroke and then nothing.
+		LDX	valHrbRole
+		LDA	valHrbRBit, X
+		EOR	#$FF
+		AND	valHrbBD
+		STA	valHrbBD
+
+		JSR	_herbieBDWr
+
+		JSR	_herbieDrumPrg
+
+;	The pitch, on the channel this role borrows.  KEY-ON MASKED
+;	OUT - see above.
+		LDA	#$00
+		STA	valHrbGate
+		STA	valHrbAdj
+		STA	valHrbAdj + 1
+
+		LDX	valHrbRole
+
+;	The patch's fixed note if it has one, which every drum in a
+;	kit does - a kick that follows the key it was played on is a
+;	kick that changes pitch when the part is transposed.
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::fixed)
+		LDA	(ptrBenitoA32 + 2), Y
+		BNE	@key0
+
+		LDA	valBenBuf0 + 1
+
+@key0:
+		JSR	_herbieFreq
+
+		LDY	valHrbRole
+		LDA	valHrbRChn, Y
+		STA	valHrbTmp
+
+		LDX	valHrbA0
+		CLC
+		ADC	#$A0
+		JSR	_herbieWrite
+
+		LDX	valHrbB0
+		LDA	valHrbTmp
+		CLC
+		ADC	#$B0
+		JSR	_herbieWrite
+
+;	And trigger.
+		LDX	valHrbRole
+
+		LDA	valBenBuf0 + 1
+		STA	valHrbDKey0, X
+
+		LDA	valHrbRBit, X
+		ORA	valHrbBD
+		STA	valHrbBD
+
+		JMP	_herbieBDWr
+
+
+;-----------------------------------------------------------
+_herbieDrumPrg:
+;-----------------------------------------------------------
+;	Program the drum whose role is in valHrbRole from the patch
+;	at (ptrBenitoA32 + 2).
+;
+;	Velocity and nothing else.  Drums are PERKEY, and a PERKEY
+;	channel is already excluded from the wheel and the bend
+;	everywhere else in the engine - but a drum with no velocity
+;	is not a drum.
+
+		LDA	valBenBuf0 + 2
+		LSR
+		LSR
+		TAY
+		LDA	valHrbVelT, Y
+		STA	valHrbAtt
+
+		LDX	valHrbRole
+		LDA	valHrbROp, X
+		STA	valHrbDOp
+
+		CPX	#VAL_HRB_ROLE_BD
+		BEQ	@bd0
+
+;	One operator, and its parameters are the patch's CARRIER
+;	fields with the modulator left mute.  That is how the kit is
+;	authored and the only sensible convention for a one operator
+;	voice in a two operator record.
+		LDA	#%00011101
+		STA	valHrbOpMsk
+
+		LDA	valHrbDOp
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::car)
+		JSR	_herbieOper
+
+		JMP	@tl0
+
+@bd0:
+;	The bass drum is channel 6's PAIR and is programmed exactly
+;	like a melodic patch - the only percussion voice that is
+;	really FM, which is where its click comes from.
+		LDA	#%00011111
+		STA	valHrbOpMsk
+
+		LDA	valHrbDOp
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::mod)
+		JSR	_herbieOper
+
+;	$C0, per channel.  High nibble forced for the same reason
+;	herbieProgram forces it.
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::conn)
+		LDA	(ptrBenitoA32 + 2), Y
+		AND	#$0F
+		ORA	#$F0
+		TAX
+
+		LDA	#($C0 + $06)
+		JSR	_herbieWrite
+
+		LDA	#%00011101
+		STA	valHrbOpMsk
+
+		CLC
+		LDA	valHrbDOp
+		ADC	#$03
+		STA	valHrbDOp
+
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::car)
+		JSR	_herbieOper
+
+@tl0:
+;	And $40 last, with the velocity folded into it.  Held back
+;	from the mask above rather than written twice.
+		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::car + 1)
+		LDA	(ptrBenitoA32 + 2), Y
+		JSR	_herbieAtten
+		TAX
+
+		LDA	valHrbDOp
+		CLC
+		ADC	#$40
+		JMP	_herbieWrite
 
 
 ;-----------------------------------------------------------
