@@ -41,6 +41,7 @@ into the middle of it - which is why the ethernet buffers are DMAed to and from
 | `felicity.s` | Patch bank and device map loading, the file name prompt, the CIA timer |
 | `basil.s` | Screen output - `displayPString`, `numConvPRTINT` |
 | `quincy.s` | Clock calibration at boot - see [CLOCKS.md](CLOCKS.md) |
+| `herbie.s` | The OPL2 driver - nine voices, patches, notes and the interpolated bend. `DEF_SYN_OPLTEST` adds rene's O / P / W / , / . keys, which measured the chip's sample rate. See [OPL.md](OPL.md) |
 | `munch.s` | MEGA65 machine setup and audio mixer - `initM65IOFast`, `initState`, `initScreen`, `setCoefficient`, `initAudio` |
 | `bigglesworth.s` | SD card DOS replacement (default) |
 | `minime.s` | D81 DOS replacement, selected by `DEF_RENE_USEMINI 1` |
@@ -50,7 +51,6 @@ into the middle of it - which is why the ethernet buffers are DMAed to and from
 | File | Role |
 |---|---|
 | `rene.s` | BASIC stub, `init`, `main` key loop, SMF parsing, `plyrIRQ`, tempo |
-| `herbie.s` | The OPL2 driver - minimal, behind `DEF_SYN_OPLTEST`, and only rene includes it so far. One channel, one hard coded patch, and the O / P / , / . keys that measured the chip sample rate. See [OPL.md](OPL.md) |
 
 **Delia only** - all documented in [DELIA.md](DELIA.md):
 

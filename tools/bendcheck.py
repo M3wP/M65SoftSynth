@@ -49,7 +49,16 @@ def const(name):
 PBRNGMAX = const('VAL_BEN_PBRNGMAX')
 MODFAC = const('VAL_BEN_MODFAC')
 MODSCL = const('VAL_BEN_MODSCL')
-CLK = const('VAL_BEN_CNTNTSCS')
+#  VAL_BEN_CNTNTSCS was one constant used both as the SID clock and,
+#  reciprocally, as the CIA tick rate - which is self consistent only
+#  when Fsid * Fcia = 10^12.  df79606 split them, and this went on
+#  asking for the old name and CRASHING rather than saying so.
+#
+#  It was broken from that commit until 2026-09-06, which is a long time
+#  for a checker to be silent.  A tool that raises is no worse than one
+#  that lies, but it is no better either: nobody reads a traceback as a
+#  result.
+CLK = const('VAL_BEN_SIDNTSCS')
 
 
 # ---- _benitoCalcSIDFreq, exactly as the asm does it ----

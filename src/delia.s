@@ -152,6 +152,8 @@ bootstrap:
 
 	.include	"sandy.s"
 
+	.include	"herbie.s"
+
 	.include	"nigel.s"
 
 	.include	"mustafa.s"

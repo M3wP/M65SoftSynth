@@ -70,6 +70,53 @@ VAL_HRB_TESTFS		=	66
 VAL_HRB_BLKMAX		=	$07
 
 
+;The five registers an operator has, in the order the patch stores
+;them.
+valHrbOpRg:
+	.byte		$20, $40, $60, $80, $E0
+
+;The operator offsets, as modulator/carrier pairs for each of the
+;nine melodic channels.  They are NOT contiguous - the chip lays its
+;eighteen operators out in three groups of six - and this is the old
+;driver's valBenOpOffsets kept rather than rederived, because it is
+;one of the things that file had certainly right.
+valHrbOpOf:
+	.byte		0, 3, 1, 4, 2, 5
+	.byte		8, 11, 9, 12, 10, 13
+	.byte		16, 19, 17, 20, 18, 21
+
+;The voice being worked on.  One byte of state rather than passing
+;it on the stack - the first attempt did that and the PHX/PLX pairs
+;outnumbered the work.
+valHrbVce:
+	.byte		$00
+
+;The key each voice is sounding, $FF for silent.  Note off matches
+;on it rather than trusting the channel, the same rule the SID side
+;has always used.
+valHrbKey0:
+	.repeat	VAL_BEN_NUMOVCE
+	.byte		$FF
+	.endrepeat
+
+;KEY-ON per voice, $20 or nought.
+valHrbGate0:
+	.repeat	VAL_BEN_NUMOVCE
+	.byte		$00
+	.endrepeat
+
+;$B0 as last written, per voice.  KEY-ON shares that byte with the
+;block and the top of the F-number, and the chip cannot be read
+;back, so a pitch change has nowhere else to learn the gate from.
+;This is valBenChnB0Reg in the old driver and BEN_SCHN_DATA::gate on
+;the SID side - the third time the same idiom has been wanted for
+;the same reason.
+valHrbB0v0:
+	.repeat	VAL_BEN_NUMOVCE
+	.byte		$00
+	.endrepeat
+
+
 ;One octave of F-numbers, G to F sharp, MEASURED.
 ;
 ;A is 587 because that is where the ear put it on hardware on
@@ -310,6 +357,13 @@ herbieInit:
 		CMP	#$B9
 		BNE	@loop0
 
+	.if	DEF_SYN_OPLTEST
+;	THE MEASUREMENT PATCH, and scaffolding rather than part of
+;	bringing the chip up - a driver that left a test sine on
+;	channel 0 would be leaving a bug for somebody to find.  The
+;	first note on any channel programs its own patch over the
+;	top of whatever is there.
+;
 ;	The modulator, operator 1 of channel 0.  SILENCED - TL at
 ;	$3F is maximum attenuation - so that with the additive
 ;	connection below the carrier is heard alone and the output
@@ -366,6 +420,7 @@ herbieInit:
 		LDA	#$C0
 		LDX	#$F1
 		JSR	_herbieWrite
+	.endif
 
 		RTS
 
@@ -602,6 +657,200 @@ herbieOff:
 		LDX	#$00
 		JSR	_herbieWrite
 
+		RTS
+
+
+;-----------------------------------------------------------
+_herbieOper:
+;-----------------------------------------------------------
+;	One operator: five registers, from the patch at offset .Y
+;	onto the operator whose offset is in .A.
+;
+;	Unrolled rather than looped.  The register bases are not a
+;	sequence - $20 $40 $60 $80 then $E0 - so a loop would need a
+;	table and an index, and the index would want a register this
+;	routine has already spent.
+
+		STA	valHrbTmp2
+		STY	valHrbTmp2 + 1
+
+		LDA	#$20
+		JSR	@one
+		LDA	#$40
+		JSR	@one
+		LDA	#$60
+		JSR	@one
+		LDA	#$80
+		JSR	@one
+		LDA	#$E0
+
+@one:
+		CLC
+		ADC	valHrbTmp2
+		PHA
+
+		LDY	valHrbTmp2 + 1
+		INC	valHrbTmp2 + 1
+		LDA	(ptrBenitoA32 + 2), Y
+		TAX
+
+		PLA
+		JMP	_herbieWrite
+
+
+;-----------------------------------------------------------
+herbieProgram:
+;-----------------------------------------------------------
+;	Load the patch at (ptrBenitoA32 + 2) onto the OPL channel in
+;	.X.  Eleven register writes, and .X survives.
+;
+;	The patch stores each operator's five registers TOGETHER,
+;	which is not how an SBI stores them - sbiimport de-interleaves
+;	on the way in, so nothing here ever sees the interleaved form.
+
+		STX	valHrbVce
+
+		TXA
+		ASL
+		TAY
+
+		LDA	valHrbOpOf, Y
+		STA	valHrbTmp
+		LDA	valHrbOpOf + 1, Y
+		STA	valHrbTmp + 1
+
+		LDA	valHrbTmp
+		LDY	#BEN_OPCH_CORE::mod
+		JSR	_herbieOper
+
+		LDA	valHrbTmp + 1
+		LDY	#BEN_OPCH_CORE::car
+		JSR	_herbieOper
+
+;	And $C0, which is per CHANNEL rather than per operator.  The
+;	high nibble is forced on: the core ignores it, an unfixed core
+;	needs it, and a real OPL3 reads it as all four outputs
+;	enabled - so it cannot be wrong and is not made conditional.
+		LDY	#BEN_OPCH_CORE::conn
+		LDA	(ptrBenitoA32 + 2), Y
+		AND	#$0F
+		ORA	#$F0
+		TAX
+
+		LDA	valHrbVce
+		CLC
+		ADC	#$C0
+		JSR	_herbieWrite
+
+		LDX	valHrbVce
+		RTS
+
+
+;-----------------------------------------------------------
+_herbieVPitch:
+;-----------------------------------------------------------
+;	The voice in .X to its pitch registers, gate as it stands.
+;	A silent voice writes nothing.
+
+		STX	valHrbVce
+
+		LDA	valHrbKey0, X
+		CMP	#$FF
+		BEQ	@exit0
+
+		PHA
+		LDA	valHrbGate0, X
+		STA	valHrbGate
+		PLA
+
+		JSR	_herbieFreq
+
+		LDX	valHrbA0
+		LDA	valHrbVce
+		CLC
+		ADC	#$A0
+		JSR	_herbieWrite
+
+		LDX	valHrbVce
+		LDA	valHrbB0
+		STA	valHrbB0v0, X
+
+		TAX
+		LDA	valHrbVce
+		CLC
+		ADC	#$B0
+		JSR	_herbieWrite
+
+@exit0:
+		LDX	valHrbVce
+		RTS
+
+
+;-----------------------------------------------------------
+herbieVoiceOn:
+;-----------------------------------------------------------
+;	Sound valBenBuf0 + 1 on the OPL channel in .X, with the patch
+;	at (ptrBenitoA32 + 2).
+
+		STX	valHrbVce
+
+		JSR	herbieProgram
+
+;	Key off first.  KEY-ON lives in the same register as the
+;	pitch, so without this a second note would slide rather than
+;	retrigger - legato by accident.
+		LDX	valHrbVce
+		JSR	herbieVoiceOff
+
+;	The channel's pitch offset, in 256ths of a semitone.  This is
+;	where bend, vibrato and portamento all arrive - the OPL
+;	inherits all three by reading one array, which is what the
+;	interpolated F-number was for.
+		LDA	valBenCurCh
+		ASL
+		TAY
+		LDA	valBenPBOf0, Y
+		STA	valHrbAdj
+		LDA	valBenPBOf0 + 1, Y
+		STA	valHrbAdj + 1
+
+;	The patch's fixed note, if it has one - $00 means play the key
+;	that arrived, anything else means always play that note.
+		LDY	#BEN_OPCH_CORE::fixed
+		LDA	(ptrBenitoA32 + 2), Y
+		BNE	@key0
+
+		LDA	valBenBuf0 + 1
+
+@key0:
+		LDX	valHrbVce
+		STA	valHrbKey0, X
+
+		LDA	#$20
+		STA	valHrbGate0, X
+
+		JMP	_herbieVPitch
+
+
+;-----------------------------------------------------------
+herbieVoiceOff:
+;-----------------------------------------------------------
+;	Release the OPL channel in .X, which survives.
+
+		STX	valHrbVce
+
+		LDA	#$FF
+		STA	valHrbKey0, X
+		LDA	#$00
+		STA	valHrbGate0, X
+
+		LDX	#$00
+		LDA	valHrbVce
+		CLC
+		ADC	#$B0
+		JSR	_herbieWrite
+
+		LDX	valHrbVce
 		RTS
 
 

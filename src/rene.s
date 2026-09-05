@@ -54,9 +54,7 @@ bootstrap:
 
 	.include	"sandy.s"
 
-	.if	DEF_SYN_OPLTEST
 	.include	"herbie.s"
-	.endif
 
 
 ;===========================================================

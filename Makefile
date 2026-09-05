@@ -51,6 +51,7 @@ SOURCESD = \
 	$(SRCDIR)/austin.s \
 	$(SRCDIR)/felicity.s \
 	$(SRCDIR)/sandy.s \
+	$(SRCDIR)/herbie.s \
 	$(SRCDIR)/nigel.s \
 	$(SRCDIR)/mustafa.s \
 	$(SRCDIR)/foxxy.s \

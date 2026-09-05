@@ -3241,6 +3241,9 @@ _benitoPrgChange:
 		CMP	#VAL_BEN_DEV_DAC
 		BEQ	@tstdacs
 
+		CMP	#VAL_BEN_DEV_OPL
+		BEQ	@tstopls
+
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
@@ -3288,6 +3291,28 @@ _benitoPrgChange:
 		STA	valBenPPtr0 + 1, Y
 
 @exit:
+		RTS
+
+@tstopls:
+		LDY	valBenCurCh
+		LDA	valBenChFlg0, Y
+		AND	#VAL_BEN_CHFLG_PKEY
+		BNE	@exit
+
+		LDA	valBenBuf0 + 1
+		AND	#$1F
+		ASL
+		TAX
+
+		LDA	valBenCurCh
+		ASL
+		TAY
+
+		LDA	idxBenOPc0, X
+		STA	valBenPPtr0, Y
+		LDA	idxBenOPc0 + 1, X
+		STA	valBenPPtr0 + 1, Y
+
 		RTS
 
 
@@ -4274,6 +4299,9 @@ _benitoNoteOn:
 		CMP	#VAL_BEN_DEV_SID
 		LBEQ	@tstvpch
 
+		CMP	#VAL_BEN_DEV_OPL
+		LBEQ	@tstopch
+
 		CMP	#VAL_BEN_DEV_DAC
 		LBNE	@drop0
 
@@ -4587,6 +4615,23 @@ _benitoNoteOn:
 
 @drop0:
 ;	The channel drives nothing at all
+		PLA
+		RTS
+
+@tstopch:
+;	OPL voice, index in .X.  Pushed the way the DAC's is, so a
+;	refused patch lands on @drop and unwinds both it and the
+;	note - following the convention rather than inventing a
+;	third depth for that label to know about.
+		PHX
+
+		LDA	#VAL_BEN_DEV_OPL
+		JSR	_benitoNotePatch
+		LBCS	@drop
+
+		PLX
+		JSR	herbieVoiceOn
+
 		PLA
 		RTS
 
@@ -5008,8 +5053,26 @@ _benitoNoteOff:
 		JSR	_benitoChanDev
 		LBCS	@exit
 
+		BRA	@dev0
+
+@opl:
+;	Match on the KEY, not merely the channel.  The SID side has
+;	always done this and the OPL prior art does too; the DAC is
+;	the odd one out, which is the open question in PLAN.md rather
+;	than something to settle here.
+		LDA	valHrbKey0, X
+		CMP	valBenBuf0 + 1
+		LBNE	@exit
+
+		JMP	herbieVoiceOff
+
+@dev0:
+
 		CMP	#VAL_BEN_DEV_SID
 		LBEQ	@voice
+
+		CMP	#VAL_BEN_DEV_OPL
+		LBEQ	@opl
 
 		CMP	#VAL_BEN_DEV_DAC
 		LBNE	@exit
@@ -6566,9 +6629,22 @@ _benitoChanDev:
 
 @tstdac:
 		CMP	#VAL_BEN_DEV_DAC
-		BNE	@none
+		BNE	@tstopl
 
 		CPX	#VAL_BEN_NUMDVCE
+		BCS	@none
+
+		CLC
+		RTS
+
+@tstopl:
+		CMP	#VAL_BEN_DEV_OPL
+		BNE	@none
+
+;	Nine melodic channels.  Rhythm mode takes 6, 7 and 8 for its
+;	five percussion voices, but that is the BIND's business - a
+;	map naming voice 7 is still naming a voice that exists.
+		CPX	#VAL_BEN_NUMOVCE
 		BCS	@none
 
 		CLC
@@ -6736,6 +6812,9 @@ _benitoNotePatch:
 		BEQ	@none
 
 		LDY	valBenTmp2
+		CPY	#VAL_BEN_DEV_OPL
+		BEQ	@opch
+
 		CPY	#VAL_BEN_DEV_SID
 		BNE	@samp
 
@@ -6759,6 +6838,19 @@ _benitoNotePatch:
 		LDA	idxBenSPc0, Y
 		STA	ptrBenitoA32 + 2
 		LDA	idxBenSPc0 + 1, Y
+		STA	ptrBenitoA32 + 3
+
+		CLC
+		RTS
+
+@opch:
+		AND	#$1F
+		ASL
+		TAY
+
+		LDA	idxBenOPc0, Y
+		STA	ptrBenitoA32 + 2
+		LDA	idxBenOPc0 + 1, Y
 		STA	ptrBenitoA32 + 3
 
 		CLC
