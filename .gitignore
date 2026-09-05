@@ -54,3 +54,17 @@ __pycache__/
 # rule now - the per-title ones above were left inert by the move,
 # and are kept only in case anything is ever moved back out.
 /test/_covers/
+
+# Imported instrument data.  NOT OURS AND NEVER SHIPS.
+#
+# SBI collections are labelled free because nobody checked, not
+# because anybody cleared them - the ones bundled with trackers and
+# VSTs included.  So the rule is stricter than checking a licence:
+# we distribute no patch we did not build, and no SBI at all, since
+# our own format is what the importer exists to produce.
+#
+# Untracked is the guard that cannot be forgotten.  A file that was
+# never committed cannot be swept into a zip by a tired git add -A.
+/test/_sbi/
+*.sbi
+*.bnk

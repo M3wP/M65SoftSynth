@@ -97,6 +97,26 @@ Contributions are welcome but need to be made under terms that allow that
 dual licensing, so please raise it before sending a substantial patch.
 
 
+## No third party instrument data
+
+**This repository distributes no instrument patch that was not authored for
+it, and no AdLib SBI or BNK data at all.**
+
+`tools/sbiimport.py` reads SBI instruments so that the OPL driver can be
+tested against real data. What it reads is not ours, does not ship, and is
+kept out of git by `.gitignore` rather than by anybody remembering.
+
+The rule is deliberately stricter than checking each collection's licence.
+SBI sets that describe themselves as free are usually labelled that way
+because nobody checked rather than because anybody cleared them - the ones
+bundled with trackers and plugins included - and a rule that needs no
+judgement at distribution time cannot have that judgement go wrong.
+
+The same line already covers the copyright music used to drive the synth
+during development: see `EXCLUDE` in `tools/mkdistro.py`, which names
+everything it drops rather than dropping it silently.
+
+
 ## MIT License
 
 Copyright (c) 2026 M3wP

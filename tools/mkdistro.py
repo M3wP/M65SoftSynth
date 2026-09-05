@@ -50,11 +50,20 @@ TESTS = 'Delia Tests.zip'
 #   wrong reason in a comment propagates into the code that trusts it.
 EXCLUDE = {
     '_covers', 'bangkok', 'heyyou', 'robot', 'children',
+    '_sbi',
 }
 
 #   DAW leavings.  Big, uninteresting, and already ignored by git.
 EXCLUDE_DIR = {'Audio Export', 'MixScenes'}
-EXCLUDE_EXT = {'.mp3', '.wav', '.flac', '.lps'}
+EXCLUDE_EXT = {'.mp3', '.wav', '.flac', '.lps',
+               '.sbi', '.bnk'}
+
+#   Imported instrument data is on both lists on purpose.  We
+#   distribute no patch we did not build and no SBI at all - the
+#   collections that call themselves free are labelled that way
+#   because nobody checked.  .gitignore keeps them out of git, which
+#   is the guard that cannot be forgotten; this is the one that names
+#   anything that got in anyway on the way past.
 
 #   The InsDesigner source a tester gets: enough to read and rebuild, not
 #   the build tree.

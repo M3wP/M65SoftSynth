@@ -18,12 +18,21 @@ would - which is what --report is for.
     python tools/sbiimport.py --report patches/
     python tools/sbiimport.py -o bank.m65b patches/*.sbi
 
-LICENSING.  Instrument banks ripped from commercial games are somebody
-else's copyright and the count does not change that - five are as
-unshippable as twelve hundred.  This is a tool for testing against a local
-collection.  Whether anything imported may ship depends on that
-collection's own licence, and nothing here should be taken as saying it
-may.
+NOTHING IMPORTED EVER SHIPS.  Not "check the licence first" - the rule is
+that this project distributes no patch it did not build, and no SBI at all,
+because our own format is what this tool exists to produce and we never
+need theirs on the far side of it.
+
+That is stricter than checking, deliberately.  The collections that call
+themselves free are labelled that way because nobody checked rather than
+because anybody cleared them, the ones bundled with trackers and VSTs
+included, and a rule needing no judgement at distribution time cannot have
+the judgement go wrong.
+
+Put them in test/_sbi/, which .gitignore keeps out of git entirely -
+untracked is the only guard that cannot be forgotten.  mkdistro excludes
+_sbi and the .sbi and .bnk extensions as well, for anything that got
+committed by accident.
 
 THE FORMAT.  An SBI is 52 bytes: a four byte signature, a 32 byte name,
 eleven register bytes, and five extended bytes that are frequently unset
