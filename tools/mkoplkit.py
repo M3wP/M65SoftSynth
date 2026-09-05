@@ -14,8 +14,14 @@ These five have to be authored.
 They are OURS, which is the other half of it: nothing imported ships, so
 the drums that eventually do ship have to start here anyway.
 
-    python tools/mkoplkit.py -o test/oplkit.m65b
-    python tools/mkoplkit.py -o bank.m65b --sbi test/_sbi --melodic 6
+    python tools/mkoplkit.py -o test/_opl/fm1.m65b --mid test/_opl/fm1.mma
+    python tools/mkoplkit.py -o test/_opl/b.m65b --sbi test/_sbi --melodic 6
+
+Output belongs in test/_opl, which .gitignore covers.  Not because the kit
+is not ours - it is, and it is the only OPL material that could ever ship -
+but because a bank DERIVED from imported SBI is not an .sbi file and the
+rule that excludes those does not catch it.  Anything here worth keeping
+gets moved out deliberately.
 
 WHAT RHYTHM MODE ACTUALLY GIVES YOU.  Six melodic channels AND five
 percussion voices at once, all five drivable from one MIDI channel through
@@ -201,13 +207,20 @@ def song(patch, poly):
 def playable(bank, patch, poly):
     """MThd, MTrk, the bank, and a map pointing channel 0 at the OPL."""
     trk = song(patch, poly)
-    out = chunk(b'MThd', struct.pack('>HHH', 0, 1, 96))
-    out += chunk(b'MTrk', trk)
-    out += chunk(b'M65B', bank)
-
     chan = default_map()
     chan[0] = [DEV_OPL, (FLG_POLY if poly else 0) | 0]
+
+    #  M65D BEFORE M65B, which is the order every working fixture uses
+    #  and is not cosmetic: the patch loader reads records until a read
+    #  FAILS, so anything after the bank is read as another record.  Put
+    #  the map last and its chunk tag becomes a descriptor claiming a
+    #  vast size, the read runs off the end of the file, and the load
+    #  dies at the very end having already stored every patch correctly.
+    #  Which is exactly what it did - error 272, with the bank in memory.
+    out = chunk(b'MThd', struct.pack('>HHH', 0, 1, 96))
+    out += chunk(b'MTrk', trk)
     out += devmap_chunk(chan)
+    out += chunk(b'M65B', bank)
     return out
 
 
