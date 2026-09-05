@@ -25,6 +25,10 @@ HALF = PPQN * 2
 
 
 def vlq(n):
+    #	A negative delta is always a fixture bug - a controller placed
+    #	before tick zero, usually.  It used to HANG rather than fail:
+    #	shifting a negative right in Python never reaches zero.
+    assert n >= 0, 'negative delta %d - an event before tick zero?' % n
     out = bytes([n & 0x7F])
     n >>= 7
     while n:
@@ -567,6 +571,66 @@ def env1():
     return s
 
 
+def port1():
+    """CC 5 and CC 65, portamento, on a SID channel and a sample channel.
+
+    A glide is a third pitch offset alongside the bend and the vibrato,
+    and it is TRIGGERED by legato - glide when the note continues, jump
+    when it does not.  So every part here overlaps its notes except the
+    one that exists to show what happens when you do not.
+
+        ch 0   SID0 voice 0, a sustained saw
+        ch 9   DAC voice 0, the looping trumpet
+
+    An octave each way, because a glide you have to strain for is not a
+    glide you can tell is wrong.  Each device gets four parts:
+
+        0   legato on, portamento OFF.  The reference - the pitch
+            JUMPS an octave and back, with no re-attack.
+        1   CC 65 on, CC 5 = 40.  About half a second an octave.
+        2   CC 5 = 72.  About two and a half seconds an octave, so the
+            glide is still travelling for most of the note.
+        3   portamento still on, but the notes no longer OVERLAP.
+            Nothing should glide: each note attacks on its own pitch.
+            That is the trigger rule, and it is the part that fails if
+            the glide is seated from anything other than legato.
+
+    Then CC 121, which puts both switches back.
+    """
+    s = Score()
+    s.tempo(120)
+
+    s.prog(0, 0, 0)
+    s.prog(0, 9, 0)
+
+    LONG = BAR + BEAT
+
+    for half, ch in enumerate((0, 9)):
+        base = BAR + half * BAR * 16
+
+        for part in range(4):
+            t = base + part * BAR * 4
+
+            s.cc(t - BEAT, ch, 121, 0)
+            s.cc(t - BEAT + 1, ch, 68, 127)
+
+            if part:
+                s.cc(t - BEAT + 2, ch, 65, 127)
+                s.cc(t - BEAT + 3, ch, 5, (0, 40, 72, 40)[part])
+
+            if part == 3:
+                #	No overlap, so no legato, so no glide
+                for i, k in enumerate((48, 60, 48)):
+                    s.note(t + i * BAR, ch, k, BEAT, 110)
+            else:
+                for i, k in enumerate((48, 60, 48)):
+                    s.note(t + i * BAR, ch, k, LONG, 110)
+
+        s.cc(base + BAR * 16 - BEAT, ch, 121, 0)
+
+    return s
+
+
 def leg1():
     """CC 68, legato, on a SID channel and a sample channel.
 
@@ -816,7 +880,7 @@ def svol1():
 TESTS = {'ring1': ring1, 'sync1': sync1, 'sync2': sync2, 'demo1': demo1,
          'wave1': wave1, 'pulse1': pulse1, 'tempo1': tempo1,
          'env1': env1, 'svol1': svol1, 'denv1': denv1,
-         'leg1': leg1}
+         'leg1': leg1, 'port1': port1}
 
 
 def main():

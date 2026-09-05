@@ -39,11 +39,11 @@ last two reorderings had to be applied eight times.
    and that is fixed too: **Rene's modulation clock was the MIDI tick**, so
    every envelope time scaled with the tempo. It runs at a true 250Hz now,
    measured. See `STRUCTURE.md`, "The clock under it".
-4. **The remaining controllers.** ~~Legato~~ is DONE on both devices, with
-   `test/leg1` - which means portamento's trigger rule is now defined rather
-   than guessed. Portamento next, then loop suppression. Suppression needs
-   nothing from the expansion below: with no expansion a suppressed loop plays
-   once and reaches its tail, which is the answer it should give anyway.
+4. **The remaining controllers.** ~~Legato~~ and ~~portamento~~ are DONE on
+   both devices, with `test/leg1` and `test/port1`. **Loop suppression, CC 80,
+   is all that is left** - and it needs nothing from the expansion below: with
+   no expansion a suppressed loop plays once and reaches its tail, which is the
+   answer it should give anyway.
 5. **Rene's build knobs**, then the loaders, then the panels.
 6. **Loop expansion**, whenever. It is an optimisation and nothing waits on
    it - only on the record field being reserved for it.
@@ -322,21 +322,30 @@ alongside bend and vibrato, and composes with them the same way - they all
 reduce to a pitch offset in 256ths of a semitone applied before the rate is
 rebuilt.
 
-- **CC 5 is a STEP SIZE, not a time.** Tempo locked, tracker style: the glide
-  lasts however long that takes at the current tempo.
-- **CC 65** is the on/off switch.
+**Built as a TIME, not the tempo locked step size sketched above**, and the
+reason is the clock. That sketch was written while Rene stepped modulation once
+per MIDI tick, so tempo locking was what came free. A fixed 250Hz clock in both
+programs turned that around: a rate in real time is now the thing that costs
+nothing, and a glide that changed length when the tempo changed would be the
+surprise. CC 5 indexes the same geometric table the envelope uses - 4ms to two
+seconds - for one semitone rather than the whole gain range. CC 65 is the
+switch. Entry 0 crosses a semitone in one tick, so portamento on with a time of
+zero is a jump, which is what CC 5 of zero has to mean.
 
-That reading is **provisional** and to be revisited on beta feedback rather
-than on argument. It is which counter a step hangs off, so it is not hard to
-change.
+The glide is per voice and runs from `old - new` toward **zero**, so the pitch
+on the tick a legato note arrives is still exactly the note that was sounding.
+Three bytes: a fraction below the 256th, then the signed 16-bit offset the pitch
+routines already take. The fraction is not decoration - at 250Hz a two second
+glide moves half a 256th a tick, and with nowhere to keep that half the slowest
+four table entries would all round to one and collapse into each other.
 
-Being tempo locked makes it the cheapest of the effects: no time to work out,
-no accumulator, no fixed clock and no division. It steps once per table tick.
+Measured on hardware: CC 5 = 40 is 39ms a semitone, so an octave should take
+468ms. `valBenVPrH0` read `F4 F7 F9 FC FE 00` over 460ms, and `0B ... 00` over
+470ms coming back the other way.
 
-**Why it comes second.** Portamento is conventionally *triggered* by legato
-playing - that is what MIDI mono mode does. With legato built, portamento's
-rule is already defined: glide when the note is legato, jump when it is not.
-Built first, that rule is a guess to be revisited.
+**Legato was built first for the trigger rule**, and that paid off exactly as
+expected: glide when the note continues, jump when it does not, with no new
+decision to make.
 
 ### Loop suppression, CC 80
 

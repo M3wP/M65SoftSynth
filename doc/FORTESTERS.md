@@ -159,6 +159,8 @@ channel numbers.
 | 10 | pan — **sample channels only**, SID panning is not built yet |
 | 11 | expression |
 | 64 | sustain pedal |
+| 5 | portamento time — higher is slower, 0 is a jump |
+| 65 | portamento on/off |
 | 68 | legato — a note on for a channel that is already sounding changes its **pitch** instead of retriggering |
 | 70 | filter mode and routing: 0 off, 1 low, 2 band, 4 high, 5 notch |
 | 71 | filter resonance |
@@ -172,6 +174,12 @@ channel numbers.
 
 Pitch bend works. Velocity scales the patch's sustain *down*, so write a patch as
 it should sound at full velocity.
+
+**Portamento is triggered by legato**, which is the usual MIDI mono-mode rule:
+the note glides when it *continues* a sounding one, and jumps when it does not.
+So CC 65 on its own does nothing until the notes overlap. CC 5 is a time per
+semitone, from 4ms at 0 to two seconds at 127, so an octave at CC 5 = 40 takes
+about half a second whatever the tempo is.
 
 **Legato is also the arpeggio.** Turn CC 68 on and send note ons faster than the
 notes are long, and the voice never re-gates - it just steps through the pitches.

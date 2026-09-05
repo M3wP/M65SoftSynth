@@ -844,6 +844,38 @@ valBenPedal0:
 	.byte		$00
 	.endrepeat
 
+;Portamento, CC 65 on and off and CC 5 the time, per MIDI channel.
+;
+;The time is already scaled to the step table's sixteen entries, so a
+;note on is a compare and a store.  Zero is the top entry, which
+;crosses a whole semitone in one tick - so portamento ON with a time
+;of zero is a jump, which is what it should be.
+flgBenPort0:
+	.repeat	VAL_BEN_NUMMCHN
+	.byte		$00
+	.endrepeat
+
+valBenPTim0:
+	.repeat	VAL_BEN_NUMMCHN
+	.byte		$00
+	.endrepeat
+
+;Set while any voice is still gliding.  Latched rather than counted:
+;benitoModulate clears it and every voice that steps and has not
+;arrived puts it back, so the walk stops costing anything on the tick
+;after the last glide lands.
+flgBenPrt:
+	.byte		$00
+
+;What flgBenPrt said when this tick started, since the tick clears it.
+valBenPrtWk:
+	.byte		$00
+
+;The key a legato note is gliding FROM, held across _benitoDACKeep -
+;which is what overwrites it.
+valBenPrtK:
+	.byte		$00
+
 ;Legato footswitch, CC 68, per MIDI channel.  Zero off, $FF on.
 ;
 ;A note on for a channel that is ALREADY sounding changes the pitch
@@ -1182,6 +1214,32 @@ valBenVChn0:
 	.byte		$FF
 	.endrepeat
 
+;The portamento offset each voice is carrying, in 256ths of a
+;semitone with a fraction below that - so [F, L, H] is a signed 24
+;bit number and the pitch routines take the top two bytes of it.
+;
+;It runs from old - new toward ZERO, which is why the pitch heard on
+;the tick a legato note arrives is still the note that was already
+;sounding.  The fraction is not decoration: at 250Hz a two second
+;glide moves half a 256th a tick, and without somewhere to keep that
+;half the slowest four entries would all round to one and collapse
+;into each other.
+	.export	valBenVPrH0
+valBenVPrF0:
+	.res	VAL_BEN_NUMSVCE, $00
+valBenVPrL0:
+	.res	VAL_BEN_NUMSVCE, $00
+valBenVPrH0:
+	.res	VAL_BEN_NUMSVCE, $00
+
+	.export	valBenDPrH0
+valBenDPrF0:
+	.res	VAL_BEN_NUMDVCE, $00
+valBenDPrL0:
+	.res	VAL_BEN_NUMDVCE, $00
+valBenDPrH0:
+	.res	VAL_BEN_NUMDVCE, $00
+
 	.export	valBenVKey0
 valBenVKey0:
 	.repeat	VAL_BEN_NUMSVCE
@@ -1368,6 +1426,23 @@ flgBenEnv:
 ;
 ;Entry 0 crosses the range in a single tick, so a channel told zero
 ;behaves exactly as one never told at all.
+;How far a glide moves in one modulation tick, in 65536ths of a
+;semitone.  Indexed by CC 5 scaled to four bits, and the times are
+;the same geometric series the envelope uses - for one SEMITONE
+;rather than the whole gain range:
+;
+;	 0	   4ms	 4	  26ms	 8	 126ms	12	 613ms
+;	 1	   8ms	 5	  39ms	 9	 188ms	13	 909ms
+;	 2	  12ms	 6	  57ms	10	 279ms	14	1355ms
+;	 3	  18ms	 7	  85ms	11	 413ms	15	2001ms
+;
+;Entry 0 crosses a whole semitone in a single tick, so portamento
+;switched ON with a time of zero is a jump - which is what CC 5 of
+;zero has to mean.
+valBenPSt0:
+	.word	$FFFF, $8000, $5555, $38E3, $2762, $1A41, $11F7, $0C0C
+	.word	$0820, $0572, $03AB, $027B, $01AC, $0120, $00C1, $0083
+
 valBenESt0:
 	.word	$7F00, $3F80, $2ACE, $1CDB, $1373, $0D1D, $08D7, $05F5
 	.word	$0404, $02B5, $01D3, $013B, $00D4, $008F, $0060, $0041
@@ -1675,9 +1750,25 @@ benitoModulate:
 
 		JSR	_benitoStepLFO
 
+;	Portamento is latched and re-raised: cleared here, and every
+;	voice that steps without arriving puts it back.  So the walk
+;	stops costing anything on the tick after the last glide lands,
+;	without anybody having to count how many are running.
+		LDA	flgBenPrt
+		BEQ	@prt0
+
+		LDA	#$00
+		STA	flgBenPrt
+
+		LDA	#$FF
+
+@prt0:
+		STA	valBenPrtWk
+
 ;	The wheel gates the SID walk only.  It used to gate both, which
 ;	was right while the rate was the only thing a tick moved.
 		LDA	flgBenMod
+		ORA	valBenPrtWk
 		BEQ	@dac
 
 		LDX	#$00
@@ -1685,6 +1776,11 @@ benitoModulate:
 		LDA	valBenVKey0, X
 		CMP	#$FF
 		BEQ	@next0
+
+;	The glide first, because it moves the BASE the vibrato then
+;	swings around.  Both write the frequency; the vibrato writing
+;	second is what makes it the outer one.
+		JSR	_benitoVPrtStep
 
 		JSR	_benitoApplyVib
 
@@ -1698,11 +1794,13 @@ benitoModulate:
 ;	channel, so one voice to a channel and no map to walk - and
 ;	an idle voice says so in its base note.
 ;
-;	Two independent reasons to walk them: a wheel that swings the
-;	RATE, and an envelope that moves the LEVEL.  A synth doing
-;	neither pays one load, one ORA and a branch.
+;	Three independent reasons to walk them now: a wheel that swings
+;	the RATE, an envelope that moves the LEVEL, and a glide that
+;	moves the rate for a different reason.  A synth doing none of
+;	them pays two loads, two ORAs and a branch.
 		LDA	flgBenEnv
 		ORA	flgBenMod
+		ORA	valBenPrtWk
 		BEQ	@exit
 
 		LDX	#$00
@@ -1712,6 +1810,10 @@ benitoModulate:
 		BEQ	@next1
 
 		JSR	_benitoDACEnvStep
+
+;	A glide rebuilds the rate itself when it moves, because the
+;	wheel below may not be there to do it.
+		JSR	_benitoDPrtStep
 
 ;	The rate only wants rebuilding when something is swinging it.
 ;	An envelope has already written the level and left the pitch
@@ -2429,6 +2531,12 @@ _benitoCCChange:
 		CMP	#$44
 		LBEQ	@legato
 
+		CMP	#$05
+		LBEQ	@porttim
+
+		CMP	#$41
+		LBEQ	@portsw
+
 ;	The envelope controllers are device independent, because the
 ;	CHANNEL STATE is - both devices read the same byte and only the
 ;	application differs.  A SID seats it into $D405/$D406 at note
@@ -2667,6 +2775,45 @@ _benitoCCChange:
 
 		RTS
 
+@portsw:
+;	CC 65, Portamento On/Off.  A switch, so 64 and up, like the two
+;	pedals above it.
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+
+		LDA	valBenBuf0 + 2
+		CMP	#$40
+
+		LDA	#$00
+		BCC	@portof
+
+		LDA	#$FF
+
+@portof:
+		STA	flgBenPort0, X
+
+		RTS
+
+@porttim:
+;	CC 5, Portamento Time.  Scaled to the step table's four bits
+;	here, so a note on is a compare and a store - the same trade the
+;	envelope controllers make.
+;
+;	Higher is SLOWER, which is the spec's sense and also the way the
+;	table runs: entry 0 crosses a semitone in one tick.
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+
+		LDA	valBenBuf0 + 2
+		LSR
+		LSR
+		LSR
+		STA	valBenPTim0, X
+
+		RTS
+
 @allsnd:
 ;	CC 120, All Sound Off - stop dead, no release
 		LDA	#$FF
@@ -2711,7 +2858,7 @@ _benitoCCChange:
 		BEQ	@exsid
 
 		CMP	#VAL_BEN_DEV_DAC
-		BNE	@exit2
+		LBNE	@exit2
 
 ;	A sample channel's level is a multiply that is recomputed
 ;	whenever anything moves it, so expression can LIFT as well
@@ -2738,7 +2885,7 @@ _benitoCCChange:
 		LDX	#$FF
 @exloop:
 		JSR	_benitoNextVoice
-		BCS	@exit2
+		LBCS	@exit2
 
 		LDA	valBenVKey0, X
 		CMP	#$FF
@@ -3676,6 +3823,18 @@ _benitoDACRate:
 		LDA	valBenPBOf0 + 1, Y
 		STA	valBenTmp1 + 1
 
+;	The glide, which the comment below has been promising since the
+;	vibrato went in.  A non zero one also takes the @off0 fast path
+;	out of play by itself, which is exactly right - there IS
+;	something standing on the channel now.
+		CLC
+		LDA	valBenTmp1
+		ADC	valBenDPrL0, X
+		STA	valBenTmp1
+		LDA	valBenTmp1 + 1
+		ADC	valBenDPrH0, X
+		STA	valBenTmp1 + 1
+
 ;	The vibrato rides on top of the bend.  Both are offsets in
 ;	256ths of a semitone, so they add, and one call then carries
 ;	whatever combination happens to be standing - which is the
@@ -3954,6 +4113,43 @@ _benitoNoteOn:
 		CMP	#$FF
 		BEQ	@dacn0
 
+;	Portamento, seated from old - new BEFORE _benitoDACKeep below
+;	overwrites the old key.  Kept in its own byte rather than a
+;	scratch one, because _benitoCalcSmpRate has already left its
+;	answer in valBenTmp3 and DACKeep is about to read it.
+		STA	valBenPrtK
+
+		LDA	valBenBuf0
+		AND	#$0F
+		TAY
+
+		LDA	flgBenPort0, Y
+		BEQ	@dacp0
+
+		SEC
+		LDA	valBenPrtK
+		SBC	valBenBuf0 + 1
+
+		LDY	valBenCurDV
+		STA	valBenDPrH0, Y
+
+		LDA	#$00
+		STA	valBenDPrF0, Y
+		STA	valBenDPrL0, Y
+
+		LDA	#$FF
+		STA	flgBenPrt
+
+		BRA	@dacp1
+
+@dacp0:
+		LDY	valBenCurDV
+		LDA	#$00
+		STA	valBenDPrF0, Y
+		STA	valBenDPrL0, Y
+		STA	valBenDPrH0, Y
+
+@dacp1:
 		JSR	_benitoDACKeep
 
 		LDX	valBenCurDV
@@ -3967,6 +4163,13 @@ _benitoNoteOn:
 		RTS
 
 @dacn0:
+;	Not a continuation, so this note starts ON its own pitch.
+		LDY	valBenCurDV
+		LDA	#$00
+		STA	valBenDPrF0, Y
+		STA	valBenDPrL0, Y
+		STA	valBenDPrH0, Y
+
 ;	Keep what a live rate will be rebuilt from, before anything
 ;	below has a chance to reuse valBenTmp3.
 		JSR	_benitoDACKeep
@@ -4192,10 +4395,48 @@ _benitoNoteOn:
 		TYA
 		TAX
 
-;	The new key, then the frequency rebuilt from it through the
-;	same routine the bend uses - so a glide arriving later
-;	composes with the wheel exactly as everything else does.
 		PLA
+		STA	valBenPrtK
+
+;	Portamento.  The voice does not arrive at the new key, it takes
+;	a glide offset of old - new and walks that to zero - so the
+;	pitch on THIS tick is still exactly the note that was already
+;	sounding, and the movement starts from there.
+;
+;	Whole semitones only, in the high byte, because a key
+;	difference is whole semitones by definition.
+		LDA	valBenBuf0
+		AND	#$0F
+		TAY
+
+		LDA	flgBenPort0, Y
+		BEQ	@legs3
+
+		SEC
+		LDA	valBenVKey0, X
+		SBC	valBenPrtK
+		STA	valBenVPrH0, X
+
+		LDA	#$00
+		STA	valBenVPrF0, X
+		STA	valBenVPrL0, X
+
+		LDA	#$FF
+		STA	flgBenPrt
+
+		BRA	@legs4
+
+@legs3:
+		LDA	#$00
+		STA	valBenVPrF0, X
+		STA	valBenVPrL0, X
+		STA	valBenVPrH0, X
+
+@legs4:
+;	The new key, then the frequency rebuilt from it through the
+;	same routine the bend uses - so the glide, the wheel and the
+;	bend all compose without any of them knowing about the others.
+		LDA	valBenPrtK
 		STA	valBenVKey0, X
 
 		JSR	_benitoCalcBFrq
@@ -4250,6 +4491,15 @@ _benitoNoteOn:
 
 		LDA	recBenSIDG + BEN_SIDC_GHOST::key
 		STA	valBenVKey0, X
+
+;	A note that is not a continuation starts ON its own pitch.
+;	That is portamento's trigger rule, and it is legato's rule
+;	read twice - glide when the note continues, jump when it does
+;	not.
+		LDA	#$00
+		STA	valBenVPrF0, X
+		STA	valBenVPrL0, X
+		STA	valBenVPrH0, X
 
 		LDA	valBenPP128
 		STA	valBenVCrpL0, X
@@ -4877,11 +5127,16 @@ _benitoResetCtrl:
 		STA	valBenDcy0, X
 		STA	valBenRel0, X
 
-;	Legato off.  It is a pedal in all but name and the spec resets
-;	the pedals - which is also what makes a sequencer that left it
-;	down something a tester can recover from.
+;	Legato off, and portamento with it.  They are pedals in all but
+;	name and the spec resets the pedals - which is also what makes a
+;	sequencer that left one down something a tester can recover
+;	from.  The glide TIME goes back to zero as well, so a channel
+;	that is switched on again later starts from a jump rather than
+;	from whatever was standing.
 		LDA	#$00
 		STA	flgBenLeg0, X
+		STA	flgBenPort0, X
+		STA	valBenPTim0, X
 
 		JSR	_benitoPedalUp
 
@@ -6691,6 +6946,17 @@ _benitoCalcBFrq:
 		LDA	valBenPBOf0 + 1, Y
 		STA	valBenTmp2
 
+;	And the glide rides on the bend.  Both are offsets in 256ths of
+;	a semitone, so they add - which is the entire reason the bend
+;	was put in these units.
+		CLC
+		LDA	valBenTmp1
+		ADC	valBenVPrL0, X
+		STA	valBenTmp1
+		LDA	valBenTmp2
+		ADC	valBenVPrH0, X
+		STA	valBenTmp2
+
 ;	Sign extend the whole semitones before adding them to the key
 		LDA	#$00
 		BIT	valBenTmp2
@@ -6792,6 +7058,176 @@ _benitoCalcBFrq:
 		STA	valBenVBfqL0, X
 		LDA	valBenTmp3 + 1
 		STA	valBenVBfqH0, X
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoPrtStep:
+;-----------------------------------------------------------
+;	Walk one glide toward zero by the step standing on channel .Y.
+;
+;	The offset is the signed 24 bit [valBenTmp0, +1, +2], and comes
+;	back there.  Carry set means it MOVED, so the caller has a pitch
+;	to rebuild; carry clear means there was nothing to do, which is
+;	the common case and costs three loads and a branch.
+;
+;	.X and .Y survive.  valBenTmp3 does not.
+
+		LDA	valBenTmp0
+		ORA	valBenTmp0 + 1
+		ORA	valBenTmp0 + 2
+		BEQ	@none
+
+		PHY
+
+		LDA	valBenPTim0, Y
+		ASL
+		TAY
+
+		LDA	valBenPSt0, Y
+		STA	valBenTmp3
+		LDA	valBenPSt0 + 1, Y
+		STA	valBenTmp3 + 1
+
+		PLY
+
+;	Which way, from the sign of the whole part
+		LDA	valBenTmp0 + 2
+		BMI	@up
+
+;	Positive: the note is gliding DOWN to its target, so the offset
+;	shrinks.  If it crosses zero it has arrived, and arriving early
+;	is the only sane place to stop.
+		SEC
+		LDA	valBenTmp0
+		SBC	valBenTmp3
+		STA	valBenTmp0
+		LDA	valBenTmp0 + 1
+		SBC	valBenTmp3 + 1
+		STA	valBenTmp0 + 1
+		LDA	valBenTmp0 + 2
+		SBC	#$00
+		STA	valBenTmp0 + 2
+
+		BPL	@moved
+
+		BRA	@land
+
+@up:
+;	Negative: gliding UP, so the offset grows toward zero.
+		CLC
+		LDA	valBenTmp0
+		ADC	valBenTmp3
+		STA	valBenTmp0
+		LDA	valBenTmp0 + 1
+		ADC	valBenTmp3 + 1
+		STA	valBenTmp0 + 1
+		LDA	valBenTmp0 + 2
+		ADC	#$00
+		STA	valBenTmp0 + 2
+
+		BMI	@moved
+
+@land:
+;	Arrived.  Zeroed rather than left at whatever it overshot to,
+;	so the note ends up exactly on its key and not near it.
+		LDA	#$00
+		STA	valBenTmp0
+		STA	valBenTmp0 + 1
+		STA	valBenTmp0 + 2
+
+		SEC
+		RTS
+
+@moved:
+;	Still travelling, so the walk is wanted again next tick
+		LDA	#$FF
+		STA	flgBenPrt
+
+		SEC
+		RTS
+
+@none:
+		CLC
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoVPrtStep:
+;-----------------------------------------------------------
+;	Step SID voice .X's glide and rebuild its frequency if it moved.
+;
+;	The write happens HERE rather than being left to the vibrato,
+;	because _benitoApplyVib returns without writing anything when the
+;	channel has no depth - which is the usual case for a glide.
+;
+;	.X survives.
+
+		LDY	valBenVChn0, X
+		CPY	#VAL_BEN_NUMMCHN
+		BCS	@exit
+
+		LDA	valBenVPrF0, X
+		STA	valBenTmp0
+		LDA	valBenVPrL0, X
+		STA	valBenTmp0 + 1
+		LDA	valBenVPrH0, X
+		STA	valBenTmp0 + 2
+
+		JSR	_benitoPrtStep
+		BCC	@exit
+
+		LDA	valBenTmp0
+		STA	valBenVPrF0, X
+		LDA	valBenTmp0 + 1
+		STA	valBenVPrL0, X
+		LDA	valBenTmp0 + 2
+		STA	valBenVPrH0, X
+
+		JSR	_benitoCalcBFrq
+
+		LDA	valBenVBfqL0, X
+		STA	valBenTmp3
+		LDA	valBenVBfqH0, X
+		STA	valBenTmp3 + 1
+
+		JMP	_benitoWrSIDFrq
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoDPrtStep:
+;-----------------------------------------------------------
+;	Step sample voice .X's glide and rebuild its rate if it moved.
+;
+;	.X survives.
+
+		LDY	valBenDChn0, X
+		CPY	#VAL_BEN_NUMMCHN
+		BCS	@exit
+
+		LDA	valBenDPrF0, X
+		STA	valBenTmp0
+		LDA	valBenDPrL0, X
+		STA	valBenTmp0 + 1
+		LDA	valBenDPrH0, X
+		STA	valBenTmp0 + 2
+
+		JSR	_benitoPrtStep
+		BCC	@exit
+
+		LDA	valBenTmp0
+		STA	valBenDPrF0, X
+		LDA	valBenTmp0 + 1
+		STA	valBenDPrL0, X
+		LDA	valBenTmp0 + 2
+		STA	valBenDPrH0, X
+
+		JMP	_benitoDACRate
 
 @exit:
 		RTS
