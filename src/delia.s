@@ -1526,6 +1526,11 @@ deliaIRQ:
 		AND	#$02
 		LBEQ	@out0
 
+;	The tick proper.  After the CIA test and not before it - the
+;	audio DMA shares this line, and a sandyIRQ that fires without
+;	the CIA is not a tick and should not be painted as one.
+	__SYN_RASTER	VAL_SYN_RASTTICK
+
 ;	The carry chain needs a label of its OWN.  These used to
 ;	branch to @pulse0, which is past the drain below - so the
 ;	drain ran only when the low byte wrapped, once every two
@@ -1561,6 +1566,8 @@ deliaIRQ:
 ;	Anything the network has parsed since the last tick, up to a
 ;	burst.  This is the only place benitoEvent is ever called, so
 ;	it cannot collide with the pulse below it.
+	__SYN_RASTER	VAL_SYN_RASTMIDI
+
 		LDX	#VAL_DEL_MBURST
 
 @midi0:
@@ -1591,6 +1598,8 @@ deliaIRQ:
 		BNE	@midi0
 
 @pulse0:
+	__SYN_RASTER	VAL_SYN_RASTTICK
+
 ;	The synth's own step.  Benito walks twelve voices here, so
 ;	it runs at a 128th note rather than every tick.
 ;	One millisecond off the countdown.  The borrow out of the top is
@@ -1651,6 +1660,16 @@ deliaIRQ:
 		BMI	@wait0
 
 @out0:
+;	Black between interrupts.  The width of the black is the
+;	headroom, and it is the only number on this border that
+;	actually matters - everything else is where the rest went.
+;
+;	Here rather than at the end of the tick, so that the audio
+;	DMA's own interrupt - which shares this line and jumps
+;	straight here - also leaves the border saying "not in a
+;	tick" rather than whatever sandy last painted.
+	__SYN_RASTER	VAL_SYN_RASTIDLE
+
 		PLZ
 		PLY
 		PLX

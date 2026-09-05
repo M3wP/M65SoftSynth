@@ -83,14 +83,35 @@ ADDR_SCREEN			=	$E000
 ;Development scaffolding, for BOTH programs, and off in anything
 ;anybody else runs.
 ;
-;RASTDBG paints the border to say where the time is going: black
-;between interrupts, white while the tick works, light blue inside
-;handleEvent, RED and sticky from the first late tick, and light
-;green while a deferred sample transfer runs.  It earned its place -
-;the late ticks were found by watching red and the cost of fixing
-;them was confirmed by watching green move out of the interrupt -
-;but the green lives in sandy, and sandy is SHARED, so Delia painted
-;it too and nobody had asked it to.
+;RASTDBG paints the border to say where the time is going:
+;
+;	black		between interrupts - the machine is idle
+;	white		the tick, general
+;	light blue	processing MIDI messages, in handleEvent
+;	CYAN		SID - the wave and pulse tables, and its
+;			modulation walk
+;	GREEN		DAC - its modulation walk
+;	light green	DAC - a deferred sample transfer, in sandy
+;	YELLOW		OPL - its modulation walk
+;	RED		LATE, and sticky from the first time
+;
+;The OPL is yellow rather than orange because orange sits beside red
+;on this palette, and red is the one colour here that has to be
+;unmistakable at a glance.  A phase colour that can be confused with
+;the alarm is a phase colour in the wrong place.
+;
+;The three device colours are the reason this was reworked.  The
+;border could already say where the time went in the large; what it
+;could not say is which DEVICE was spending it, and that became the
+;question the moment the modulation walk grew a third loop over nine
+;OPL voices with nobody able to see what it cost.
+;
+;It earned its place before that - the late ticks were found by
+;watching red and the cost of fixing them was confirmed by watching
+;green move out of the interrupt - but the green lives in sandy, and
+;sandy is SHARED, so Delia painted it too and nobody had asked it to.
+;The same is now true of benito, which is why every marker in there
+;is behind the flag as well.
 ;
 ;BEATS prints the beat, top right, so a tester asked to listen at a
 ;particular moment has somewhere musical to be.  Separate because it
@@ -105,7 +126,7 @@ ADDR_SCREEN			=	$E000
 ;machine, and it runs in the main loop rather than the tick.  They
 ;are off because scaffolding does not ship, not because they cost
 ;anything.
-	.define		DEF_SYN_RASTDBG		0
+	.define		DEF_SYN_RASTDBG		1
 	.define		DEF_SYN_BEATS		0
 
 ;Quincy measures the OPL's sample rate as well as the CIA and the
@@ -233,6 +254,33 @@ VAL_REN_SONGEND		=	$00060000
 ;It is also the one of these that wants to become a build knob,
 ;and this is where the knobs will be.
 SIZ_SND_CHUNK		=	$1000
+
+
+	.macro	__SYN_RASTER	col
+;	Paint the border, if anybody is watching.
+;
+;	CLOBBERS .A AND THE FLAGS, deliberately - it is two
+;	instructions and four cycles, and making it safe everywhere
+;	would cost a PHA/PLA pair on a debug facility.  So it goes at
+;	the TOP of a phase, where both are dead, and having one name
+;	for it is what makes that rule reviewable in one place.
+	.if	DEF_SYN_RASTDBG
+		LDA	#col
+		STA	$D020
+	.endif
+	.endmacro
+
+;The border colours.  See the RASTDBG note above for what each one
+;means; they are named here so a marker reads as the DEVICE it is
+;timing rather than as a number.
+VAL_SYN_RASTIDLE	=	$00
+VAL_SYN_RASTTICK	=	$01
+VAL_SYN_RASTLATE	=	$02
+VAL_SYN_RASTSID	=	$03
+VAL_SYN_RASTDAC	=	$05
+VAL_SYN_RASTOPL	=	$07
+VAL_SYN_RASTMIDI	=	$0E
+VAL_SYN_RASTXFER	=	$0D
 
 
 	.macro	.defPStr Arg

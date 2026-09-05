@@ -1719,6 +1719,9 @@ benitoEvent:
 ;-----------------------------------------------------------
 benitoPulse:
 ;-----------------------------------------------------------
+;	SID from here: the wave and pulse tables are its alone.
+	__SYN_RASTER	VAL_SYN_RASTSID
+
 ;	The LFO used to step at the top of this and the vibrato used
 ;	to be applied inside the loop below.  Both now live in
 ;	benitoModulate, which each program calls from the clock that
@@ -1876,6 +1879,8 @@ benitoModulate:
 
 ;	The wheel gates the SID walk only.  It used to gate both, which
 ;	was right while the rate was the only thing a tick moved.
+	__SYN_RASTER	VAL_SYN_RASTSID
+
 		LDA	flgBenMod
 		ORA	valBenPrtWk
 		BEQ	@dac
@@ -1899,6 +1904,8 @@ benitoModulate:
 		BNE	@loop0
 
 @dac:
+	__SYN_RASTER	VAL_SYN_RASTDAC
+
 ;	And the sample voices.  There is one ring per audio DMA
 ;	channel, so one voice to a channel and no map to walk - and
 ;	an idle voice says so in its base note.
@@ -1939,6 +1946,8 @@ benitoModulate:
 		BNE	@loop1
 
 @opl:
+	__SYN_RASTER	VAL_SYN_RASTOPL
+
 ;	And the OPL's nine, under the same gate as the other two.
 ;
 ;	Unlike the SID's loop the rebuild is CONDITIONAL.  A SID
@@ -1983,6 +1992,10 @@ benitoModulate:
 		BNE	@loop2
 
 @exit:
+;	Back to the tick's own colour, so whatever the caller does
+;	next is not credited to whichever device happened to be last.
+	__SYN_RASTER	VAL_SYN_RASTTICK
+
 		RTS
 
 

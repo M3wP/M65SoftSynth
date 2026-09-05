@@ -503,9 +503,76 @@ def polysong(patch):
     return bytes(ev)
 
 
-def playable(bank, patch, poly, cc=False, mod=False, pol=False):
+STRESSPLAN = [
+    'nine idle     nine voices sounding, NOTHING modulating -',
+    '              yellow should be a hairline.  If it is wide the',
+    '              gate is broken and the cost is a bug, not a price',
+    'nine moving   the same nine with the wheel up and a bend',
+    '              running - yellow at full width.  This is the',
+    '              number, and it is only a number because the',
+    '              hairline came immediately before it',
+]
+
+
+def stresssong(patch):
+    """Nine voices idle, then the same nine all modulating.
+
+    Every other fixture exercises one thing at a time, which finds
+    out whether it works and nothing about what it costs.  This is
+    the opposite and it is deliberately the worst case: nine
+    _herbieVPitch calls a tick, four port writes each.
+    """
+    ev = bytearray()
+
+    def add(delay, *b):
+        ev.extend(vlq(delay))
+        ev.extend(b)
+
+    def cc(n, v, delay=0):
+        add(delay, 0xB0, n, v)
+
+    GAP = 192
+
+    add(0, 0xC0, patch)
+
+#   1.  Nine voices, nothing moving.  The walk still runs and still
+#       tests every voice - this is what that costs.
+    cc(0x01, 0)
+    for n in NINE:
+        add(0, 0x90, n, 100)
+    add(384, 0x80, NINE[0], 0)
+    for n in NINE[1:]:
+        add(0, 0x80, n, 0)
+
+#   2.  The same nine, everything moving.  The wheel up before the
+#       notes so that the first tick they exist for is already a
+#       full one - starting the wheel afterwards would put a
+#       comparison boundary in the middle of the section.
+    cc(0x01, 127, GAP)
+
+    for n in NINE:
+        add(0, 0x90, n, 100)
+
+    for v in (0x2400, 0x2800, 0x2C00, 0x3000, 0x2C00, 0x2800,
+              0x2000, 0x1C00, 0x1800, 0x1400, 0x1800, 0x2000):
+        add(32, 0xE0, v & 0x7F, (v >> 7) & 0x7F)
+
+    add(96, 0x80, NINE[0], 0)
+    for n in NINE[1:]:
+        add(0, 0x80, n, 0)
+
+    cc(0x01, 0)
+
+    add(192, 0xFF, 0x2F, 0x00)
+    return bytes(ev)
+
+
+def playable(bank, patch, poly, cc=False, mod=False, pol=False,
+             stress=False):
     """MThd, MTrk, the bank, and a map pointing channel 0 at the OPL."""
-    if pol:
+    if stress:
+        trk = stresssong(patch)
+    elif pol:
         trk = polysong(patch)
     elif mod:
         trk = modsong(patch)
@@ -547,6 +614,10 @@ def main():
                          'without a fixed note)')
     ap.add_argument('--poly', action='store_true',
                     help='map channel 0 POLY, and put a chord in the SMF')
+    ap.add_argument('--stress', action='store_true',
+                    help='write the WORST CASE fixture - nine voices '
+                         'idle, then nine all modulating under a '
+                         'bend.  Implies --poly')
     ap.add_argument('--polytest', action='store_true',
                     help='write the POLY fixture - nine voices, note '
                          'off matching, and stealing.  Implies --poly')
@@ -600,16 +671,19 @@ def main():
             ap.error('--patch %d, but the bank only has %d'
                      % (a.patch, idx))
         open(a.mid, 'wb').write(playable(body, a.patch,
-                                         a.poly or a.polytest,
-                                         a.cc, a.mod, a.polytest))
+                                         a.poly or a.polytest
+                                         or a.stress,
+                                         a.cc, a.mod, a.polytest,
+                                         a.stress))
         print('wrote %s, playing patch %d on channel 0%s'
               % (a.mid, a.patch, ', POLY' if a.poly else ''))
 
-        if a.cc or a.mod or a.polytest:
+        if a.cc or a.mod or a.polytest or a.stress:
             print()
             print('running order, two beats of silence between each -')
             n = 0
-            plan = (POLYPLAN if a.polytest
+            plan = (STRESSPLAN if a.stress
+                    else POLYPLAN if a.polytest
                     else MODPLAN if a.mod else CCPLAN)
             for line in plan:
                 if line.startswith('  '):
