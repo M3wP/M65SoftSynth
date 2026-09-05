@@ -47,14 +47,23 @@
 ;at block 4 - the old offset put it at block 3, an octave down.
 VAL_HRB_NOTEOF		=	19
 
-;The two notes the measurement uses.  A4 is the anchor itself,
-;A3 because it is heard more clearly and because the pair
-;separates a wrong clock from wrong block arithmetic: a clock
-;error gives the same cents at both and so beats twice as fast
-;at A4, while a broken block breaks the octave and the two
-;rates do not stand in that ratio.
+;The notes the tests use.  A4 is the anchor itself, A3 because it
+;is heard more clearly and because the pair separates a wrong
+;clock from wrong block arithmetic: a clock error gives the same
+;cents at both and so beats twice as fast at A4, while a broken
+;block breaks the octave and the two rates do not stand in that
+;ratio.
 VAL_HRB_TESTA4		=	69
 VAL_HRB_TESTA3		=	57
+
+;And F#4, which exists to reach the WRAP.  A3 and A4 are index 2
+;of the table and nothing the bend keys could do would get them
+;near the top of an octave.  66 - 19 is 47, which is index 11 of
+;block 3, so bending up from here crosses the seam within a few
+;presses: the BLOCK row steps from 3 to 4 while the note carries
+;on rising smoothly, and that is the normalise working, visible
+;in one glance.
+VAL_HRB_TESTFS		=	66
 
 ;The highest block the chip has.  Notes above this simply stop
 ;climbing rather than wrapping into nonsense.
@@ -94,17 +103,34 @@ valHrbB0:
 valHrbTmp:
 	.byte		$00
 
-;The tuning nudge, signed, added to every F-number the table
-;gives.  This is the knob the measurement actually turns: the
-;table is right in shape and wrong in scale, because it was built
-;on the AdLib rate rather than a measured one.
+;The pitch offset, signed, in 256THS OF A SEMITONE.
 ;
-;ONE UNIT IS 2.98 CENTS AT A, and that is the floor rather than a
-;choice - 580 is already the largest F-number this note can have,
-;since block 3 would double it past the ten bit field.  If better
-;than +/- 1.5 cents is ever wanted, it has to come from counting
-;beats rather than from nulling them.
+;That is not an arbitrary unit: it is what valBenPBOf0 already
+;carries for bend, vibrato and portamento alike.  When herbie is
+;wired to a MIDI channel it consumes that directly and the OPL
+;inherits all three at once, with no new per-voice state.
+;
+;The chip still quantises to whole F-numbers, which is 1.75 cents
+;a step at the top of the table and 3.31 at the bottom.  So a bend
+;is smooth in intent and stepped in fact, and there is nothing to
+;be done about that - 587 is already the largest F-number A can
+;have, since block 3 would double it past the field.
 valHrbAdj:
+	.word		$0000
+
+;The note plus the offset, in 256ths.  The whole semitones are the
+;HIGH byte and the fraction is the LOW one, which is the whole
+;reason 256ths is a convenient unit and not merely the engine's.
+valHrbTot:
+	.word		$0000
+
+;The block in force, kept so the readout can show it - the wrap is
+;invisible without it, since a halved F-number and a stepped block
+;sound identical to a correct one.
+valHrbBlk:
+	.byte		$00
+
+valHrbTmp2:
 	.word		$0000
 
 ;The F-number last sounded, and the note it was sounded for, so a
@@ -124,16 +150,25 @@ VAL_HRB_ANOM		=	587
 valHrbTmp32:
 	.dword		$00000000
 
-;1200 / log2(e) rounded - the linear coefficient for small
-;detunings, since 1200*log2(1+x) is 1731*x to well under a tenth
-;of the step size over this range.
-VAL_HRB_CENTK		=	1731
+;Cents per 256th of a semitone, times 256.  1200 / 12 = 100, and
+;the division by 256 is taking the product one byte up - so this
+;is exact rather than the linear approximation it replaced.
+VAL_HRB_CENTK		=	100
+
+;How far one press of the bend keys moves, in 256ths of a
+;semitone.  Eight is 3.125 cents, which is about one F-number
+;step at A - fine enough to be smooth in intent, coarse enough
+;that every press does something.
+VAL_HRB_BENDSTEP	=	8
 
 strHrbFN:
 	.defPStr	"  OPL A F-NUMBER"
 
+strHrbBlk:
+	.defPStr	"  OPL BLOCK"
+
 strHrbFS:
-	.defPStr	"  OPL RATE IMPLIED"
+	.defPStr	"  OPL RATE AT ZERO BEND"
 
 strHrbShp:
 	.defPStr	"  TUNED SHARP, CENTS"
@@ -325,19 +360,45 @@ herbieInit:
 ;-----------------------------------------------------------
 _herbieFreq:
 ;-----------------------------------------------------------
-;	MIDI note in .A, into valHrbA0 and valHrbB0 with KEY-ON set.
+;	MIDI note in .A, plus valHrbAdj in 256ths of a semitone,
+;	into valHrbA0 and valHrbB0 with KEY-ON set.
 ;
-;	Notes below the table's bottom clamp rather than wrapping,
-;	which is what the old driver did and is right: silence at
-;	the wrong pitch is a worse diagnostic than the lowest note.
+;	Notes bent below the table's bottom clamp rather than
+;	wrapping: silence at the wrong pitch is a worse diagnostic
+;	than the lowest note.
 
 		SEC
 		SBC	#VAL_HRB_NOTEOF
-		BPL	@div0
+		BPL	@tot0
 
 		LDA	#$00
 
+@tot0:
+;	Note times 256 is just the note in the high byte, so the
+;	offset adds straight on underneath it.
+		STA	valHrbTot + 1
+		LDA	#$00
+		STA	valHrbTot
+
+		CLC
+		LDA	valHrbTot
+		ADC	valHrbAdj
+		STA	valHrbTot
+		LDA	valHrbTot + 1
+		ADC	valHrbAdj + 1
+		STA	valHrbTot + 1
+
+		BPL	@div0
+
+		LDA	#$00
+		STA	valHrbTot
+		STA	valHrbTot + 1
+
 @div0:
+;	The whole semitones ARE the high byte and the fraction IS
+;	the low one - which is the whole reason 256ths is a
+;	convenient unit and not merely the engine's.
+		LDA	valHrbTot + 1
 		LDX	#$00
 
 @div1:
@@ -354,51 +415,108 @@ _herbieFreq:
 		ASL
 		TAY
 
-		CPX	#(VAL_HRB_BLKMAX + 1)
+		LDA	valHrbFreq, Y
+		STA	valHrbFN
+		LDA	valHrbFreq + 1, Y
+		STA	valHrbFN + 1
+
+;	The entry above this one.  At the top of the octave that is
+;	TWICE the first entry, which is what the table starting
+;	where it does buys - the seam is exact rather than
+;	approximate.
+		CPY	#$16
+		BNE	@nxt0
+
+		LDA	valHrbFreq
+		ASL
+		STA	valHrbTmp2
+		LDA	valHrbFreq + 1
+		ROL
+		STA	valHrbTmp2 + 1
+
+		BRA	@sub0
+
+@nxt0:
+		LDA	valHrbFreq + 2, Y
+		STA	valHrbTmp2
+		LDA	valHrbFreq + 3, Y
+		STA	valHrbTmp2 + 1
+
+@sub0:
+;	The gap between adjacent entries is at most 59, even at the
+;	wrap, so a byte holds it and gap times fraction fits in
+;	sixteen bits.
+		SEC
+		LDA	valHrbTmp2
+		SBC	valHrbFN
+		STA	valHrbTmp2
+
+		LDA	valHrbTmp2
+		STA	$D770
+		LDA	#$00
+		STA	$D771
+		STA	$D772
+		STA	$D773
+
+		LDA	valHrbTot
+		STA	$D774
+		LDA	#$00
+		STA	$D775
+		STA	$D776
+		STA	$D777
+
+@wait0:
+		BIT	$D70F
+		BMI	@wait0
+
+;	The high byte of the product IS the interpolation, since
+;	the fraction is out of 256.  Linear across one semitone is
+;	what every OPL tracker does, and the error is a fraction of
+;	a cent - far under what one F-number step is worth anyway.
+		LDA	$D779
+
+		CLC
+		ADC	valHrbFN
+		STA	valHrbFN
+		LDA	#$00
+		ADC	valHrbFN + 1
+		STA	valHrbFN + 1
+
+@norm0:
+;	TEN BITS, and the entry above the top of the table is 1046,
+;	which does not fit.  So this is not a defensive branch: it
+;	is on the ordinary path for any bend near the top of an
+;	octave, and oplcheck.py counts it firing 286 times across a
+;	two semitone sweep.  Halve and step the block - the seam is
+;	exact, because halving twice the first entry gives it back.
+		LDA	valHrbFN + 1
+		CMP	#$04
 		BCC	@blk0
+
+		LSR	valHrbFN + 1
+		ROR	valHrbFN
+		INX
+
+		BRA	@norm0
+
+@blk0:
+		CPX	#(VAL_HRB_BLKMAX + 1)
+		BCC	@blk1
 
 		LDX	#VAL_HRB_BLKMAX
 
-@blk0:
-		TXA
-		ASL
-		ASL
-		STA	valHrbTmp
+@blk1:
+		STX	valHrbBlk
 
 ;	The top two bits of the F-number share $B0 with the block
 ;	and with KEY-ON, which is why every pitch change rewrites
 ;	the gate - the same reason the SID side keeps a control
 ;	register shadow.
-;	The table entry plus the tuning nudge, clamped into the ten
-;	bits the field actually has.  Clamped rather than wrapped:
-;	a wrap would jump an octave mid-tune and read as the ear's
-;	mistake rather than the code's.
-		CLC
-		LDA	valHrbFreq, Y
-		ADC	valHrbAdj
-		STA	valHrbFN
-		LDA	valHrbFreq + 1, Y
-		ADC	valHrbAdj + 1
-		STA	valHrbFN + 1
+		TXA
+		ASL
+		ASL
+		STA	valHrbTmp
 
-		BMI	@low0
-
-		CMP	#$04
-		BCC	@fit0
-
-		LDA	#$FF
-		STA	valHrbFN
-		LDA	#$03
-		STA	valHrbFN + 1
-
-		BRA	@fit0
-
-@low0:
-		LDA	#$00
-		STA	valHrbFN
-		STA	valHrbFN + 1
-
-@fit0:
 		LDA	valHrbFN + 1
 		ORA	valHrbTmp
 		ORA	#$20
@@ -495,8 +613,16 @@ herbieTune:
 ;-----------------------------------------------------------
 herbieShow:
 ;-----------------------------------------------------------
-;	Three rows: the F-number in force, the sample rate it
-;	implies, and how far it has been tuned in cents.
+;	Four rows: the F-number in force, the block it is in, the
+;	sample rate that implies, and the bend in cents.
+;
+;	THE BLOCK MATTERS TO LOOK AT.  A halved F-number with a
+;	stepped block sounds identical to a correct one, so without
+;	it there is no way to see the wrap normalise fire.
+;
+;	The rate row is only the rate when the bend is ZERO - it
+;	assumes the F-number is the unbent A.  That is what it is
+;	for: re-measuring on a machine whose core differs.
 
 		LDA	valHrbFN
 		STA	valQncTmp32
@@ -512,6 +638,21 @@ herbieShow:
 		STA	ptrTemp0 + 1
 
 		LDX	#$14
+		JSR	_quincyRow
+
+		LDA	valHrbBlk
+		STA	valQncTmp32
+		LDA	#$00
+		STA	valQncTmp32 + 1
+		STA	valQncTmp32 + 2
+		STA	valQncTmp32 + 3
+
+		LDA	#<strHrbBlk
+		STA	ptrTemp0
+		LDA	#>strHrbBlk
+		STA	ptrTemp0 + 1
+
+		LDX	#$15
 		JSR	_quincyRow
 
 ;	fs = 440 * 2^(20 - block) / fnum, and because A3 and A4 are
@@ -552,18 +693,20 @@ herbieShow:
 		LDA	#>strHrbFS
 		STA	ptrTemp0 + 1
 
-		LDX	#$15
+		LDX	#$16
 		JSR	_quincyRow
 
-;	And the same thing said in cents, which is the unit an ear
-;	argues in.  The sign picks the label rather than being
-;	printed, because numConvPRT32 has no notion of one.
-		SEC
-		LDA	valHrbFN
-		SBC	#<VAL_HRB_ANOM
+;	And the bend in cents, which is the unit an ear argues in.
+;	The sign picks the label rather than being printed, because
+;	numConvPRT32 has no notion of one.
+;
+;	EXACT, not approximate.  The offset is already logarithmic,
+;	so cents is adj * 1200 / (12 * 256) = adj * 100 / 256 - the
+;	high byte of adj times a hundred.  No logarithm, and the
+;	old 1731/580 linear fudge is retired.
+		LDA	valHrbAdj
 		STA	valQncTmp32
-		LDA	valHrbFN + 1
-		SBC	#>VAL_HRB_ANOM
+		LDA	valHrbAdj + 1
 		STA	valQncTmp32 + 1
 
 		LDA	#<strHrbShp
@@ -589,9 +732,6 @@ herbieShow:
 		STA	ptrTemp0 + 1
 
 @cnt0:
-;	cents = 1731 * delta / 580.  1200*log2(1+x) is 1731*x to
-;	better than a quarter cent over any range this will move,
-;	which is an eighth of one step.
 		LDA	valQncTmp32
 		STA	$D770
 		LDA	valQncTmp32 + 1
@@ -600,11 +740,10 @@ herbieShow:
 		STA	$D772
 		STA	$D773
 
-		LDA	#<VAL_HRB_CENTK
+		LDA	#VAL_HRB_CENTK
 		STA	$D774
-		LDA	#>VAL_HRB_CENTK
-		STA	$D775
 		LDA	#$00
+		STA	$D775
 		STA	$D776
 		STA	$D777
 
@@ -612,45 +751,20 @@ herbieShow:
 		BIT	$D70F
 		BMI	@wait1
 
-;	COPY THE PRODUCT OUT FIRST.  Reading $D778 straight into
-;	$D770 feeds the multiplier's output back into its own
-;	input: the first store changes MULTINA, the product
-;	recomputes, and every byte after that comes from a
-;	different multiplication than the one before it.  It read
-;	2708811 where it should have read 21.
-		__REN_MOV_MEM32_MEM32	valHrbTmp32, $D778
-
-		LDA	valHrbTmp32
-		STA	$D770
-		LDA	valHrbTmp32 + 1
-		STA	$D771
-		LDA	valHrbTmp32 + 2
-		STA	$D772
-		LDA	valHrbTmp32 + 3
-		STA	$D773
-
-		LDA	#<VAL_HRB_ANOM
-		STA	$D774
-		LDA	#>VAL_HRB_ANOM
-		STA	$D775
-		LDA	#$00
-		STA	$D776
-		STA	$D777
-
-@wait2:
-		BIT	$D70F
-		BMI	@wait2
-
-		LDA	$D76C
+;	Dividing by 256 is taking the product one byte up, so the
+;	second stage that used to divide by 580 is gone - and with
+;	it the place the multiplier fed its own output back into
+;	its input one byte at a time.
+		LDA	$D779
 		STA	valQncTmp32
-		LDA	$D76D
+		LDA	$D77A
 		STA	valQncTmp32 + 1
-		LDA	$D76E
+		LDA	$D77B
 		STA	valQncTmp32 + 2
-		LDA	$D76F
+		LDA	#$00
 		STA	valQncTmp32 + 3
 
-		LDX	#$16
+		LDX	#$17
 		JSR	_quincyRow
 
 		RTS

@@ -449,6 +449,19 @@ main:
 		JMP	@next0
 
 @tstopl1:
+;	F#4, which is index 11 of the table - the only one of the
+;	three that can reach the wrap.  Bend up from here and the
+;	BLOCK row should step while the pitch keeps climbing.
+		CMP	#'w'
+		BNE	@tstopl1a
+
+		JSR	herbieInit
+		LDA	#VAL_HRB_TESTFS
+		JSR	herbieNote
+
+		JMP	@next0
+
+@tstopl1a:
 		CMP	#'i'
 		BNE	@tstopl2
 
@@ -465,7 +478,7 @@ main:
 		CMP	#'.'
 		BNE	@tstopl3
 
-		LDA	#$01
+		LDA	#VAL_HRB_BENDSTEP
 		JSR	herbieTune
 
 		JMP	@next0
@@ -474,7 +487,7 @@ main:
 		CMP	#','
 		BNE	@tstopl4
 
-		LDA	#$FF
+		LDA	#(256 - VAL_HRB_BENDSTEP)
 		JSR	herbieTune
 
 		JMP	@next0
