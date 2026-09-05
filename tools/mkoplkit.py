@@ -415,9 +415,99 @@ def modsong(patch):
     return bytes(ev)
 
 
-def playable(bank, patch, poly, cc=False, mod=False):
+POLYPLAN = [
+    'nine         a nine note chord, all at once - every voice',
+    'arpeggio     nine notes entering one at a time, then all off',
+    'middle       three notes, the MIDDLE one released - the other',
+    '             two must keep sounding, and it must actually stop',
+    'steal        ten notes onto nine voices - the FIRST one goes',
+    'pedal        four notes, pedal down, all four ring on and stop',
+    '             together when it lifts',
+]
+
+
+#   Nine notes that are unmistakably nine.  Stacked fourths rather
+#   than a triad: every voice lands on its own pitch class, so a
+#   missing one is a hole rather than a slightly thinner chord.
+NINE = (45, 50, 55, 60, 65, 70, 75, 80, 85)
+
+
+def polysong(patch):
+    ev = bytearray()
+
+    def add(delay, *b):
+        ev.extend(vlq(delay))
+        ev.extend(b)
+
+    def cc(n, v, delay=0):
+        add(delay, 0xB0, n, v)
+
+    GAP = 192
+
+    add(0, 0xC0, patch)
+
+#   1.  All nine at once.
+    for n in NINE:
+        add(0, 0x90, n, 100)
+    add(288, 0x80, NINE[0], 0)
+    for n in NINE[1:]:
+        add(0, 0x80, n, 0)
+
+#   2.  The same nine entering one at a time, so a voice that never
+#       arrives can be counted rather than guessed at.
+    add(GAP, 0xB0, 0x7A, 0x00)
+    for n in NINE:
+        add(0, 0x90, n, 100)
+        add(36, 0xB0, 0x7A, 0x00)
+    add(192, 0x80, NINE[0], 0)
+    for n in NINE[1:]:
+        add(0, 0x80, n, 0)
+
+#   3.  THE ONE THAT MATTERS.  Three notes, release the middle.
+#
+#       Getting note off wrong here does not drop a note, it
+#       STRANDS one - sounding for ever with no note off that can
+#       ever find it - and a plain chord test passes either way.
+#
+#       Two things to hear: the outer two keep going, and the
+#       middle one actually stops.
+    add(GAP, 0xB0, 0x7A, 0x00)
+    for n in (60, 64, 67):
+        add(0, 0x90, n, 100)
+    add(192, 0x80, 64, 0)
+    add(288, 0x80, 60, 0)
+    add(0, 0x80, 67, 0)
+
+#   4.  Ten onto nine.  It has to steal, and it has to steal the
+#       OLDEST - so the first note is the one that goes and the
+#       last nine are what is left.  A wrong round robin still
+#       sounds like a chord, it just loses the wrong voice.
+    add(GAP, 0xB0, 0x7A, 0x00)
+    for n in NINE:
+        add(0, 0x90, n, 100)
+        add(24, 0xB0, 0x7A, 0x00)
+    add(0, 0x90, 90, 100)
+    add(288, 0x80, 90, 0)
+    for n in NINE:
+        add(0, 0x80, n, 0)
+
+#   5.  The pedal, with more than one voice under it.
+    add(GAP, 0xB0, 0x40, 127)
+    for n in (60, 64, 67, 72):
+        add(0, 0x90, n, 100)
+        add(24, 0x80, n, 0)
+        add(24, 0xB0, 0x7A, 0x00)
+    cc(0x40, 0, 288)
+
+    add(192, 0xFF, 0x2F, 0x00)
+    return bytes(ev)
+
+
+def playable(bank, patch, poly, cc=False, mod=False, pol=False):
     """MThd, MTrk, the bank, and a map pointing channel 0 at the OPL."""
-    if mod:
+    if pol:
+        trk = polysong(patch)
+    elif mod:
         trk = modsong(patch)
     elif cc:
         trk = ccsong(patch)
@@ -457,6 +547,9 @@ def main():
                          'without a fixed note)')
     ap.add_argument('--poly', action='store_true',
                     help='map channel 0 POLY, and put a chord in the SMF')
+    ap.add_argument('--polytest', action='store_true',
+                    help='write the POLY fixture - nine voices, note '
+                         'off matching, and stealing.  Implies --poly')
     ap.add_argument('--mod', action='store_true',
                     help='write the MODULATION fixture - vibrato, '
                          'glide, and both together under a bend')
@@ -506,16 +599,19 @@ def main():
         if a.patch >= idx:
             ap.error('--patch %d, but the bank only has %d'
                      % (a.patch, idx))
-        open(a.mid, 'wb').write(playable(body, a.patch, a.poly,
-                                         a.cc, a.mod))
+        open(a.mid, 'wb').write(playable(body, a.patch,
+                                         a.poly or a.polytest,
+                                         a.cc, a.mod, a.polytest))
         print('wrote %s, playing patch %d on channel 0%s'
               % (a.mid, a.patch, ', POLY' if a.poly else ''))
 
-        if a.cc or a.mod:
+        if a.cc or a.mod or a.polytest:
             print()
             print('running order, two beats of silence between each -')
             n = 0
-            for line in (MODPLAN if a.mod else CCPLAN):
+            plan = (POLYPLAN if a.polytest
+                    else MODPLAN if a.mod else CCPLAN)
+            for line in plan:
                 if line.startswith('  '):
                     print('      %s' % line.strip())
                 else:

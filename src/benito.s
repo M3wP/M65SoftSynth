@@ -2919,18 +2919,22 @@ _benitoCCChange:
 		STA	valBenOFbk0, Y
 
 @oplset:
-;	And onto the voice, live.  Unlike the envelope, both of these
-;	are heard for as long as a note lasts rather than only at the
-;	front of it, so a live rewrite is the entire point of them.
-;
-;	One voice, because the map names one.  Under POLY this becomes
-;	a walk of the channel's own voices, the way _benitoPedalUp
-;	already does it for the SID.
+;	And onto every voice the channel is sounding.  Unlike the
+;	envelope, both of these are heard for as long as a note lasts
+;	rather than only at the front of it, so a live rewrite is the
+;	entire point of them.
+		LDX	#$FF
+@oplwalk:
+		JSR	_herbieNextVoice
+		BCS	@exit
+
 		LDA	valHrbKey0, X
 		CMP	#$FF
-		BEQ	@exit
+		BEQ	@oplwalk
 
-		JMP	_herbieVApply
+		JSR	_herbieVApply
+
+		BRA	@oplwalk
 
 @envrel:
 		JMP	_benitoSRel
@@ -4764,9 +4768,39 @@ _benitoNoteOn:
 		LDA	flgBenLeg0, Y
 		BEQ	@opnew
 
+;	Is this CHANNEL sounding anything?  Not "is the mapped voice
+;	sounding" - under POLY the note to continue from may be on
+;	any voice the channel owns, and testing only the mapped one
+;	would glide just when the allocator happened to hand back the
+;	same voice twice.
+;
+;	Under MONO the walk finds exactly one voice, so this is the
+;	same test it always was.
+		PHX
+
+		LDX	#$FF
+@opleg2:
+		JSR	_herbieNextVoice
+		BCS	@opleg3
+
 		LDA	valHrbKey0, X
 		CMP	#$FF
-		BEQ	@opnew
+		BEQ	@opleg2
+
+;	Found one, and .X is now the voice to continue rather than
+;	the one the map names.
+		PLA
+
+		LDY	valBenCurCh
+
+		BRA	@opleg4
+
+@opleg3:
+		PLX
+
+		BRA	@opnew
+
+@opleg4:
 
 ;	The glide, seated from old - new BEFORE the key moves.  It is
 ;	walked toward ZERO, so the pitch on this tick is still exactly
@@ -4826,6 +4860,14 @@ _benitoNoteOn:
 		LBCS	@drop
 
 		PLX
+
+;	Which of the channel's voices this note takes.  MONO hands
+;	back the mapped one untouched; POLY walks the channel's own
+;	from wherever it left off and takes the first idle one,
+;	stealing the oldest if every one is busy.
+		JSR	_herbieAllocVoice
+		BCS	@drop0
+
 		JSR	herbieVoiceOn
 
 		PLA
@@ -5256,9 +5298,19 @@ _benitoNoteOff:
 ;	always done this and the OPL prior art does too; the DAC is
 ;	the odd one out, which is the open question in PLAN.md rather
 ;	than something to settle here.
+;
+;	And SEARCH for it.  Under POLY the note may be on any voice
+;	the channel owns, and testing only the mapped one does not
+;	drop the note - it STRANDS it, sounding for ever with no note
+;	off that can ever find it again.
+		LDX	#$FF
+@oplfind:
+		JSR	_herbieNextVoice
+		LBCS	@exit
+
 		LDA	valHrbKey0, X
 		CMP	valBenBuf0 + 1
-		LBNE	@exit
+		BNE	@oplfind
 
 ;	The sustain pedal holds the note past its note off.  The key
 ;	is cleared EITHER WAY, which reads wrong and is not: the note
@@ -5478,19 +5530,26 @@ _benitoPedalUp:
 		JMP	@loop0
 
 @opl0:
-;	The OPL voice the map names.  Its note off was consumed when
-;	the pedal caught it, so this is where the release finally
-;	runs - and herbieVoiceOff is that release, since dropping
-;	KEY-ON is all the chip needs to enter its release phase.
+;	Every OPL voice the channel is holding.  Each note off was
+;	consumed when the pedal caught it, so this is where their
+;	releases finally run - and herbieVoiceOff is that release,
+;	since dropping KEY-ON is all the chip needs to enter its
+;	release phase.
 ;
-;	One voice, because the map names one.  POLY makes this a walk.
-;
-;	JSR and fall through to @exit rather than JMP - .X was pushed
-;	on the way in and Reset All Controllers is still using it.
+;	Falls through to @exit rather than jumping out - .X was
+;	pushed on the way in and Reset All Controllers is still
+;	using it.
+		LDX	#$FF
+@oplped:
+		JSR	_herbieNextVoice
+		BCS	@exit
+
 		LDA	valHrbHld0, X
-		BEQ	@exit
+		BEQ	@oplped
 
 		JSR	herbieVoiceOff
+
+		BRA	@oplped
 
 @exit:
 		PLX
@@ -7126,6 +7185,12 @@ _benitoBindVoices:
 		DEX
 		BPL	@loop1
 
+		LDX	#(VAL_BEN_NUMOVCE - 1)
+@loop1a:
+		STA	valHrbChn0, X
+		DEX
+		BPL	@loop1a
+
 ;	Now let each channel claim whatever it points at.  Two channels
 ;	claiming one voice is a bad map, and the last one wins - the
 ;	synth does not validate, that is the tool's job.
@@ -7138,6 +7203,20 @@ _benitoBindVoices:
 
 		CMP	#VAL_BEN_DEV_DAC
 		BEQ	@dac
+
+		CMP	#VAL_BEN_DEV_OPL
+		BEQ	@opl
+
+		JMP	@next
+
+@opl:
+		LDA	valBenChVce0, X
+		CMP	#VAL_BEN_NUMOVCE
+		BCS	@next
+
+		TAY
+		TXA
+		STA	valHrbChn0, Y
 
 		JMP	@next
 
@@ -7236,6 +7315,50 @@ _benitoBindVoices:
 		CPX	#VAL_BEN_NUMMCHN
 		BNE	@loop3
 
+;	The same spread for the OPL, in its own pass so that every
+;	SID channel is placed before any OPL one starts reaching.
+;
+;	No chip boundary here.  A SID channel may not spread past the
+;	end of its own chip because the filter and the master volume
+;	are shared per chip; the OPL is one chip of nine, so the limit
+;	is simply the last voice and WIDE means nothing.
+;
+;	Rhythm mode will take 6, 7 and 8 and will have to claim them
+;	in the FIRST pass, so that this one stops before it reaches
+;	them.
+		LDX	#$00
+@loop5:
+		LDA	valBenChFlg0, X
+		AND	#VAL_BEN_CHFLG_POLY
+		BEQ	@next5
+
+		LDA	valBenChDev0, X
+		CMP	#VAL_BEN_DEV_OPL
+		BNE	@next5
+
+		LDY	valBenChVce0, X
+		CPY	#VAL_BEN_NUMOVCE
+		BCS	@next5
+
+@spread5:
+		INY
+		CPY	#VAL_BEN_NUMOVCE
+		BCS	@next5
+
+		LDA	valHrbChn0, Y
+		CMP	#$FF
+		BNE	@next5
+
+		TXA
+		STA	valHrbChn0, Y
+
+		JMP	@spread5
+
+@next5:
+		INX
+		CPX	#VAL_BEN_NUMMCHN
+		BNE	@loop5
+
 ;	Every channel starts its round robin at the top, so the first
 ;	note on wraps to the lowest voice it owns
 		LDA	#(VAL_BEN_NUMSVCE - 1)
@@ -7277,6 +7400,131 @@ _benitoNextVoice:
 		RTS
 
 @done:
+		SEC
+		RTS
+
+
+;-----------------------------------------------------------
+_herbieNextVoice:
+;-----------------------------------------------------------
+;	Step .X to the next OPL voice owned by valBenCurCh, carry
+;	clear.  Carry set when there are no more.  Start with .X=$FF.
+;
+;	_benitoNextVoice's opposite number, and separate rather than
+;	a device test inside it because both are on the hot path and
+;	they index different arrays of different lengths.
+
+@loop0:
+		INX
+		CPX	#VAL_BEN_NUMOVCE
+		BCS	@done
+
+		LDA	valHrbChn0, X
+		CMP	valBenCurCh
+		BNE	@loop0
+
+		CLC
+		RTS
+
+@done:
+		SEC
+		RTS
+
+
+;-----------------------------------------------------------
+_herbieAllocVoice:
+;-----------------------------------------------------------
+;	Pick the OPL voice a note on should sound.  valBenCurCh is
+;	the channel and .X the voice the map gives it; returns the
+;	voice in .X, carry clear.  Carry set means there is nothing
+;	to play on.
+;
+;	Line for line _benitoAllocVoice, over nine voices instead of
+;	twelve, with valHrbChn0 for ownership and valHrbKey0 and
+;	valHrbHld0 for busy.  Round robin rather than lowest first is
+;	what makes the walk order approximate oldest first, since the
+;	longest idle voice is the furthest from the cursor.
+;
+;	valBenVCur0 is shared with the SID's.  A channel has exactly
+;	one device, so the cursor can never be wanted for both at
+;	once - and it starts at 11, which is past the end here and
+;	simply wraps to 0 on the first note.
+
+		LDY	valBenCurCh
+		LDA	valBenChFlg0, Y
+		AND	#VAL_BEN_CHFLG_POLY
+		BNE	@poly
+
+;	MONO takes the voice the map gives it - but only if the
+;	channel really owns it.  Two channels mapped to one voice is
+;	a bad map, and the one that lost the binding falling silent
+;	is kinder than it starting notes its own note offs can never
+;	find again.
+		LDA	valHrbChn0, X
+		CMP	valBenCurCh
+		BNE	@none
+
+		CLC
+		RTS
+
+@poly:
+;	valBenTmp0 is the fallback: the first voice the walk passes,
+;	stolen if nothing turns out to be idle.  $FF is none yet.
+		LDA	#$FF
+		STA	valBenTmp0
+
+		LDX	valBenVCur0, Y
+
+		LDY	#VAL_BEN_NUMOVCE
+@loop1:
+		INX
+		CPX	#VAL_BEN_NUMOVCE
+		BCC	@test1
+
+		LDX	#$00
+
+@test1:
+		LDA	valHrbChn0, X
+		CMP	valBenCurCh
+		BNE	@next1
+
+		LDA	valBenTmp0
+		CMP	#$FF
+		BNE	@idle1
+
+		STX	valBenTmp0
+
+@idle1:
+;	Idle means no key and nothing the pedal is holding.  A voice
+;	still running its release looks idle here, which is right -
+;	the note is over and the tail is worth less than the new one.
+		LDA	valHrbKey0, X
+		CMP	#$FF
+		BNE	@next1
+
+		LDA	valHrbHld0, X
+		BEQ	@take
+
+@next1:
+		DEY
+		BNE	@loop1
+
+;	Every voice busy, so steal
+		LDA	valBenTmp0
+		CMP	#$FF
+		BEQ	@none
+
+		TAX
+
+@take:
+		LDY	valBenCurCh
+		TXA
+		STA	valBenVCur0, Y
+
+		CLC
+		RTS
+
+@none:
 		SEC
 		RTS
 

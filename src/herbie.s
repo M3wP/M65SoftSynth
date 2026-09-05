@@ -120,12 +120,18 @@ valHrbB0v0:
 	.byte		$00
 	.endrepeat
 
-;Which MIDI channel is driving each voice, $FF for none.
+;Which MIDI channel OWNS each voice, $FF for none.  Written by
+;_benitoBindVoices once per bank load, not at note on.
 ;
-;Note on had valBenCurCh standing and nothing else needed to ask, so
-;the voice never learned it.  A controller does need to ask - CC 74
-;arrives on a channel and has to find whatever that channel is
-;sounding - and so does the modulation walk.
+;This is valBenVChn0's opposite number and carries exactly its
+;meaning: the static binding from the map.  valHrbKey0 is the other
+;half - the dynamic "is this voice sounding" - and the two must not
+;be conflated, which they were until POLY needed them apart.
+;
+;A POLY channel owns several voices before any of them sounds, and
+;the allocator has to know which are its to choose between.  A
+;controller has to reach all of them.  Neither is answerable from a
+;field that only fills in at note on.
 	.export	valHrbChn0
 
 valHrbChn0:
@@ -1332,23 +1338,23 @@ herbieVoiceOn:
 
 		STX	valHrbVce
 
-;	Key off FIRST, which it now has two reasons to be.  KEY-ON
-;	lives in the same register as the pitch, so without this a
-;	second note would slide rather than retrigger - legato by
-;	accident.  And it clears the channel, so anything seated
-;	before it would be thrown away.
+;	Key off FIRST.  KEY-ON lives in the same register as the
+;	pitch, so without this a second note would slide rather than
+;	retrigger - legato by accident.
 ;
 ;	Silencing before reprogramming is the better order in any
 ;	case: the operator registers are rewritten with the gate
 ;	already down rather than under a sounding note.
 		JSR	herbieVoiceOff
 
-;	The channel and the velocity, which herbieProgram is about to
-;	apply - _herbieVApply reads both.
+;	The velocity, which herbieProgram is about to apply -
+;	_herbieVApply reads it.  Seated here rather than beside the
+;	key below, where it would naturally go, because programming
+;	the patch is what applies it.
+;
+;	The channel is NOT seated.  It is ownership now, written by
+;	_benitoBindVoices when the map is read.
 		LDX	valHrbVce
-
-		LDA	valBenCurCh
-		STA	valHrbChn0, X
 
 		LDA	valBenBuf0 + 2
 		STA	valHrbVel0, X
@@ -1383,9 +1389,10 @@ herbieVoiceOff:
 ;-----------------------------------------------------------
 ;	Release the OPL channel in .X, which survives.
 ;
-;	The channel goes with it.  A silent voice must not answer a
-;	controller, or CC 74 would go on brightening whatever a
-;	channel last played long after it had stopped.
+;	The channel does NOT go with it - it is ownership, and a
+;	silent voice still belongs to its channel.  What stops a
+;	silent voice answering a controller is the KEY, which every
+;	one of those sites already tests.
 ;
 ;	KEY-ON ONLY.  $B0 does not hold just the gate - the block and
 ;	the top two bits of the F-number live there as well, so
@@ -1402,7 +1409,6 @@ herbieVoiceOff:
 
 		LDA	#$FF
 		STA	valHrbKey0, X
-		STA	valHrbChn0, X
 		LDA	#$00
 		STA	valHrbGate0, X
 		STA	valHrbHld0, X
