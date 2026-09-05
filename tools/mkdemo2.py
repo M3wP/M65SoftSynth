@@ -436,7 +436,20 @@ def main():
         os.makedirs(d, exist_ok=True)
     open(a.out, 'wb').write(out)
 
+    #  And the plain SMF beside it, which every fixture here ships
+    #  and FORTESTERS.md promises.  MThd and MTrk only, so a tester
+    #  can open the part in a DAW and see what it is meant to play -
+    #  it will not SOUND right anywhere else, because the
+    #  instruments are OPL patches that live in the bank.
+    mid = a.out[:-4] + '.mid' if a.out.endswith('.mma') else None
+    if mid:
+        open(mid, 'wb').write(
+            chunk(b'MThd', struct.pack('>HHH', 0, 1, PPQN)) +
+            chunk(b'MTrk', song()))
+
     print('wrote %s, %d bytes' % (a.out, len(out)))
+    if mid:
+        print('wrote %s, the plain SMF' % mid)
     print()
     print('  ch %d  bass    MONO, voice 0' % BASS)
     print('  ch %d  chords  POLY from voice 2 - spreads to 5, then the'

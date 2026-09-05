@@ -50,8 +50,18 @@ TESTS = 'Delia Tests.zip'
 #   wrong reason in a comment propagates into the code that trusts it.
 EXCLUDE = {
     '_covers', 'bangkok', 'heyyou', 'robot', 'children',
-    '_sbi',
+    '_sbi', '_opl',
 }
+
+#   _opl is on that list for the same reason .gitignore has it, and it
+#   was a real hole until it was: this walks the FILESYSTEM, not git,
+#   so a bank built with --sbi was correctly kept out of the
+#   repository and would have been zipped and handed to a tester
+#   anyway.  Untracked was never enough - which the comment above has
+#   said since the list was written, about a different directory.
+#
+#   Anything in there worth keeping leaves by being MOVED to test/,
+#   the way demo2 did.  Not by an exception here.
 
 #   DAW leavings.  Big, uninteresting, and already ignored by git.
 EXCLUDE_DIR = {'Audio Export', 'MixScenes'}

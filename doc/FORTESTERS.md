@@ -164,10 +164,10 @@ channel numbers.
 | 67 *or* 80 | loop suppression — see below. **Not** the soft pedal |
 | 68 | legato — a note on for a channel that is already sounding changes its **pitch** instead of retriggering |
 | 70 | filter mode and routing: 0 off, 1 low, 2 band, 4 high, 5 notch |
-| 71 | filter resonance |
+| 71 | filter resonance — **on an FM channel this is feedback**, see below |
 | 72, 73 | release and attack — SID **and** sample channels |
 | 75 | decay — **SID channels only**, a sample voice has no decay stage |
-| 74 *or* 16 | filter cutoff, coarse |
+| 74 *or* 16 | filter cutoff, coarse — **on an FM channel this is brightness**, see below |
 | 48 | filter cutoff, fine — the LSB partner of CC 16 |
 | 120 | all sound off — takes notes the pedal is holding |
 | 121 | reset all controllers |
@@ -278,6 +278,90 @@ channel 2 alone — that is the chip-state behaviour above, shown rather than
 described. Its part 0 is also the regression test for the original fault: before
 this, CC 7 on a SID channel did nothing whatever.
 
+
+## The FM chip
+
+**This is new in this drop and it is the thing most worth breaking.**
+
+The MEGA65 has an OPL2 — the AdLib chip — sitting in its IO space. It was
+something of an oversight that it is there at all, and until now nothing has
+ever driven it. It is **nine voices**, entirely separate from the twelve SID
+voices and the four sample channels, so a file can use all three at once.
+
+Point a channel at it in the device map with class `$30`. Everything you
+already know still works: POLY and voice spreading, pitch bend, the mod wheel,
+portamento, legato, the sustain pedal, velocity.
+
+Three things are genuinely different, and all three are the chip rather than a
+shortcut:
+
+- **It cannot be panned.** OPL2 is mono, and the mixer cannot pan it either.
+  CC 10 does nothing on an FM channel.
+- **CC 71 is feedback and CC 74 is brightness.** Those are the same numbers the
+  SID uses for resonance and cutoff, carrying the meaning appropriate to this
+  device — the same way CC 7 is already master volume on a SID and channel level
+  on a sample. A channel reaches one branch or the other and never both, so
+  nothing collides.
+- **CC 72, 73 and 75 shape the CARRIER's envelope** and take effect from the
+  **next** note on, exactly as they do on a SID.
+
+### Drums
+
+Set **PERKEY** on an FM channel and it becomes a five-piece kit: bass drum,
+snare, tom, cymbal and hi-hat. The drum map turns each key into a patch and each
+patch says which drum it is.
+
+All five sound together with no voice stealing at all — each is its own piece of
+hardware with its own trigger — so a kick, a snare and a hat on the same beat is
+free.
+
+**It costs three of the nine melodic voices**, chip-wide, not just on that
+channel. Six FM parts and a kit at once is the trade, and `demo2.mma` is exactly
+that.
+
+Two traps in the hardware that no amount of software can hide:
+
+- **Snare and hi-hat share one pitch. Tom and cymbal share another.** A five
+  piece kit is really three pitches. What you *can* do is change a drum's
+  **multiplier**, which is per-drum where the pitch is per-pair — that is how the
+  crash in `demo2` sits far above the tom it shares a channel with.
+- **Two kicks cannot sound at once.** A second kick retriggers the first, which
+  is what a drum machine does anyway.
+
+### What to try to break
+
+- Nine notes at once, then a tenth.
+- A bend, the mod wheel and a glide on the same held note.
+- Drums and melodic parts together, hard, for a long time.
+- Anything that makes the border go **red**.
+
+## The border, and the beat counter
+
+Both are ON in this drop, on purpose. Normally they are not — the border is
+scaffolding for whoever is changing the engine. But nothing has ever run three
+sound devices into this mixer at once, so what it costs is a real question and
+you can see the answer.
+
+**Top right is the beat count.** If something goes wrong, the beat number is how
+to say where.
+
+**The border says where the time is going:**
+
+| colour | |
+|---|---|
+| black | between interrupts — this is the headroom, and wide black is good |
+| white | the engine's tick |
+| light blue | processing MIDI messages |
+| cyan | SID |
+| green | sample voices |
+| light green | a sample being moved into its buffer |
+| yellow | FM |
+| **red** | **the engine ran LATE** |
+
+**Red is the one that matters.** It is sticky — once it goes red it stays red —
+so it cannot be missed and does not need catching in the moment. If you see it,
+the beat counter says when, and that pair is the most useful bug report this
+drop can get.
 
 ## Ring modulation and hard sync
 
@@ -482,6 +566,12 @@ Said plainly, because you will find these anyway:
 | `wave1` | the wave table Delay command at four speeds |
 | `pulse1` | the pulse table — square, narrow, PWM sweep, one-way drift |
 | `demo1` | all of it at once, sixteen bars |
+| `demo2` | **the FM chip** - bass, chords and lead against a drum kit, ten bars, one OPL |
 
-Start with `demo1`, then `pulse1` and `wave1` if you want to hear what the tables
-do on their own.
+**Start with `demo2`.** It is the new thing in this drop and the one most worth
+breaking: four parts and a five piece kit out of one chip, with each part
+arriving on its own so you can hear it arrive. Two bars of drums, then the bass
+and chords, then the lead.
+
+Then `demo1` for everything the SID side does, and `pulse1` and `wave1` if you
+want to hear what the tables do on their own.
