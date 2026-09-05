@@ -47,6 +47,17 @@ VAL_DEL_PULSE		=	15
 ;is 38 characters, and clear of the 80 column edge.
 VAL_DEL_VERCOL		=	48
 
+;And where the two timing numbers sit on the same row: the worst
+;interrupt entry in microseconds, then how many entries outlasted a
+;whole tick.
+;
+;63 and not 58, which is where Rene's are.  The version is fourteen
+;characters from column 48, so it ends at 62 - and numConvPRTINT
+;always writes FIVE, padding rather than skipping, so anything
+;earlier would have the version eat the peak's first digit.
+VAL_DEL_TPKCOL		=	63
+VAL_DEL_TLTCOL		=	71
+
 ;How often the vibrato LFO steps, in Hz, and the millisecond divider
 ;that gets there from the tick.
 ;
@@ -360,7 +371,7 @@ strDelBanner:
 ;The version, drawn beside the banner rather than inside it so this is
 ;the only place the number appears.  Bump it here and nowhere else.
 strDelVersion:
-	.defPStr	"V0.00.85B BETA"
+	.defPStr	"V0.01.92B BETA"
 
 strDelLink:
 	.defPStr	"LINK"
@@ -893,6 +904,53 @@ _deliaChanDraw:
 		RTS
 
 
+	.if	DEF_SYN_TIMES
+;-----------------------------------------------------------
+_deliaShowTimes:
+;-----------------------------------------------------------
+;	The worst interrupt entry in microseconds, and how many
+;	entries outlasted a whole tick.  On the banner row, because
+;	that row is there whichever page is showing - a tester should
+;	not have to find the right page to read a fault.
+
+		LDA	#$00
+		JSR	_deliaRow
+
+		CLC
+		LDA	numConvHeapPtr
+		ADC	#VAL_DEL_TPKCOL
+		STA	numConvHeapPtr
+		LDA	numConvHeapPtr + 1
+		ADC	#$00
+		STA	numConvHeapPtr + 1
+
+		LDA	valBenTPk
+		STA	numConvVALUE
+		LDA	valBenTPk + 1
+		STA	numConvVALUE + 1
+
+		JSR	numConvPRTINT
+
+		LDA	#$00
+		JSR	_deliaRow
+
+		CLC
+		LDA	numConvHeapPtr
+		ADC	#VAL_DEL_TLTCOL
+		STA	numConvHeapPtr
+		LDA	numConvHeapPtr + 1
+		ADC	#$00
+		STA	numConvHeapPtr + 1
+
+		LDA	cntBenLate
+		STA	numConvVALUE
+		LDA	cntBenLate + 1
+		STA	numConvVALUE + 1
+
+		JMP	numConvPRTINT
+	.endif
+
+
 ;-----------------------------------------------------------
 _deliaChanRefresh:
 ;-----------------------------------------------------------
@@ -930,6 +988,10 @@ _deliaChanRefresh:
 		STA	valDelChnTick
 		LDA	cntDelTick + 1
 		STA	valDelChnTick + 1
+
+	.if	DEF_SYN_TIMES
+		JSR	_deliaShowTimes
+	.endif
 
 ;	Which channels are gated.  Walked from the VOICES, because
 ;	that is the direction the map runs - valBenVChn0 says who
@@ -1531,6 +1593,8 @@ deliaIRQ:
 ;	the CIA is not a tick and should not be painted as one.
 	__SYN_RASTER	VAL_SYN_RASTTICK
 
+		JSR	benitoTimeIn
+
 ;	The carry chain needs a label of its OWN.  These used to
 ;	branch to @pulse0, which is past the drain below - so the
 ;	drain ran only when the low byte wrapped, once every two
@@ -1658,6 +1722,8 @@ deliaIRQ:
 @wait0:
 		BIT	$D70F
 		BMI	@wait0
+
+		JSR	benitoTimeOut
 
 @out0:
 ;	Black between interrupts.  The width of the black is the

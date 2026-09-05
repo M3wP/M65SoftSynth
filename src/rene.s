@@ -248,6 +248,13 @@ main:
 
 @nobeat:
 	.endif
+
+	.if	DEF_SYN_TIMES
+;	And the worst entry and the late count, out here for exactly
+;	the same reason - a timing display that cost enough to change
+;	the number it displays would be worse than none at all.
+		JSR	showTimes
+	.endif
 ;		LDA	#$03
 ;		STA	$D020
 ;
@@ -519,6 +526,45 @@ main:
 
 @next0:
 		JMP	main
+
+
+	.if	DEF_SYN_TIMES
+;-----------------------------------------------------------
+showTimes:
+;-----------------------------------------------------------
+;	The worst interrupt entry in microseconds, and how many
+;	entries outlasted a whole tick.  Top of line one, left of
+;	the beat.
+;
+;	Five characters each and eight apart, because numConvPRTINT
+;	always writes five - it pads with spaces rather than skipping
+;	- so anything closer would have one field eat another's last
+;	digit.
+
+		LDA	#<(ADDR_SCREEN + 58)
+		STA	numConvHeapPtr
+		LDA	#>(ADDR_SCREEN + 58)
+		STA	numConvHeapPtr + 1
+
+		LDA	valBenTPk
+		STA	numConvVALUE
+		LDA	valBenTPk + 1
+		STA	numConvVALUE + 1
+
+		JSR	numConvPRTINT
+
+		LDA	#<(ADDR_SCREEN + 66)
+		STA	numConvHeapPtr
+		LDA	#>(ADDR_SCREEN + 66)
+		STA	numConvHeapPtr + 1
+
+		LDA	cntBenLate
+		STA	numConvVALUE
+		LDA	cntBenLate + 1
+		STA	numConvVALUE + 1
+
+		JMP	numConvPRTINT
+	.endif
 
 
 	.if	DEF_SYN_BEATS
@@ -1383,6 +1429,8 @@ plyrIRQ:
 		STA	$D020
 	.endif
 
+		JSR	benitoTimeIn
+
 ;	Left over from bringing the player up.  The values behind these
 ;	are still live - the key loop edits them - it is only the display
 ;	of them that was debug.  Something more useful belongs here once
@@ -1645,6 +1693,8 @@ plyrIRQ:
 ;		STA	$DC0D
 
 @done:
+		JSR	benitoTimeOut
+
 	.if	DEF_SYN_RASTDBG
 ;	The border is this IRQ's own instrument: black between entries,
 ;	white while it works, and RED from the first time it ran late.

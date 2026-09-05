@@ -342,8 +342,29 @@ scaffolding for whoever is changing the engine. But nothing has ever run three
 sound devices into this mixer at once, so what it costs is a real question and
 you can see the answer.
 
-**Top right is the beat count.** If something goes wrong, the beat number is how
-to say where.
+**Top right there are three numbers.** Left to right:
+
+| | |
+|---|---|
+| **peak** | the longest the engine has spent in one interrupt, in microseconds |
+| **late** | how many times it has run past a whole tick — this is what turns the border red |
+| **beat** | where the music is |
+
+**These three are the bug report.** "It went red" says something happened; *"peak
+980, late 3, at beat 412"* says what, how badly, and where to look. If you report
+one thing from this drop, report those.
+
+Peak only ever goes **up** — it is the worst since the program started, so you
+cannot miss it by looking away, and restarting the program is how to clear it.
+
+On **Delia** a tick is a flat millisecond, so the peak reads straight off as a
+percentage: 500 is half the budget gone. On **Rene** the tick is set from the
+tempo and changes with it, so the peak is still meaningful as a cost but there is
+no single number to compare it against — which is why **late** is the one to
+watch there.
+
+For scale: `demo2` — four melodic parts, a five piece kit, nine FM voices —
+peaks around **340** with **late 0**.
 
 **The border says where the time is going:**
 

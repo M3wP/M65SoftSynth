@@ -129,6 +129,25 @@ ADDR_SCREEN			=	$E000
 	.define		DEF_SYN_RASTDBG		1
 	.define		DEF_SYN_BEATS		1
 
+;TIMES puts two numbers on the screen: the WORST interrupt entry
+;seen, in microseconds, and how many entries ran past a whole tick.
+;
+;It exists because the border saying red is not a bug report.  Red
+;says something ran late; these say how much headroom there was and
+;how often it ran out, which is the difference between a machine
+;comfortably inside its budget and one a tester got lucky with.
+;
+;The measurement needs no new clock.  The CIA that generates the
+;tick already counts DOWN from its latch, so the difference between
+;the top and the bottom of an entry IS its cost - and no latch is
+;needed, which matters because Rene's moves with the tempo.
+;
+;A borrow in that subtraction means the timer reloaded part way
+;through, so the entry outlasted a tick.  That is the same fault
+;Rene finds from the CIA's flag, and unlike reading $DC0D it cannot
+;destroy the tick it is measuring.
+	.define		DEF_SYN_TIMES		1
+
 ;Quincy measures the OPL's sample rate as well as the CIA and the
 ;SID.  It matters because the FM's F-number table scales with it
 ;and nothing establishes what the core clocks the OPL from - see

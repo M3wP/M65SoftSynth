@@ -841,7 +841,14 @@ TYPE_NAMES = {0x10: 'voice', 0x20: 'sample', 0x30: 'OPL',
 # Reserved in the protocol, not yet in the synth.  Delia receives and
 # verifies these in full and then refuses them at REC CLOSE, so the day the
 # driver lands it is one branch there and nothing here changes.
-TYPE_RESERVED = (0x30, 0x50)
+#   $30 came off this list when herbie arrived, and scott.s came off
+#   it in the same change - this one was simply missed, and went on
+#   printing "Delia will refuse this" against every OPL patch in a
+#   bank Delia takes perfectly well.
+#
+#   $50 stays, correctly.  The chip-global record is designed and not
+#   built, and DEVICE END really will fail its count.
+TYPE_RESERVED = (0x50,)
 
 
 def vlq(n):

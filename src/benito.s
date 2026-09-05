@@ -979,6 +979,35 @@ valBenRel0:
 	.byte		$FF
 	.endrepeat
 
+	.if	DEF_SYN_TIMES
+;The CIA timer as this interrupt entry began.  It counts DOWN, so
+;the difference at the end is what the entry cost.
+valBenT0:
+	.word		$0000
+
+;The worst entry seen, in CIA counts - which are about 1.015
+;microseconds each whatever the CPU is doing, so the number reads as
+;microseconds without any conversion and without claiming a
+;precision it has not got.
+	.export	valBenTPk
+valBenTPk:
+	.word		$0000
+
+;How many entries outlasted a whole tick.  The border going red says
+;it HAPPENED; this says how OFTEN, and that is the difference
+;between a glitch and a machine that cannot keep up.
+	.export	cntBenLate
+cntBenLate:
+	.word		$0000
+
+;Scratch for the subtraction.  Its own bytes rather than valBenTmp0,
+;because this runs at the very end of an entry and borrowing a
+;scratch byte the engine also uses is how a timing facility comes to
+;cause the fault it is measuring.
+valBenTDt:
+	.word		$0000
+	.endif
+
 ;Set when any channel in the map is OPL with PERKEY - which is a
 ;drum kit, and means rhythm mode.  Chip global, so one flag for the
 ;whole map rather than one per channel.
@@ -1834,6 +1863,77 @@ benitoPulse:
 		INX
 		CPX	#VAL_BEN_NUMSVCE
 		LBNE	@loop0
+
+		RTS
+
+
+;-----------------------------------------------------------
+benitoTimeIn:
+;-----------------------------------------------------------
+;	Note where the tick timer stands as this entry begins.
+;
+;	Called by each program from its own interrupt, the same way
+;	benitoModulate is - and for the same reason, that the two
+;	programs do not share one.
+
+	.if	DEF_SYN_TIMES
+		LDA	$DC04
+		STA	valBenT0
+		LDA	$DC05
+		STA	valBenT0 + 1
+	.endif
+
+		RTS
+
+
+;-----------------------------------------------------------
+benitoTimeOut:
+;-----------------------------------------------------------
+;	What this entry cost, into the peak - and count it if it
+;	outlasted a whole tick.
+;
+;	Clobbers .A and the flags, so it belongs after the engine has
+;	finished and before the registers are pulled.
+
+	.if	DEF_SYN_TIMES
+		SEC
+		LDA	valBenT0
+		SBC	$DC04
+		STA	valBenTDt
+		LDA	valBenT0 + 1
+		SBC	$DC05
+		STA	valBenTDt + 1
+
+;	A BORROW means the timer reloaded part way through, so this
+;	entry outlasted a tick.  The elapsed value is meaningless in
+;	that case - it has wrapped - so it is counted and not
+;	measured.
+		BCS	@peak0
+
+		INC	cntBenLate
+		BNE	@exit0
+		INC	cntBenLate + 1
+
+		RTS
+
+@peak0:
+		LDA	valBenTDt + 1
+		CMP	valBenTPk + 1
+		BCC	@exit0
+		BNE	@keep0
+
+		LDA	valBenTDt
+		CMP	valBenTPk
+		BCC	@exit0
+
+@keep0:
+		LDA	valBenTDt
+		STA	valBenTPk
+		LDA	valBenTDt + 1
+		STA	valBenTPk + 1
+
+@exit0:
+	.endif
 
 		RTS
 
