@@ -567,6 +567,77 @@ def env1():
     return s
 
 
+def leg1():
+    """CC 68, legato, on a SID channel and a sample channel.
+
+    A note on for a channel that is already sounding changes the PITCH
+    instead of retriggering.  That only means anything when notes
+    OVERLAP, so every legato part here overlaps them on purpose - which
+    also tests the other half of it, because the note off for a key the
+    voice has already left behind has to be dropped rather than
+    stopping the phrase.
+
+        ch 0   SID0 voice 0, a sustained saw
+        ch 9   DAC voice 0, the long kick - pitched, NOT per key
+
+    Each device gets the same four parts, SID first:
+
+        0   the reference.  Four separate notes, gaps between them,
+            legato off.  Four attacks.
+        1   CC 68 on, the same four notes OVERLAPPING by a beat.  One
+            attack and the pitch stepping under it.  A second attack
+            anywhere in here is the bug.
+        2   the arpeggio, which is the same feature and the reason
+            there is not an arpeggio feature.  Thirty seconds of a
+            three note figure at 1/32, each note one tick longer than
+            its slot so the next one lands before the last one's off.
+        3   CC 121, then two separate notes again - they must attack
+            like part 0 did, which is what says CC 121 lifts it.
+
+    The sample channel is deliberately not PERKEY.  On a PERKEY channel
+    the key picks the PATCH and every sample plays at its own rate, so
+    legato there changes nothing audible - a drum channel and a glide
+    are a contradiction rather than a case to handle.
+    """
+    s = Score()
+    s.tempo(120)
+
+    s.prog(0, 0, 0)                     # sustained saw
+    s.prog(0, 9, 0)                     # the long kick, pitched
+
+    keys = [48, 52, 55, 60]
+    ARP = 12                            # a 1/32 at 96 PPQN
+
+    for half, ch in enumerate((0, 9)):
+        base = half * BAR * 12
+
+        #	0 - the reference.  Separate notes, legato off.
+        s.cc(base, ch, 121, 0)
+        for i, k in enumerate(keys):
+            s.note(base + i * BAR, ch, k, BEAT, 110)
+
+        #	1 - the same four, overlapping, legato on
+        t = base + BAR * 4
+        s.cc(t - BEAT, ch, 68, 127)
+        for i, k in enumerate(keys):
+            s.note(t + i * BEAT, ch, k, BEAT * 2, 110)
+
+        #	2 - the arpeggio.  One tick of overlap is all it takes: the
+        #	next note on lands before the last note off, so the voice
+        #	never un-gates and the stale off is dropped.
+        t = base + BAR * 8
+        for i in range(BAR * 2 // ARP):
+            s.note(t + i * ARP, ch, keys[i % 3], ARP + 1, 110)
+
+        #	3 - CC 121 puts it back
+        t = base + BAR * 10
+        s.cc(t, ch, 121, 0)
+        s.note(t + BEAT, ch, keys[0], BEAT, 110)
+        s.note(t + BAR, ch, keys[3], BEAT, 110)
+
+    return s
+
+
 def denv1():
     """CC 73 and CC 72 on a SAMPLE channel - the DAC envelope, and that
     its clock starts when the VOICE sounds.
@@ -744,7 +815,8 @@ def svol1():
 
 TESTS = {'ring1': ring1, 'sync1': sync1, 'sync2': sync2, 'demo1': demo1,
          'wave1': wave1, 'pulse1': pulse1, 'tempo1': tempo1,
-         'env1': env1, 'svol1': svol1, 'denv1': denv1}
+         'env1': env1, 'svol1': svol1, 'denv1': denv1,
+         'leg1': leg1}
 
 
 def main():

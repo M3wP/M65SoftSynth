@@ -844,8 +844,28 @@ valBenPedal0:
 	.byte		$00
 	.endrepeat
 
-;CC 72, 73 and 75 - release, attack and decay, per MIDI channel and SID
-;voices only.  A sample voice has no envelope to shape.
+;Legato footswitch, CC 68, per MIDI channel.  Zero off, $FF on.
+;
+;A note on for a channel that is ALREADY sounding changes the pitch
+;instead of retriggering - no re-gate on a SID, no sandyStart on a
+;sample voice.  Off by default, so nothing that has never sent CC 68
+;behaves any differently than it did.
+;
+;This is also the arpeggio feature, and the reason there is not one:
+;rapid note ons on a legato channel ARE a tracker arpeggio, driven
+;from the file instead of an effect column.
+	.export	flgBenLeg0
+flgBenLeg0:
+	.repeat	VAL_BEN_NUMMCHN
+	.byte		$00
+	.endrepeat
+
+;CC 72, 73 and 75 - release, attack and decay, per MIDI channel.
+;
+;Both devices read the same byte and only the application differs: a
+;SID seats it into $D405/$D406 at note on, a sample voice steps a
+;gain from it.  Decay is the exception and is SID only, because a
+;sample voice has no decay stage - note off stops it outright.
 ;
 ;These SET the patch's value rather than scaling it, which is the
 ;opposite of expression and deliberate: a value the channel was told is
@@ -2404,6 +2424,9 @@ _benitoCCChange:
 		CMP	#$40
 		LBEQ	@pedal
 
+		CMP	#$44
+		LBEQ	@legato
+
 ;	The envelope controllers are device independent, because the
 ;	CHANNEL STATE is - both devices read the same byte and only the
 ;	application differs.  A SID seats it into $D405/$D406 at note
@@ -2615,6 +2638,30 @@ _benitoCCChange:
 
 @pedup:
 		JSR	_benitoPedalUp
+
+		RTS
+
+@legato:
+;	CC 68, Legato Footswitch.  64 and up is on, the same
+;	convention as the pedal above, and channel state for the same
+;	reason - it is latched whatever the channel drives.
+;
+;	The spec has a controller for this, so there is no RPN to
+;	invent and no general purpose number to borrow.
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+
+		LDA	valBenBuf0 + 2
+		CMP	#$40
+
+		LDA	#$00
+		BCC	@legoff
+
+		LDA	#$FF
+
+@legoff:
+		STA	flgBenLeg0, X
 
 		RTS
 
@@ -3877,6 +3924,45 @@ _benitoNoteOn:
 ;	root key and native sample rate.
 		JSR	_benitoCalcSmpRate
 
+;	Legato: this channel is already sounding, so the note is a
+;	continuation and only its PITCH is new.  The ring keeps
+;	streaming from where it is, the play position survives and the
+;	envelope carries on - none of which would be true through
+;	sandyStart.
+;
+;	valBenDKey0 is $FF once note off has been handled, and stays
+;	$FF through a release fade, so a note arriving into a fade
+;	retriggers properly rather than gliding out of a dying voice.
+;
+;	On a PERKEY channel this does nothing audible: the key picks
+;	the PATCH there and every sample plays at its own rate.  Legato
+;	on a drum channel is a contradiction rather than a case to
+;	handle.
+		LDA	valBenBuf0
+		AND	#$0F
+		TAY
+
+		LDA	flgBenLeg0, Y
+		BEQ	@dacn0
+
+		LDX	valBenCurDV
+		LDA	valBenDKey0, X
+		CMP	#$FF
+		BEQ	@dacn0
+
+		JSR	_benitoDACKeep
+
+		LDX	valBenCurDV
+		JSR	_benitoDACRate
+
+;	The voice and the key, neither of which the short path has
+;	popped
+		PLA
+		PLA
+
+		RTS
+
+@dacn0:
 ;	Keep what a live rate will be rebuilt from, before anything
 ;	below has a chance to reuse valBenTmp3.
 		JSR	_benitoDACKeep
@@ -4054,6 +4140,58 @@ _benitoNoteOn:
 		RTS
 
 @tstvpch:
+;	Legato: the first voice of this channel that is still sounding
+;	takes the new pitch, and its gate is never touched - so the
+;	envelope, the wave table and the pulse sweep all carry on from
+;	where they stand.
+;
+;	Tested BEFORE the allocator runs.  On a POLY channel it would
+;	otherwise hand out a second voice for a note that is meant to
+;	stay on the first.
+		LDA	valBenBuf0
+		AND	#$0F
+		TAY
+
+		LDA	flgBenLeg0, Y
+		BEQ	@vpch0
+
+		TYA
+		LDX	#$00
+
+@legs0:
+		CMP	valBenVChn0, X
+		BNE	@legs1
+
+		LDY	valBenVKey0, X
+		CPY	#$FF
+		BNE	@legs2
+
+@legs1:
+		INX
+		CPX	#VAL_BEN_NUMSVCE
+		BNE	@legs0
+
+		BRA	@vpch0
+
+@legs2:
+;	The new key, then the frequency rebuilt from it through the
+;	same routine the bend uses - so a glide arriving later
+;	composes with the wheel exactly as everything else does.
+		PLA
+		STA	valBenVKey0, X
+
+		JSR	_benitoCalcBFrq
+
+		LDA	valBenVBfqL0, X
+		STA	valBenTmp3
+		LDA	valBenVBfqH0, X
+		STA	valBenTmp3 + 1
+
+		JSR	_benitoWrSIDFrq
+
+		RTS
+
+@vpch0:
 ;	SID voice.  On a MONO channel the map decides it; on a POLY
 ;	channel the allocator picks one of the channel's own.
 		JSR	_benitoAllocVoice
@@ -4356,13 +4494,13 @@ _benitoNoteOff:
 ;-----------------------------------------------------------
 		LDA	valBenBuf0
 		JSR	_benitoChanDev
-		BCS	@exit
+		LBCS	@exit
 
 		CMP	#VAL_BEN_DEV_SID
-		BEQ	@voice
+		LBEQ	@voice
 
 		CMP	#VAL_BEN_DEV_DAC
-		BNE	@exit
+		LBNE	@exit
 
 ;	Audio DMA voice.  A release turns this into a fade rather than
 ;	a stop: the voice keeps sounding, keeps streaming and keeps
@@ -4372,6 +4510,32 @@ _benitoNoteOff:
 ;	Stopping is sandy's job either way, because the ring has to be
 ;	left silent and the alarm disarmed as well as the channel
 ;	disabled.  .X is already the channel.
+;
+;	On a LEGATO channel a note off only counts if it is for the key
+;	the voice is actually sounding.  Legato playing means OVERLAP,
+;	so without this the phrase dies on the first release: the voice
+;	has moved on to a later key and this off belongs to one it left
+;	behind.
+;
+;	Non legato channels keep the old behaviour, where any note off
+;	stops the voice.  The same argument applies to them - and the
+;	SID side has always matched on the key - but changing it is a
+;	change to how every existing file behaves, and that is not what
+;	this is.
+		LDY	valBenDChn0, X
+		CPY	#$FF
+		BEQ	@dleg0
+
+		LDA	flgBenLeg0, Y
+		BEQ	@dleg0
+
+		LDA	valBenBuf0 + 1
+		CMP	valBenDKey0, X
+		BEQ	@dleg0
+
+		RTS
+
+@dleg0:
 		LDY	valBenDChn0, X
 		CPY	#$FF
 		BEQ	@dstop
@@ -4694,6 +4858,12 @@ _benitoResetCtrl:
 		STA	valBenAtk0, X
 		STA	valBenDcy0, X
 		STA	valBenRel0, X
+
+;	Legato off.  It is a pedal in all but name and the spec resets
+;	the pedals - which is also what makes a sequencer that left it
+;	down something a tester can recover from.
+		LDA	#$00
+		STA	flgBenLeg0, X
 
 		JSR	_benitoPedalUp
 

@@ -39,10 +39,11 @@ last two reorderings had to be applied eight times.
    and that is fixed too: **Rene's modulation clock was the MIDI tick**, so
    every envelope time scaled with the tempo. It runs at a true 250Hz now,
    measured. See `STRUCTURE.md`, "The clock under it".
-4. **The remaining controllers** - legato, then portamento, then loop
-   suppression. Suppression needs nothing from the expansion below: with no
-   expansion a suppressed loop plays once and reaches its tail, which is the
-   answer it should give anyway.
+4. **The remaining controllers.** ~~Legato~~ is DONE on both devices, with
+   `test/leg1` - which means portamento's trigger rule is now defined rather
+   than guessed. Portamento next, then loop suppression. Suppression needs
+   nothing from the expansion below: with no expansion a suppressed loop plays
+   once and reaches its tail, which is the answer it should give anyway.
 5. **Rene's build knobs**, then the loaders, then the panels.
 6. **Loop expansion**, whenever. It is an optimisation and nothing waits on
    it - only on the record field being reserved for it.
@@ -292,23 +293,23 @@ be switchable, and off by default in something a tester runs.
 
 Three, and the order matters because the second depends on the first.
 
-### Legato, CC 68
+### ~~Legato, CC 68~~ - DONE
 
-A note on arriving at a channel that is already sounding **changes the pitch
-instead of retriggering**. CC 68 is the Legato Footswitch and is in the spec
-for exactly this, so it wants no RPN and no invention.
+Built on both devices, exactly as sketched, and it is written up in
+`STRUCTURE.md` under "Legato changes the pitch, not the voice". `test/leg1`
+gives each device four parts: a reference, an overlapping phrase, an arpeggio
+and CC 121 putting it back.
 
-- **SID**: do not re-gate. Rewrite the frequency and leave the envelope where
-  it stands.
-- **DAC**: do not call `sandyStart`. Update the base note and call
-  `_benitoDACRate`. The ring keeps streaming, the play position is preserved
-  and the envelope is untouched - nearly free, because that machinery went in
-  with the sample envelope.
+**One thing came out of building it that was not in the sketch.** Legato playing
+means notes OVERLAP, so a note off arrives for a key the voice has already left
+behind - and a DAC note off stopped the voice whatever key it named, which would
+have killed every legato phrase on its first release. It now matches on
+`valBenDKey0`, but only on legato channels.
 
-**This is also the answer to tracker arpeggio.** Rapid note ons on a legato
-channel change pitch without retriggering, which is the same effect driven
-from the MIDI file instead of an effect column. There is no arpeggio feature
-to build.
+That leaves a real asymmetry worth someone's decision later: the SID side has
+always matched on the key, non-legato DAC channels still do not, and the same
+argument applies to them. It was left alone because changing it changes how
+every existing file behaves, which is a different job from adding a controller.
 
 ### Portamento, CC 5 and CC 65
 

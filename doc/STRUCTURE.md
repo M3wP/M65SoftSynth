@@ -1057,6 +1057,48 @@ now goes through `sandy` like everything else, and All Sound Off and All Notes
 Off stop meaning the same thing on a sample channel: 120 stops dead, 123 runs
 the release.
 
+## Legato changes the pitch, not the voice
+
+CC 68 is the Legato Footswitch and the spec has it for exactly this, so there is
+no RPN to invent and no general purpose number to borrow. `flgBenLeg0` is one
+byte a channel, off by default, latched on 64 and up like the sustain pedal
+beside it.
+
+A note on for a channel that is **already sounding** takes a short path:
+
+- **SID** - the first voice of that channel whose `valBenVKey0` is not `$FF`
+  takes the new key, `_benitoCalcBFrq` rebuilds its base frequency and
+  `_benitoWrSIDFrq` writes it. The gate is never touched, so the envelope, the
+  wave table and the pulse sweep all carry on from where they stand. Tested
+  **before** `_benitoAllocVoice` runs, or a POLY channel would hand out a second
+  voice for a note meant to stay on the first.
+- **DAC** - `_benitoDACKeep` takes the new base note and rate, `_benitoDACRate`
+  rebuilds the pitch, and that is all. No `sandyStart`, so the ring keeps
+  streaming and the play position survives. Nearly free, because that machinery
+  went in with the sample envelope.
+
+**The note off had to change with it, and that is the part worth stating.**
+Legato playing means notes OVERLAP. So the off for a key the voice has already
+left behind arrives while a later note is sounding, and if it stopped the voice
+the phrase would die on its first release. On a legato channel a DAC note off is
+honoured only when its key matches `valBenDKey0`. The SID side has always
+matched on the key - its note off searches for the voice sounding it - so only
+the sample side needed the change.
+
+Non-legato channels keep the old behaviour, where any note off stops the sample
+voice. The same argument applies to them, and the asymmetry with the SID is
+real, but changing it changes how every existing file behaves and that was not
+this job.
+
+**This is the arpeggio feature.** Note ons faster than the notes are long, on a
+legato channel, never re-gate - they step the pitch. That is a tracker arpeggio
+driven from the file rather than an effect column, and it is why there is no
+arpeggio feature and no plan to build one.
+
+It is also what defines portamento's trigger rule before portamento exists:
+glide when the note is legato, jump when it is not. Built the other way round,
+that rule would have been a guess.
+
 ## Volume on a SID is chip state
 
 CC 7 did nothing at all on a SID channel until now. It was handled only in the

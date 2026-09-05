@@ -151,6 +151,7 @@ channel numbers.
 | 10 | pan — **sample channels only**, SID panning is not built yet |
 | 11 | expression |
 | 64 | sustain pedal |
+| 68 | legato — a note on for a channel that is already sounding changes its **pitch** instead of retriggering |
 | 70 | filter mode and routing: 0 off, 1 low, 2 band, 4 high, 5 notch |
 | 71 | filter resonance |
 | 72, 73 | release and attack — SID **and** sample channels |
@@ -163,6 +164,21 @@ channel numbers.
 
 Pitch bend works. Velocity scales the patch's sustain *down*, so write a patch as
 it should sound at full velocity.
+
+**Legato is also the arpeggio.** Turn CC 68 on and send note ons faster than the
+notes are long, and the voice never re-gates - it just steps through the pitches.
+That is a tracker arpeggio, driven from the file instead of an effect column, and
+it is why there is no arpeggio feature to look for.
+
+It only does anything when notes **overlap**, because "already sounding" is what
+it tests. Two notes end to end retrigger exactly as they always did. On a PERKEY
+drum channel it changes nothing audible at all: there the key picks the *patch*
+and every sample plays at its own rate.
+
+One thing to know, because it is a real behaviour change on a legato channel: a
+note off is honoured only if it is for the key the voice is actually sounding.
+Legato playing means overlap, so without that the phrase would die on the first
+release. Channels that never send CC 68 are untouched.
 
 **The filter is chip state, not channel state.** One cutoff, one resonance and
 one mode for all three voices of a SID. Two channels sharing a chip share its
