@@ -75,35 +75,56 @@ is:
 
 | offset | contents |
 |---|---|
-| +0, +1 | F-number low, then block and F-number high - **a percussion voice's fixed pitch** |
+| +0 | **fixed note**, as a MIDI note. `$00` means play the key you were given |
+| +1 | **fine tune**, signed, in 256ths of a semitone |
 | +2 | `$C0` - feedback and connection, **low nibble only** - see the driver rules |
 | +3 to +7 | modulator: `$20 $40 $60 $80 $E0` |
 | +8 to +12 | carrier: `$20 $40 $60 $80 $E0` |
-| +$0D | **role** - see rhythm mode below |
+| +$0D | **role** - `$00` melodic, `$01` BD, `$02` SD, `$03` TOM, `$04` TC, `$05` HH |
+| +$0E | **transpose**, signed, in semitones |
+| +$0F | reserved |
 
-Fourteen bytes of the sixteen. A rhythm voice's single operator lives in the
-**carrier** slot, which is why `_setup_rhythm` offsets by `+$08`; the bass
-drum is the exception and takes the full pair through `_setup_channel`.
+Sixteen bytes, so `BEN_OPCH_REF` is a type byte plus `meta[8]` plus these -
+**25 bytes**, two more than `BEN_VPCH_REF`. One page, one record, no
+multi-page anything.
 
-That makes the new record:
+A rhythm voice's single operator lives in the **carrier** slot, which is why
+`_setup_rhythm` offsets by `+$08`; the bass drum is the exception and takes the
+full pair through `_setup_channel`.
 
-    .struct BEN_OPCH_REF
-        type    .byte
-        core    .tag    BEN_OPCH_CORE   ; meta[8] + the 14 above + transpose
-    .endstruct
+### What changed from the old driver's layout, and why
 
-Twenty-three bytes, exactly the size of `BEN_VPCH_REF`. One page, one record,
-no multi-page anything.
+**Percussion pitch was a raw F-number and block pair at `+0`/`+1`. It is now a
+MIDI note.** That was defensible while everyone assumed the AdLib rate. It is
+not now: this core runs 20.8 cents off it, so a raw F-number lifted from any
+AdLib bank is wrong by that much the moment it is written - and it would not
+retune if `fs` were ever measured again or a core changed underneath. A MIDI
+note goes through the same table as everything else and follows the chip.
 
-**The transpose byte is not optional.** AdLib instrument sets carry a
+It generalises for free, so it is not called "percussion pitch": `$00` means
+play the key, anything else means always play that note, for **any** patch.
+That is what DMX GENMIDI calls a fixed note and it is occasionally wanted on
+melodic patches too.
+
+**`+1` is a fine tune in 256ths of a semitone**, which is not an arbitrary
+unit - it is the engine's own, shared by bend, vibrato and portamento. So it
+adds straight into `valBenPBOf0` and needs no path of its own.
+
+**`+$0E` is transpose in semitones.** AdLib instrument sets carry a
 per-instrument note offset almost universally, and without one a good half of
-any converted bank sits an octave out. One byte, reserved now, whether or not
-the first driver reads it.
+any converted bank sits an octave out.
 
-**The layout above was derived by reading offsets, not from a format spec.**
-`+0` and `+1` as percussion pitch is the least certain part of it and wants
-confirming against a real SCUMM resource before anything writes files in this
-shape.
+**The layout was derived by reading the old driver's offsets, not from a format
+spec.** The operator blocks and the role byte are certain - `_setup_operator`
+and `benitoPrepare` are unambiguous about them - and `+0`/`+1` were the least
+certain part, which is now moot because they are being redefined anyway.
+
+**Dual-voice instruments are declined.** DMX GENMIDI carries two 11-byte voices
+per instrument with a detune between them, for chorusing. It doubles both the
+record and the channel cost - two of nine channels for one note - and the same
+effect belongs on CC 93 in a later device unit, where it can be applied to any
+device rather than only this one. Until then it is an exercise for the
+performer.
 
 ## The envelope, and where it differs from the SID
 
@@ -143,6 +164,25 @@ does not transfer, because there is nothing to step.
 plain sine and the patch's waveform bytes are silently ignored. It is a
 chip-global, and it lives in the `$50` record below.
 
+### Eight waveforms means an OPL3 editor
+
+OPL3 widened the field to three bits and added four more: double-frequency
+half-sine, double-frequency abs-sine, **square**, and a logarithmic sawtooth.
+A PC editor offering eight - square among them - is an OPL3 tool.
+
+**This core is OPL2 only**, confirmed by M3wP: the OPL3 registers are tied to
+`$F`/`$FF`, which is also why the `$C0` high nibble had nothing behind it.
+
+**And the failure is silent.** A YM3812 ignores the upper bits, so a patch
+authored with waveform 6 (square) arrives as `110`, truncates to `10`, and
+plays as waveform 2, abs-sine. No error, nothing obviously wrong, just not the
+instrument that was drawn. **That is InsDesigner's to warn about**, not the
+driver's to mask - masking is the same silent substitution one layer down.
+
+The format needs nothing: the record stores the **whole** `$E0` byte per
+operator rather than a two-bit field, so a core that ever implements the wider
+field makes existing patches start working with no format change.
+
 ## Rhythm mode
 
 `$BD` bit 5. Chip-global. It consumes melodic channels 6, 7 and 8 to make five
@@ -164,6 +204,29 @@ Key-on for a percussion voice is its `$BD` bit, **not** `$B0` bit 5 - which is
 why `_setup_rhythm` masks the bass drum's `$B6` write with `#$DF` on the way
 past.
 
+### Six melodic voices AND five drums, from one MIDI channel
+
+Rhythm mode is not either/or. Channels 0 to 5 stay fully melodic while the
+five percussion voices play, so a piece gets **six FM parts and a kit at the
+same time**.
+
+And the whole kit can run from **one MIDI channel**, which is what a drum part
+usually wants. One device map entry, class `$30`, with **PERKEY** set: the
+drum map turns each key into a patch number, each of those patches carries its
+role byte, and the driver sets that role's bit in `$BD`. Nothing else is
+needed.
+
+**Five-voice polyphony falls out for free.** Each drum is its own hardware with
+its own key-on bit, so a kick, a snare and a hat sound together with no
+allocation logic at all - the role byte *is* the allocation. Two simultaneous
+kicks are not possible, but a second kick retriggering the first is what a drum
+machine does anyway.
+
+The voices are at **fixed channels and cannot be moved**. The map entry should
+still name voice 6 rather than leaving the field meaningless, because that is
+what makes a collision with a melodic entry visible - though a rhythm entry
+consumes **6, 7 and 8**, and only InsDesigner can know that.
+
 Two traps, both worth knowing before a kit is authored:
 
 - **HH and SD share channel 7's F-number and block. TOM and TC share channel
@@ -173,6 +236,84 @@ Two traps, both worth knowing before a kit is authored:
   everything else in the file.** "This channel is OPL with PERKEY" is not a
   local statement. The synth validates nothing, so this is InsDesigner's to
   catch; see the OPL trap section in `DEVICEMAP.md`.
+
+## Controllers
+
+The numbers are ones the SID side already uses, carrying meanings appropriate
+to this device - the pattern CC 7 set, where it is SID master volume on one
+device and sample level on another. An OPL channel never reaches the SID
+branch, so nothing collides.
+
+| CC | on an OPL channel | why this number |
+|---|---|---|
+| 71 | **feedback**, `$C0` bits 3-1 | CC 71 is *Timbre / Harmonic Intensity*, and feedback is exactly that - how hard operator 1 drives itself, adding harmonics until it goes to noise. It is resonance's opposite number: the knob that adds edge |
+| 74 | **modulator TL** | CC 74 is *Brightness*, and on an FM patch the modulator's level **is** brightness. The single most useful live control the chip has |
+| 72 / 73 / 75 | release / attack / decay, **on the carrier** | The carrier's envelope is the loudness envelope, so it carries the same musical meaning it does on a SID voice. The modulator's envelope is timbral and stays patch data |
+| 1 | vibrato depth - **the engine's, not the chip's** | See below |
+
+### The chip's LFO stays patch data
+
+It is much less than the name suggests. **Neither LFO has a rate control at
+all**: tremolo is fixed at 3.7Hz and vibrato at 6.1Hz. Each has a single depth
+**bit** - 1.0dB or 4.8dB, 7 cents or 14 cents - and both bits are **chip
+global**. Per operator there is only an on/off switch each (`$20` bits 7 and
+6).
+
+So a controller aimed at it would reach four discrete states, and moving the
+depth for one channel would move it for **every channel on the chip** - the
+same trap rhythm mode has.
+
+**The engine's own vibrato is strictly better in every respect.** It is
+continuous in depth and in rate, it runs at Delia's 250Hz modulation clock, and
+it is genuinely per channel. The OPL inherits it the moment the interpolated
+F-number lands, because it is the same `valBenPBOf0` that bend and portamento
+already use. The cost is two register writes per voice per modulation tick -
+about 45,000 cycles a second across nine voices, out of forty million.
+
+So the chip's AM and VIB switches stay **patch data**: a character choice baked
+into an instrument, like `EG-type`.
+
+### Velocity, and the trap in it
+
+Loudness is `TL` on the **carrier** - six bits, 0 loudest, 0.75dB a step.
+
+**But which operator is a carrier depends on `CNT`.** With `CNT=0` (FM) only
+operator 2 is heard, so operator 2 scales. With `CNT=1` (additive) **both** are
+heard and **both** must scale. A driver that always scales operator 2 is
+silently wrong on every additive patch, and scaling the modulator in FM mode
+does not change loudness at all - it changes brightness. The bug is inaudible
+in one direction and sounds like a filter sweep in the other.
+
+Worth saying that modulator scaling **is** musically desirable - harder is
+brighter, as on a real instrument - but it has to be a deliberate, separate
+amount rather than a side effect of getting the algorithm wrong.
+
+### MULT stays patch data
+
+`MULT` (`$20` bits 3-0) is the modulator's frequency against the carrier's, and
+**the ratio between the two is the identity of an FM patch** - 1:1 reedy, 2:1
+hollow, 1:2 brassy, distant ratios like 1:15 metallic. It is the most important
+timbral parameter after the envelopes.
+
+It is still patch-only, because it is stepped and identity-defining. Sweeping
+it does not modulate an instrument, it swaps it for a different one.
+
+Two oddities in the encoding, both easy to get wrong: **`0` means x0.5**, not
+x0, and 11, 13 and 15 duplicate 10, 12 and 14 - there is no x11, x13 or x15.
+
+**Ratio and waveform are not the same knob.** The waveform changes one
+operator's own output shape before anything else happens; the ratio decides
+where modulation puts new harmonics, since a carrier at C modulated at M
+produces sidebands at C +/- nM. Ratio is *which* partials exist, modulator TL
+is *how much* of them, waveform is *what shape* each operator contributes going
+in. They compound rather than overlap, and that interaction is much of why
+OPL2 sounds like itself rather than like clean two-operator sine FM.
+
+### There is no panning
+
+OPL2 is mono, `CHA`/`CHB` are OPL3, and this core ties those registers to
+`$F`/`$FF`. **The mixer cannot pan it either.** Worth stating so nobody looks
+for it - CC 10 does nothing on an OPL channel.
 
 ## The `$50` chip-global record
 
@@ -601,5 +742,9 @@ pitch-only updates to their two writes.
   bigger pool than either existing device has. The channel/voice state split
   described in `DEVICEMAP.md` is a prerequisite, not a nicety.
 - **`EG-type` and the key scaling fields have no controller.** They are patch
-  data only for now. Whether they should be reachable live is a real question
-  and it is not answered here.
+  data only, along with `MULT`, the waveforms, and the chip's own AM and VIB
+  switches. That is a deliberate line: patch data is what an instrument *is*,
+  controllers are what a performer *does* to it.
+- **Chorus, on CC 93, in a later device unit.** It is what replaces DMX's
+  dual-voice instruments, and putting it in its own unit means it applies to
+  every device rather than only this one.
