@@ -37,12 +37,12 @@ last two reorderings had to be applied eight times.
    envelope phase, promoted by the modulation walk when the voice actually
    sounds. Portamento is unblocked, and the promotion point is where it
    hooks - see below. Building the fixture for it turned up a second fault
-   and that is fixed too: **Rene's modulation clock was the MIDI tick**, so
+   and that is fixed too: **René's modulation clock was the MIDI tick**, so
    every envelope time scaled with the tempo. It runs at a true 250Hz now,
    measured. See `STRUCTURE.md`, "The clock under it".
 4. ~~**The remaining controllers**~~ - DONE. Legato, portamento and loop
    suppression, with `test/leg1`, `test/port1` and `test/loop1`.
-5. **Rene's build knobs**, then the loaders, then the panels.
+5. **René's build knobs**, then the loaders, then the panels.
 6. **Loop expansion**, whenever. It is an optimisation and nothing waits on
    it - only on the record field being reserved for it.
 
@@ -141,7 +141,7 @@ urgent; both are cheaper to judge once something else needs the main loop.
 
 ## What buffering the song also fixes
 
-**Rene reads the MIDI track off the SD card from inside the IRQ.**
+**René reads the MIDI track off the SD card from inside the IRQ.**
 `readVariLen` calls `bigglesReadByte`, and it is called from the tick right
 after `handleEvent`. Most of those reads come out of bigglesworth's buffer,
 but every sector boundary is a real card read, and a card read landing inside
@@ -248,10 +248,10 @@ remembering because both looked like engine faults:
   exists to rule out. CC 121 lands before it now.
 
 Both were found by ear, on hardware, by someone who could not tell where in
-the file they were - which is why Rene now prints the beat, top right.
+the file they were - which is why René now prints the beat, top right.
 
 **What it is honest to expect.** Parts 3 and 4 are FAULT tests, not level
-tests. The clock error this item fixes is under a millisecond in Rene, because
+tests. The clock error this item fixes is under a millisecond in René, because
 `sandyPoll` follows the tick closely, and the envelope starts from a gain of
 zero whether or not it was promoted early - so nothing about it is audible.
 Delia is the one that can stretch it, since `nigelPoll` runs first and network
@@ -273,7 +273,7 @@ them off for the wrong reason.** A border write is four cycles. The beat print
 is under a thousand cycles twice a second at 120bpm - five parts per million of
 a 40MHz machine - and it runs in the main loop rather than the tick. They are
 off because scaffolding does not ship, not because they cost anything. Turning
-them off saved 131 bytes in Rene and 17 in Delia.
+them off saved 131 bytes in René and 17 in Delia.
 
 There is no console or serial output on the machine at all, and there never was:
 nothing writes `$FFD2` or `$D643`. The printing that scrolls past while a
@@ -341,7 +341,7 @@ reduce to a pitch offset in 256ths of a semitone applied before the rate is
 rebuilt.
 
 **Built as a TIME, not the tempo locked step size sketched above**, and the
-reason is the clock. That sketch was written while Rene stepped modulation once
+reason is the clock. That sketch was written while René stepped modulation once
 per MIDI tick, so tempo locking was what came free. A fixed 250Hz clock in both
 programs turned that around: a rate in real time is now the thing that costs
 nothing, and a glide that changed length when the tempo changed would be the
@@ -522,9 +522,9 @@ note.
 The two fixed-time rows are settled and built. Portamento is the row still to
 do, and its placement in this table is the decision above.
 
-## Rene should be configurable
+## René should be configurable
 
-If applications are to embed Rene, they need to trim what they do not use.
+If applications are to embed René, they need to trim what they do not use.
 There are five build switches today - `DEF_RENE_USEMINI`, `DEF_RENE_IRQDBG`,
 `DEF_DELIA_USEDHCP`, `DEF_NIG_FLIPSVC`, `DEF_SND_USEALARM` - and they exist
 because somebody needed each one, not as a policy.
@@ -533,7 +533,7 @@ because somebody needed each one, not as a policy.
 |---|---|
 | `SIZ_SND_CHUNK` | `$1000` is the measured sweet spot up to ~11kHz, but a player that never exceeds that can take the 24K back |
 | sample support at all | a game with no sample patches should not carry `sandy` or the rings |
-| the display | Rene draws every pass; an embedded player wants none of it and the CPU back |
+| the display | René draws every pass; an embedded player wants none of it and the CPU back |
 | the disk loader | a game that links its bank in does not need `bigglesworth`/`minime` |
 | number of DAC channels | four rings is 32K; two is 16K |
 | number of SID chips | not every machine or every score wants four |
@@ -554,7 +554,7 @@ and `scott` for SysEx - rather than `sandy`'s. `sandy` should be able to assume
 it, not arrange it.
 
 **Align each sample to a ring chunk boundary.** `SIZ_SND_CHUNK`, not a literal
-`$1000`: the chunk size is one of the Rene knobs above, so writing the number
+`$1000`: the chunk size is one of the René knobs above, so writing the number
 down here would hard-code a configuration into the loaders.
 
 64K is a multiple of 4K, so an aligned chunk-sized read can never cross a bank

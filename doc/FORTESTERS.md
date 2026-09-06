@@ -1,9 +1,9 @@
-# Rene and Delia, for testers
+# René and Delia, for testers
 
 A MIDI software synthesizer for the MEGA65, in two programs sharing one engine.
 Both play on four SIDs and four sample channels.
 
-**Rene** takes a Standard MIDI File with a patch bank stapled to the end and
+**René** takes a Standard MIDI File with a patch bank stapled to the end and
 plays it off the SD card. **Delia** is the same synth with the song taken out
 and a network put in: your DAW opens a session over the LAN and plays it live,
 and the instruments can go down the same wire.
@@ -14,10 +14,10 @@ is *different*, not what is the same. This page is that.
 
 ## What you are actually driving
 
-Everything in the Rene column is measured from the code, not estimated. The
+Everything in the René column is measured from the code, not estimated. The
 classic column is there for orientation and is the half most worth arguing with.
 
-| | classic SID player (reference) | Rene |
+| | classic SID player (reference) | René |
 |---|---|---|
 | SID voices | 3 | **12** — four chips at `$D400/$D420/$D440/$D460` |
 | Sample channels | none | **4** — audio DMA, 8 bit signed |
@@ -358,7 +358,7 @@ Peak only ever goes **up** — it is the worst since the program started, so you
 cannot miss it by looking away, and restarting the program is how to clear it.
 
 On **Delia** a tick is a flat millisecond, so the peak reads straight off as a
-percentage: 500 is half the budget gone. On **Rene** the tick is set from the
+percentage: 500 is half the budget gone. On **René** the tick is set from the
 tempo and changes with it, so the peak is still meaningful as a cost but there is
 no single number to compare it against — which is why **late** is the one to
 watch there.
@@ -403,7 +403,7 @@ zero but leaves the oscillator running.
 
 ## The wave and pulse tables
 
-Both tables step at a **128th note**, one entry per step. Rene takes that from
+Both tables step at a **128th note**, one entry per step. René takes that from
 the file's tempo and division; Delia takes it from the DAW's MIDI timing clock.
 At 125bpm it is 15ms — about 66 steps a second, against the 50 a C64 raster
 player gets.
@@ -415,7 +415,7 @@ most purposes is the same instant.
 
 ### Delia needs the DAW's clock
 
-Rene reads the tempo out of the file. Delia has no file, so it takes it from
+René reads the tempo out of the file. Delia has no file, so it takes it from
 **MIDI timing clock** — and if your DAW is not sending any, Delia falls back to
 125bpm and the tables run at whatever a 128th note is at *that* tempo rather than
 at yours. The symptom is unmistakable once you know it: a passage at half speed

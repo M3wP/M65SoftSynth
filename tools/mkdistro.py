@@ -206,7 +206,8 @@ def tools_readme():
             'voice, and a patch bank holding the instruments. One file',
             'carries the music and everything it needs to make a sound.',
             '',
-            'Rene plays them off the SD card. For Delia the same bank goes',
+            'Ren\u00e9 plays them off the SD card. For Delia the same'
+            ' bank goes',
             'over the network as SysEx - build it with `mkbank sysex` and',
             'send it with `deliasend`.',
             '',
@@ -254,7 +255,12 @@ def build_beta(quiet):
         entries.append((rel('tools', f), 'tools/' + f))
 
     readme = os.path.join(out, 'TOOLS.md')
-    with open(readme, 'w', newline='\n') as fh:
+
+    #   UTF-8 EXPLICITLY.  Without it Python takes the platform
+    #   default, which on Windows is cp1252 - and the acute in Rene's
+    #   name would take the whole distro build down with a
+    #   UnicodeEncodeError.
+    with open(readme, 'w', newline='\n', encoding='utf-8') as fh:
         fh.write(tools_readme())
     entries.append((readme, 'tools/TOOLS.md'))
 

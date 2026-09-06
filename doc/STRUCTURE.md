@@ -1,8 +1,8 @@
-# Rene and Delia - source structure
+# René and Delia - source structure
 
 Two programs, one engine.
 
-**Rene** plays a MIDI file off the SD card. **Delia** is the same synth with the
+**René** plays a MIDI file off the SD card. **Delia** is the same synth with the
 song taken out and a network put in: a PC opens an AppleMIDI session over the LAN
 and plays it live. Everything from `benito.s` down is shared, and neither program
 owns it.
@@ -46,7 +46,7 @@ into the middle of it - which is why the ethernet buffers are DMAed to and from
 | `bigglesworth.s` | SD card DOS replacement (default) |
 | `minime.s` | D81 DOS replacement, selected by `DEF_RENE_USEMINI 1` |
 
-**Rene only:**
+**René only:**
 
 | File | Role |
 |---|---|
@@ -99,9 +99,9 @@ The last two exist because neither table can be checked any other way without a
 MEGA65 and a packet capture, and both are the kind of thing where a single wrong
 offset still assembles and still sends.
 
-## What Rene is for, and why it is not Delia
+## What René is for, and why it is not Delia
 
-Rene began as a game-music player. Its ancestor is the AnotherWorld branch,
+René began as a game-music player. Its ancestor is the AnotherWorld branch,
 where the Amiga game's simple non-standard MOD routines were extracted and
 converted to MIDI, and the intent has always been **a MEGA65 SMF player that
 other applications embed**.
@@ -112,10 +112,10 @@ That sets its requirements, and they are not Delia's:
   `benitoPulse` runs at 48Hz - coarser than the 96Hz quoted elsewhere here.
 - **Sample rates will be low.** 11kHz is the expectation.
 - **Cheap beats smooth.** Grit is where game music goes anyway. Do not add
-  per-tick work to Rene to make something prettier.
+  per-tick work to René to make something prettier.
 
-This is why the LFO decoupling left Rene exactly as it was while Delia moved to
-a fixed 250Hz modulation clock. That is not a compromise in Rene, it is the
+This is why the LFO decoupling left René exactly as it was while Delia moved to
+a fixed 250Hz modulation clock. That is not a compromise in René, it is the
 requirement.
 
 **It also reframes what `sandy` is for.** Large samples are the visible half.
@@ -139,7 +139,7 @@ back. It is a knob, not a default.
 
 ## Architecture
 
-Rene plays a **format-0 Standard MIDI File** with an extra `M65B` chunk appended
+René plays a **format-0 Standard MIDI File** with an extra `M65B` chunk appended
 carrying a patch bank built by the InsDesigner tool (`_OLD/MIDI/tools`). Delia takes
 the same bank, either off the card or over the wire, and plays whatever arrives from
 the network instead of a song.
@@ -698,8 +698,8 @@ pulse, and `reneSetTimer` calls it wherever it sets the CIA:
 Measured out of the model: 5.499 Hz at 48 PPQN, 5.499 at 96, 5.477 at 960, and
 5.478 at 200bpm/960 - flat across both, which is the point.
 
-**That holds for Rene only, and the reason is worth stating.** It works
-because Rene's pulse and Rene's timer are the same thing: `reneSetTimer` is
+**That holds for René only, and the reason is worth stating.** It works
+because René's pulse and René's timer are the same thing: `reneSetTimer` is
 handed the pulse period, so the increment is sized for the rate the LFO is
 actually stepped at.
 
@@ -714,7 +714,7 @@ and each program calls that from the clock it has:
 
 | | clock | increment |
 |---|---|---|
-| Rene | `plyrIRQ`, right after `benitoPulse` | `benitoSetLFORate`, from the pulse period |
+| René | `plyrIRQ`, right after `benitoPulse` | `benitoSetLFORate`, from the pulse period |
 | Delia | the millisecond tick, on a divider, `VAL_DEL_MODHZ` = 250 | `benitoSetLFOStep`, a constant |
 
 Delia's is set **after** `_deliaStartIRQ` calls `reneSetTimer`, which ends by
@@ -969,16 +969,16 @@ lets this ship without changing how any existing bank sounds.
 
 ### The clock under it
 
-A table in milliseconds needs a clock in milliseconds, and Rene did not have
+A table in milliseconds needs a clock in milliseconds, and René did not have
 one. `benitoModulate` was called once per **MIDI tick**, and the tick follows
 the tempo and the PPQN: 192Hz at 120bpm and 96 PPQN, 960Hz at 480. So every
-envelope time in Rene was multiplied by 250/tickrate, and the table meant one
+envelope time in René was multiplied by 250/tickrate, and the table meant one
 thing in Delia and something else next door.
 
 Measured on hardware, reading `valBenDEnvH0` over the monitor while a fixture
 played:
 
-| CC 73 | table | Rene before | Rene now |
+| CC 73 | table | René before | René now |
 |---|---|---|---|
 | 80 | 279ms | 346ms | 287ms |
 | 127 | 2001ms | 2.73s | 1.99s |
@@ -992,7 +992,7 @@ happened to be. That works while the clock has one consumer. It does not scale
 to two, and the envelope proved it - so the clock is fixed instead of each
 consumer being bent to fit it.
 
-Rene accumulates. `valRenModInc` is how much of a modulation step one tick is
+René accumulates. `valRenModInc` is how much of a modulation step one tick is
 worth, 16.16, computed in `reneCalcTimer` from the microseconds per pulse it
 already has; each tick adds it to `valRenModAcc` and runs the whole steps it has
 earned. Above 250Hz of ticks most run none, below it some run two, and the
@@ -1129,7 +1129,7 @@ On the four sample channels CC 7 is unchanged and genuinely per channel.
 Per channel, as the MIDI spec has them - a sequencer emits them on every
 channel it used.
 
-| CC | | what Rene does |
+| CC | | what René does |
 |---|---|---|
 | 120 | All Sound Off | stops the oscillator dead through the SID TEST bit |
 | 121 | Reset All Controllers | resets the controllers, leaves notes sounding |
@@ -1166,7 +1166,7 @@ sustain of 15 seats at 11, and expression 64 pulls that to 5 - where it stays
 through the reset, because the SID envelope cannot climb back to a higher
 sustain. Only the bend and the vibrato come back.
 
-Rene ignores the data byte on all of these. `alloff1` sends 123 with values 125,
+René ignores the data byte on all of these. `alloff1` sends 123 with values 125,
 0 and 2, and all three act. That is the usual lenient reading; the spec asks for
 zero but nothing sensible refuses on it.
 

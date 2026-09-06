@@ -16,7 +16,7 @@ wrong, and which decisions were measured rather than argued.
 
 ## Where it started - two divergent forks
 
-Rene grew by accretion from several earlier programs and existed as two forks
+René grew by accretion from several earlier programs and existed as two forks
 in `_OLD/`, each holding one half of a working solution:
 
 | | `_OLD/MIDI` | `_OLD/AnotherWorld` |
@@ -231,7 +231,7 @@ number* pointed at.
 ## Delia's vibrato was 66x too slow
 
 `benitoSetLFORate` sizes the phase increment from the period `reneSetTimer` was
-handed. Rene's pulse and Rene's timer are the same thing, so it was always
+handed. René's pulse and René's timer are the same thing, so it was always
 correct there. Delia hands it a millisecond but steps `benitoPulse` on a
 countdown *inside* that tick, at the 128th note - an increment sized for a 1kHz
 step, taken at 66Hz. 5.5Hz of vibrato came out near 0.37 and moved with tempo

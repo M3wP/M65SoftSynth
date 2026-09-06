@@ -27,7 +27,7 @@ it is **on every machine** - there is no expansion module to detect and no
 graceful-degradation path to write.
 
 **Xemu is not a target.** It supports neither the audio DMA interrupts nor the
-network interface, so neither Rene nor Delia runs there at all. The old
+network interface, so neither René nor Delia runs there at all. The old
 driver's `DEF_BEN_USEXEMU` switch and its alternate `$0FE00000` register
 window are dead weight and should not be carried across; nor should the
 `$D067` bit 5 REALHW test the DRO player uses to choose between them.
