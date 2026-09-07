@@ -250,6 +250,10 @@ CCPLAN = [
     'CC 72         3 notes, release fast then slower then slowest',
     'CC 64         pedal DOWN, 4 staccato notes, they should all ring',
     'CC 64         pedal UP - all four stop together',
+    'CC 11         one held note, expression down to nothing and BACK UP',
+    '  the return is the part that matters - a SID cannot do it',
+    'CC 7          TWO notes on two channels, fader on channel 0 only',
+    '  the second note must not move - on a SID it would',
     'CC 121        reset, then one plain note - the patch as authored',
 ]
 
@@ -337,7 +341,39 @@ def ccsong(patch):
 
     cc(0x40, 0, 192)
 
-#   8.  Reset, then one plain note - the patch exactly as authored.
+#   8.  CC 11, expression, under ONE held note - down to nothing and
+#       BACK UP, which is the entire claim.  A SID cannot do the
+#       second half: its sustain is a ceiling the envelope can only
+#       fall to, so _benitoVExpr carries an explicit refusal.  Total
+#       level is a direct attenuator and _herbieVApply rebuilds it
+#       from the patch shadow every time, so both directions sound.
+#
+#       A section that only faded away would look exactly like this
+#       one working.  The return is what to listen for.
+    add(GAP, 0x90, 69, 100)
+    for v in (127, 96, 64, 32, 8, 0, 8, 32, 64, 96, 127):
+        cc(0x0B, v, 36)
+    add(36, 0x80, 69, 0)
+    cc(0x0B, 127)
+
+#   9.  CC 7, and that it is PER CHANNEL.  Two FM voices sound
+#       together, a fifth apart so they are told apart by ear, on
+#       channels 0 and 1.  The fader moves on channel 0 ONLY.
+#
+#       Channel 1 holding its level throughout is the result.  On a
+#       SID this controller is master volume for the whole chip and
+#       the pair would move together - the OPL has a total level per
+#       operator, so nothing has to be shared.
+    add(GAP, 0xC1, patch)
+    add(0, 0x90, 69, 100)
+    add(0, 0x91, 62, 100)
+    for v in (127, 96, 64, 32, 8, 0, 8, 32, 64, 96, 127):
+        cc(0x07, v, 36)
+    add(36, 0x80, 69, 0)
+    add(0, 0x81, 62, 0)
+    cc(0x07, 127)
+
+#   10. Reset, then one plain note - the patch exactly as authored.
     add(GAP, 0xB0, 0x79, 0x00)
     note(69, 100, 192)
 
@@ -598,6 +634,14 @@ def playable(bank, patch, poly, cc=False, mod=False, pol=False,
         trk = song(patch, poly)
     chan = default_map()
     chan[0] = [DEV_OPL, (FLG_POLY if poly else 0) | 0]
+
+    #  A second FM channel, for the controller fixture's CC 7
+    #  section and nothing else - the whole point of that section is
+    #  a voice on another channel that must NOT move, and one
+    #  channel cannot show it.  Only for --cc, so no other fixture's
+    #  map changes.
+    if cc:
+        chan[1] = [DEV_OPL, 1]
 
     #  M65D BEFORE M65B, which is the order every working fixture uses
     #  and is not cosmetic: the patch loader reads records until a read

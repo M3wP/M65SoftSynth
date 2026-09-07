@@ -281,6 +281,14 @@ The same result proves `$D729 + channel * 16` is genuinely **side dependent**
 rather than a fixed bus. A fixed bus would make the correct table all zeroes,
 and channel 3 would have been mirrored too. It was not.
 
+**Heard on 2026-09-08**, on `tools/mkpancheck.py`'s fixture and against the
+corrected table: four sets of beeps, every one left then right. So all four
+entries are right, and each one reported on itself rather than on an average.
+The sweep was *"perfectly smooth - no lurching, no gap, not even a noticeable
+plateau"*, which confirms the other claim in that routine - the pan is
+**constant power** through `valBenSinT0`, about 3dB down at centre, not the
+linear 6dB crossfade its header described for far too long.
+
 The four SIDs are wired `R, R, L, L`, which was established separately and was
 already correct in the documentation.
 

@@ -16,11 +16,16 @@ channel map), `CLOCKS.md` (the SID clock), `DELIA.md` (the wire format),
 Cheap to clear and worth clearing first, because each one is a thing currently
 believed rather than known.
 
+**Cleared 2026-09-08: the DAC pan wiring.** `test/pancheck.mma` gave four sets
+of beeps, every one left then right, so all four `valBenDSid0` entries are
+correct and `L, L, R, R` is now heard rather than inferred. The sweep was
+*"perfectly smooth - no lurching, no gap, not even a noticeable plateau"*,
+which is the constant-power pan confirmed as well. `demo1`'s hats at CC 10 = 80
+no longer need a special listen.
+
 | | what to listen for |
 |---|---|
-| `test/pancheck.mma` | **the wiring, properly.** Eight hits, each voice alone at a different pitch, hard left then hard right. Every voice must go LEFT then RIGHT; one that goes the other way round has its own `valBenDSid0` entry wrong and says nothing about the other three, so report all four. Part 9 is a slow sweep and asks a different question - the pan is constant power, so it should cross the middle without dipping |
-| `demo1`, after the wiring fix | the hats sit at CC 10 = 80. Before the fix they came out on the wrong side of centre on two of the four DAC channels |
-| **any FM channel, riding CC 11** | expression should go DOWN and back UP on a held note. That is the whole point of it here and it is what the SID cannot do. Then CC 7, which should be per channel - a second FM channel beside it must not move |
+| `test/_opl/cc1.mma` | sections **9 and 10**, which are new. 9 is CC 11 under one held note: it must fade to nothing and **come back up**, and only the return proves anything - a fade alone is what a SID does. 10 is CC 7 with two FM voices sounding a fifth apart on channels 0 and 1, fader on channel 0 only: **channel 1 must not move.** On a SID it would, that being master volume for the whole chip |
 | **the DAC, at all** | it is about 4dB louder. `VAL_BEN_CHVOLDEF` went from 64 to the General MIDI 100, so `tools/mkbalance.py` needs running again before any coefficient is trusted |
 | **a PERKEY sample channel, wheel up** | sample drums wobble now. `test/olskool/` is what was waiting on it. SID and OPL kits must still refuse |
 | `test/env1`, `test/svol1` | the controllers themselves are verified; these fixtures are not |
