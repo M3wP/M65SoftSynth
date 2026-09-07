@@ -648,26 +648,26 @@ object InsDesignerMainDMod: TInsDesignerMainDMod
     end
     object ActFileNew: TAction
       Category = 'File'
-      Caption = '&New Device'
+      Caption = '&New Configuration'
       ShortCut = 16462
       OnExecute = ActFileNewExecute
     end
     object ActFileOpen: TAction
       Category = 'File'
-      Caption = '&Open Device...'
+      Caption = '&Open Configuration...'
       ShortCut = 16463
       OnExecute = ActFileOpenExecute
     end
     object ActFileSave: TAction
       Category = 'File'
-      Caption = '&Save Device'
+      Caption = '&Save Configuration'
       ShortCut = 16467
       OnExecute = ActFileSaveExecute
       OnUpdate = ActFileSaveUpdate
     end
     object ActFileSaveAs: TAction
       Category = 'File'
-      Caption = 'Save Device &As...'
+      Caption = 'Save Configuration &As...'
       OnExecute = ActFileSaveAsExecute
     end
     object ActFileExit: TAction
@@ -698,7 +698,7 @@ object InsDesignerMainDMod: TInsDesignerMainDMod
     Top = 100
   end
   object OpenDialog3: TOpenDialog
-    Title = 'Open Device...'
+    Title = 'Open Configuration...'
     DefaultExt = '.syx'
     Filter = 'Device Files (*.syx;*.mma)|*.syx;*.mma|System Exclusive (*.syx)|*.syx|Instrument MIDI (*.mma)|*.mma|All Files (*.*)|*.*'
     Options = [ofReadOnly, ofFileMustExist, ofEnableSizing, ofViewDetail]
@@ -714,7 +714,7 @@ object InsDesignerMainDMod: TInsDesignerMainDMod
     Top = 244
   end
   object SaveDialog1: TSaveDialog
-    Title = 'Save Device As...'
+    Title = 'Save Configuration As...'
     DefaultExt = '.syx'
     Filter = 'System Exclusive (*.syx)|*.syx|All Files (*.*)|*.*'
     Options = [ofOverwritePrompt, ofPathMustExist, ofEnableSizing, ofViewDetail]

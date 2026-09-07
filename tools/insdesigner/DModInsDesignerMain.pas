@@ -92,12 +92,17 @@ type
         procedure FreeBanks;
         procedure Rebuild;
 
-        function  ConfirmDiscard: Boolean;
+        function  SaveNow: Boolean;
 
     public
         procedure OpenPatch(const APatch: TPatch);
 
         function  Modified: Boolean;
+
+{       Public because the main form's OnCloseQuery asks it.  Every
+        way out of the program goes through there, so the question
+        cannot live entirely inside the data module's own actions. }
+        function  ConfirmDiscard: Boolean;
 
         procedure NewDevice;
         procedure LoadDevice(const AFileName: string);
@@ -242,13 +247,51 @@ function TInsDesignerMainDMod.Modified: Boolean;
     Result:= False;
     end;
 
+{   Save to the file we have, or ask for one.  Returns False when the
+    work is still unsaved afterwards - which is what a cancelled Save
+    As means, and the caller has to treat that as "do not proceed"
+    rather than as a save. }
+function TInsDesignerMainDMod.SaveNow: Boolean;
+	begin
+    if  FFileName = '' then
+        ActFileSaveAs.Execute
+    else
+        SaveDevice(FFileName);
+
+    Result:= not Modified;
+	end;
+
+{   Asked before anything that would lose the configuration - New,
+    Open, and leaving.  True means go ahead.
+
+    Three answers rather than two.  The old question was "discard
+    those changes?" with Yes and No, which offers to throw the work
+    away or to stay put and never offers the thing somebody standing
+    in this dialog almost always wants. }
 function TInsDesignerMainDMod.ConfirmDiscard: Boolean;
 	begin
-    Result:= (not Modified)
-            or (MessageDlg('Unsaved changes',
-                    'This device has been changed since it was last saved.'
-                    + LineEnding + 'Discard those changes?',
-                    mtConfirmation, [mbYes, mbNo], 0) = mrYes);
+    Result:= True;
+
+    if  not Modified then
+        Exit;
+
+    case MessageDlg('Unsaved changes',
+            'This configuration has been changed since it was last'
+            + ' saved.' + LineEnding
+            + 'Save it before continuing?',
+            mtConfirmation, [mbYes, mbNo, mbCancel], 0) of
+        mrYes:
+{           A cancelled Save As leaves the work unsaved, and going on
+            regardless would discard it after being asked to keep it -
+            the one outcome nobody chose. }
+            Result:= SaveNow;
+
+        mrNo:
+            Result:= True;
+
+        else
+            Result:= False;
+        end;
 	end;
 
 procedure TInsDesignerMainDMod.NewDevice;
@@ -458,7 +501,7 @@ procedure TInsDesignerMainDMod.CreateNewFMVocPatch;
         begin
         MessageDlg('No room for another FM patch',
                 'The OPL takes ' + IntToStr(VAL_FMV_NUMPTCH)
-                + ' patches, and this device already has them all.',
+                + ' patches, and this configuration already has them all.',
                 mtInformation, [mbOK], 0);
 
         Exit;
@@ -604,10 +647,13 @@ procedure TInsDesignerMainDMod.ActFileSaveAsExecute(Sender: TObject);
         SaveDevice(SaveDialog1.FileName);
 	end;
 
+{   Close the window rather than terminating, so the question lives in
+    exactly one place however somebody leaves - the menu, the X, or
+    Alt-F4.  Application.Terminate skips CloseQuery, so asking here as
+    well would have asked twice. }
 procedure TInsDesignerMainDMod.ActFileExitExecute(Sender: TObject);
 	begin
-    if  ConfirmDiscard then
-        Application.Terminate;
+    InsDesignerMainForm.Close;
 	end;
 
 end.

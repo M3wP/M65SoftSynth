@@ -30,6 +30,7 @@ type
         ToolButton1: TToolButton;
         ToolButton2: TToolButton;
         TreeView1: TTreeView;
+        procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
         procedure FormCreate(Sender: TObject);
         procedure TreeView1SelectionChanged(Sender: TObject);
     private
@@ -113,6 +114,18 @@ procedure TInsDesignerMainForm.FormCreate(Sender: TObject);
     Not decoration.  A window that says nothing is a window you cannot tell
     apart from the four other builds of this program sitting in other
     folders, which is exactly the confusion this is here to end. }
+{   Every way out of the program comes through here - the X, Alt-F4,
+    the task bar, and File > Exit, which closes the form rather than
+    terminating for exactly that reason.
+
+    It used to be only the menu item that asked, which is the way out
+    nobody takes. }
+procedure TInsDesignerMainForm.FormCloseQuery(Sender: TObject;
+        var CanClose: Boolean);
+    begin
+    CanClose:= InsDesignerMainDMod.ConfirmDiscard;
+    end;
+
 procedure TInsDesignerMainForm.UpdateTitle;
     var
     s: string;

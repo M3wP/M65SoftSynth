@@ -823,6 +823,53 @@ through `decode_messages`.
 
 ---
 
+## The shell  *(2026-09-08)*
+
+### Import SBI
+
+On the FM voice page, right of the row; Index moved left to make room and the
+button lines up with `Invert` one group below it. It reads exactly what
+`tools/sbiimport.py` reads, including the parts that refuse — the last five
+bytes of an SBI are frequently junk, so a transpose is believed only within ±36
+semitones and a percussion byte only when it names a real drum. The eleven
+registers arrive **interleaved**, so `ReadSBIOper` de-interleaves and hands five
+consecutive bytes to the existing `ReadOper` — one definition of what a `$20`
+byte means rather than two.
+
+OPL3 bits are reported rather than dropped in silence, and it states the licence
+rule on every success: this project distributes no patch it did not build, and
+the import is for working with your own collections. A rule stated once in a
+document is a rule nobody sees at the moment it matters.
+
+### Leaving without being asked
+
+**`ActFileExit` asked and the window's X did not.** There was no `OnCloseQuery`
+anywhere, so the one way out that people actually use was the one way out that
+never checked. `TInsDesignerMainForm.FormCloseQuery` calls `ConfirmDiscard` now,
+and `ActFileExit` closes the form rather than calling `Application.Terminate` —
+Terminate skips `CloseQuery`, so asking in both places would have asked twice.
+The question lives in exactly one place however somebody leaves.
+
+**And it was the wrong question.** *"Discard those changes?"* with Yes and No
+offers to throw the work away or to stay put, and never offers the thing
+somebody standing in that dialog almost always wants. It is Yes / No / Cancel
+over *"Save it before continuing?"* now, and `SaveNow` returns whether the work
+actually got saved — a cancelled Save As means the caller must not proceed,
+because discarding after being asked to keep is the one outcome nobody chose.
+
+`ConfirmDiscard` moved from private to public for the form to reach it.
+
+### Configuration, not Device
+
+New, Open, Save and Save As now say **Configuration**, and so do the two file
+dialogs. "Device" is the word the *format* uses — an `M65D` chunk, a device
+map — while what is open is the whole thing: that map and the three banks under
+it. The title bar and the tree have always implied as much.
+
+The About box still says "instrument and device designer", which is describing
+what the program is for, and the device map is genuinely one of the things it
+edits.
+
 ## Stage 5 — finishing
 
 - The FM tree icon, from M3wP's prepared image, into `res/` and `ImgLstItems`.
