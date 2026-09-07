@@ -62,10 +62,12 @@ BREAK = 192
 #   enough not to sound like a fault in itself.
 FREQ = 220.0
 
-#   The key is arbitrary - on a PERKEY channel it selects the patch
-#   through the drum map and nothing else.  60 is what the map below
-#   points at patch 0.
-KEY = 60
+#   The sample's own root key, and the drum map points it at patch 0.
+#   It has to be the root: a PERKEY channel plays at the native rate
+#   whatever the key, so only at the root does the MELODIC control
+#   part come out at the same pitch - and the whole value of that
+#   part is that it differs from the PERKEY one in the flag alone.
+KEY = 69
 VEL = 100
 
 CC_MOD = 1
@@ -75,9 +77,12 @@ CC_MOD = 1
 #   all, not how much.
 WHEEL = 127
 
-#   Channel 9 is the drum channel by convention; 10 is the one beside
-#   it.  Both are PERKEY, and they differ only in the device they point
-#   at - which is the entire experiment.
+#   Channel 9 is the drum channel by convention and 10 is the one
+#   beside it.  12 is a plain melodic sample channel in the default
+#   map and is the POSITIVE control - the same patch at the same
+#   pitch with no PERKEY flag, which is the only difference between
+#   it and channel 9.
+CH_MEL = 12
 CH_DAC = 9
 CH_SID = 10
 
@@ -121,9 +126,10 @@ def song():
         add(0x80 | ch, KEY, 0)
         rest(BREAK)
 
-    for ch in (CH_DAC, CH_SID):
+    for ch in (CH_MEL, CH_DAC, CH_SID):
         add(0xC0 | ch, 0)
 
+    part(CH_MEL)
     part(CH_DAC)
     part(CH_SID)
 
@@ -153,8 +159,15 @@ def main():
     body += voice_patch(0, 'WOBSAW', [[WAVES['SAW'], 1]], 0, 0, 15, 0)
 
     chan = default_map()
-    chan[CH_DAC] = [DEV_DAC, FLG_PKEY | 0]
+    chan[CH_MEL] = [DEV_DAC, 0]
+    chan[CH_DAC] = [DEV_DAC, 1]
     chan[CH_SID] = [DEV_SID | 0, FLG_PKEY | 0]
+
+    #   PERKEY on the second DAC voice and NOT on the first, so the
+    #   two sample parts differ in that flag and in nothing else -
+    #   same patch, same key, same rate, separate voices so they
+    #   cannot interfere.
+    chan[CH_DAC][1] |= FLG_PKEY
 
     #   The default map already gives SID 0 voice 0 to channel 0, and
     #   the control part has just taken it for channel 10.
@@ -180,24 +193,32 @@ def main():
 
     print('wrote %s, %d bytes' % (a.out, len(out)))
     print()
-    print('Two parts, one held note each, three phases of one second:')
+    print('Three parts, one held note each, three phases of one second:')
     print()
-    print('  1.  DAC kit, channel %d, PERKEY' % CH_DAC)
-    print('      steady - then it should START WOBBLING - then steady again')
+    print('  1.  MELODIC sample channel %d - the POSITIVE control'
+          % CH_MEL)
+    print('      steady, then WOBBLING, then steady again.')
+    print('      This one has always worked.  If it does not wobble,')
+    print('      the fixture is at fault and parts 2 and 3 mean nothing.')
     print()
-    print('  2.  SID kit, channel %d, PERKEY' % CH_SID)
-    print('      a SAW, steady all the way through.  It must NOT wobble')
+    print('  2.  PERKEY sample channel %d - THE CHANGE' % CH_DAC)
+    print('      the same patch at the same pitch as part 1, differing')
+    print('      in the PERKEY flag and nothing else.  It should now')
+    print('      sound identical to part 1, wobble and all.')
     print()
-    print('Part 2 is the half that is easy to skip and is not optional.')
-    print('A build that had simply deleted the guard would pass part 1')
-    print('exactly as well, and would have given every SID and FM kit a')
-    print('vibrato nobody asked for.')
+    print('  3.  PERKEY SID channel %d - the NEGATIVE control' % CH_SID)
+    print('      a SAW, steady all the way through.  It must NOT wobble.')
     print()
-    print('*** If part 2 makes NO SOUND, the control has failed rather')
-    print('*** than passed.  A PERKEY SID channel has never been built')
-    print('*** by hand here, so a dead one is entirely possible - and a')
-    print('*** dead channel reports "it did not wobble" just as loudly')
-    print('*** as a working guard does.  Say which it was.')
+    print('Part 3 is easy to skip and is not optional: a build that had')
+    print('deleted the guard rather than narrowing it passes part 2 just')
+    print('as well, and would have given every SID and FM kit a vibrato')
+    print('nobody asked for.')
+    print()
+    print('*** A part that makes NO SOUND has told you nothing about the')
+    print('*** wheel.  Silence and a blocked wheel report identically.')
+    print('*** Say for each part whether you heard a HELD TONE at all,')
+    print('*** separately from whether it moved.  Part 3 especially - a')
+    print('*** PERKEY SID channel has never been built by hand here.')
     print()
     print('Same note throughout each part, so the reference is the first')
     print('second of the very thing being judged - and the wobble has to')
