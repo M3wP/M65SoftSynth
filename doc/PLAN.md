@@ -16,6 +16,12 @@ channel map), `CLOCKS.md` (the SID clock), `DELIA.md` (the wire format),
 Cheap to clear and worth clearing first, because each one is a thing currently
 believed rather than known.
 
+**Cleared 2026-09-08: expression and channel volume on the OPL.**
+`test/_opl/cc1.mma` section 9 faded to nothing and came back, so FM expression
+is bidirectional on a sounding note - the thing a SID cannot do. Section 10 had
+two FM voices sounding and only one of them moved, so CC 7 is genuinely per
+channel there rather than the chip-wide master the SID has.
+
 **Cleared 2026-09-08: the DAC pan wiring.** `test/pancheck.mma` gave four sets
 of beeps, every one left then right, so all four `valBenDSid0` entries are
 correct and `L, L, R, R` is now heard rather than inferred. The sweep was
@@ -25,7 +31,7 @@ no longer need a special listen.
 
 | | what to listen for |
 |---|---|
-| `test/_opl/cc1.mma` | sections **9 and 10**, which are new. 9 is CC 11 under one held note: it must fade to nothing and **come back up**, and only the return proves anything - a fade alone is what a SID does. 10 is CC 7 with two FM voices sounding a fifth apart on channels 0 and 1, fader on channel 0 only: **channel 1 must not move.** On a SID it would, that being master volume for the whole chip |
+| `test/wobble1.mma` | **part 2 is the one that matters.** Part 1 is a PERKEY DAC channel and should start wobbling a second in, then stop. Part 2 is a PERKEY SID channel and must **not** wobble - a build that deleted the guard rather than narrowing it passes part 1 just as well. If part 2 is SILENT the control is inconclusive, not passing: a PERKEY SID channel has never been built by hand here, and a dead channel does not wobble either |
 | **the DAC, at all** | it is about 4dB louder. `VAL_BEN_CHVOLDEF` went from 64 to the General MIDI 100, so `tools/mkbalance.py` needs running again before any coefficient is trusted |
 | **a PERKEY sample channel, wheel up** | sample drums wobble now. `test/olskool/` is what was waiting on it. SID and OPL kits must still refuse |
 | `test/env1`, `test/svol1` | the controllers themselves are verified; these fixtures are not |
