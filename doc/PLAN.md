@@ -16,6 +16,19 @@ channel map), `CLOCKS.md` (the SID clock), `DELIA.md` (the wire format),
 Cheap to clear and worth clearing first, because each one is a thing currently
 believed rather than known.
 
+**Cleared 2026-09-08: sample drums wobble.** `test/wobble1.mma` gave two
+wobbles and one steady - the melodic control, then the PERKEY sample channel,
+then the PERKEY SID channel refusing as it should. `test/olskool/` is
+unblocked.
+
+**Cleared 2026-09-08: the levels after the 4dB.** `bal1` came out right
+without touching a coefficient - the three sources are about the same level
+and nothing clipped in the pairs or the trio. Worth knowing that the
+comparison is harder than it sounds: the three differ in harmonic content and
+in POSITION, the SIDs being wired `R, R, L, L` while the DAC sits centred and
+the OPL is mono. Only the SID's placement cannot be moved without the mixer
+coefficients, so this is inherent to the fixture rather than a fault in it.
+
 **Cleared 2026-09-08: expression and channel volume on the OPL.**
 `test/_opl/cc1.mma` section 9 faded to nothing and came back, so FM expression
 is bidirectional on a sounding note - the thing a SID cannot do. Section 10 had
@@ -31,9 +44,6 @@ no longer need a special listen.
 
 | | what to listen for |
 |---|---|
-| `test/wobble1.mma` | **part 2 is the one that matters.** Part 1 is a PERKEY DAC channel and should start wobbling a second in, then stop. Part 2 is a PERKEY SID channel and must **not** wobble - a build that deleted the guard rather than narrowing it passes part 1 just as well. If part 2 is SILENT the control is inconclusive, not passing: a PERKEY SID channel has never been built by hand here, and a dead channel does not wobble either |
-| **the DAC, at all** | it is about 4dB louder. `VAL_BEN_CHVOLDEF` went from 64 to the General MIDI 100, so `tools/mkbalance.py` needs running again before any coefficient is trusted |
-| **a PERKEY sample channel, wheel up** | sample drums wobble now. `test/olskool/` is what was waiting on it. SID and OPL kits must still refuse |
 | `test/env1`, `test/svol1` | the controllers themselves are verified; these fixtures are not |
 | `test/denv1` | new, and the first thing that ever tested the SAMPLE envelope. Part 3 is the one that matters - see below |
 | `EDIT BEGIN`, and the `.mid` load route | never exercised on hardware |
@@ -560,6 +570,25 @@ back for the game.
 None of it is hard - it is `.if` around things that are already separate
 modules. The value is that it makes "use the engine in an application" a
 supported thing rather than a fork.
+
+## A mixer section in the device settings
+
+The mixer is the one part of the audio path with no controller and no chunk
+behind it. `valMnchLLVol` and its three siblings in `munch.s` are the digi
+sources, `valHrbMixer` in `herbie.s` is the OPL, `valMnchMsVol` is the master,
+and every one of them is a constant that can only be changed by rebuilding.
+
+It belongs in the **device config chunk**, alongside two things already
+waiting there: `valBenDSid0`'s wiring table and `valBenDPan0`'s power-on pan
+both carry a comment saying the chunk is meant to own them eventually. Those
+three are the same kind of fact - how this particular machine's audio path is
+put together - and they should arrive by the same route.
+
+It is also **the only way to pan a SID**. The four chips are wired
+`R, R, L, L` and there is no per-voice opposite-side volume to correct it
+with, so their placement is a mixer question or it is nothing. `bal1` runs
+into this every time: judging three sources against each other is harder when
+one of them is hard right and cannot be moved.
 
 ## Split benito by device, then flag the engine
 

@@ -317,6 +317,23 @@ So the whole change is a compare and a branch. The reason it sat unbuilt is that
 the guard stated a rule about *drums* when what it had was a rule about two of
 the three devices that can play them.
 
+**Heard on 2026-09-08**, after two rounds lost to the fixture rather than the
+code. `test/wobble1.mma` gives three held notes: a melodic sample channel as a
+positive control, the same patch at the same pitch with PERKEY set, and a
+PERKEY SID channel as the negative one. Two wobbles and one steady.
+
+The second round is the one worth keeping. The PERKEY part played its note and
+would not wobble, which reads exactly like the guard still blocking - and the
+cause was that the fixture pointed channel 9 at DAC voice 1, which channel 13
+already held in the default map. `_benitoBindVoices` lets the last claimant
+win, so `valBenDChn0[1]` came out 13 and `_benitoDACRate` read channel 13's mod
+depth, which is zero. The note still sounded because note on travels the other
+way, channel to voice, through `valBenChVce0`; only the **reverse** binding was
+stolen, and that is what every per-tick walk uses. A voice that plays and
+ignores its own channel's controllers is, by ear, a controller that does not
+work. `devmap_chunk` now warns at build time when two channels claim one device
+and voice, and it found a second instance in `mkbalance` immediately.
+
 ## Expression and channel volume on the OPL
 
 CC 11 and CC 7 did nothing on an FM channel. Both were designed in `OPL.md` and
