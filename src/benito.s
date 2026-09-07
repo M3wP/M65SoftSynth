@@ -49,10 +49,20 @@ VAL_BEN_ADCTL_16BIT	=	$03		;  11 = 16 bit
 ;played as noise.
 VAL_BEN_SDPTH_SGN	=	$80
 
-;DAC channel level.  64 is the Amiga nominal full volume.  The registers
-;take up to $FF but anything much above $7F misbehaves on the MEGA65, so
-;the pan maths below is arranged never to exceed 126.
-VAL_BEN_DACVOLDEF	=	64
+;Channel volume default.  100, which is what General MIDI says CC 7
+;holds when nobody has sent one.
+;
+;It was 64 - the Amiga nominal full volume - because valBenVol0 was
+;read by the DAC and by nothing else, and 64 is a register habit
+;rather than a MIDI number.  The OPL reads the same array now, as an
+;attenuation, where 64 is 8.25dB down on every FM note before anyone
+;asks for it, so the array has to hold what MIDI means.
+;
+;THE DAC IS ABOUT 4dB LOUDER FOR THIS.  The registers take up to $FF
+;but anything much above $7F misbehaves on the MEGA65, and the pan
+;maths is arranged never to exceed 126 - at 100 it tops out at 99, so
+;the headroom the old number was protecting is still there.
+VAL_BEN_CHVOLDEF	=	100
 VAL_BEN_DACPANCTR	=	64
 
 VAL_BEN_DEFWAVFM	=	$20
@@ -1173,7 +1183,7 @@ valBenDVel0:
 
 valBenVol0:
 	.repeat	VAL_BEN_NUMMCHN
-	.byte		VAL_BEN_DACVOLDEF
+	.byte		VAL_BEN_CHVOLDEF
 	.endrepeat
 
 valBenPan0:
@@ -1568,26 +1578,38 @@ idxBenOPc0:
 
 ;Which output each DAC channel is wired to, 0 = left, 1 = right.
 ;
-;The hardware is L, R, L, R.  The Amiga convention would be L, R, R, L,
-;and the "other side" volume at $D71C is how that gets corrected.  Keep
-;this a table rather than arithmetic - the device config chunk is meant
-;to set it.
+;The hardware is L, L, R, R, measured on all four voices.  The Amiga
+;convention would be L, R, R, L, and the "other side" volume at $D71C
+;is how that gets corrected.  Keep this a table rather than arithmetic
+;- the device config chunk is meant to set it.
 ;
-;This said L, L, R, R until 2026-09-04, which mirrored the pan on
-;channels 1 and 2: _benitoSetDACLvl picks which of the two gains goes to
-;the channel's own register from this table, so a wrong entry sends the
-;left gain right and the right gain left.  It went unnoticed because
-;every channel powers up at centre, where the two gains are within a
-;step of each other.
+;_benitoSetDACLvl picks which of the two gains goes to the channel's
+;own register from this table, so a wrong entry sends the left gain
+;right and the right gain left, on that channel and no other.
+;
+;This has now been wrong twice, and the reason is worth keeping.  A
+;CORRECT table lands a panned channel in the same place whatever the
+;wiring is - that is the property the design wants - and centre pan
+;makes an INCORRECT one inaudible as well, the two gains being within
+;a step of each other there.  All four channels power up centred.  So
+;only a channel that actually pans reports on its own entry, and it
+;reports on no other: run tools/mkpancheck.py, which walks all four.
+;
+;It also proves $D729 + channel * 16 is genuinely side dependent.  A
+;fixed bus would make the correct table all zeroes, and channel 3
+;would have been mirrored too.  It was not.
 valBenDSid0:
-	.byte	$00, $01, $00, $01
+	.byte	$00, $00, $01, $01
 
 ;Pan each DAC channel powers up with, 0 left, 64 centre, 127 right.
 ;
-;Centre is the General MIDI default and makes the L, R, L, R wiring
-;invisible - which is exactly why a wrong wiring table sat here as long
+;Centre is the General MIDI default and makes the wiring invisible -
+;which is exactly why a wrong wiring table sat above this for as long
 ;as it did.  For Amiga style hard panning - L, R, R, L, which is what
 ;the "other side" volume was always used to fake - make this
+;
+;These are pan positions, not wiring, so they do not change when the
+;table above does.
 ;
 ;	.byte	$00, $7F, $7F, $00
 ;
@@ -3537,6 +3559,9 @@ _benitoCCChange:
 		CMP	#$47
 		BEQ	@oplfbk
 
+		CMP	#$07
+		BEQ	@oplvol
+
 		CMP	#$4A
 		BNE	@exit
 
@@ -3544,6 +3569,18 @@ _benitoCCChange:
 		LDY	valBenCurCh
 		LDA	valBenBuf0 + 2
 		STA	valBenOBri0, Y
+
+		BRA	@oplset
+
+@oplvol:
+;	CC 7, channel volume.  Genuinely PER CHANNEL here, unlike
+;	the SID's, which is the chip's master level and takes its
+;	neighbours with it - the OPL has a total level per operator
+;	and nothing has to be shared.
+		LDY	valBenCurCh
+		LDA	valBenBuf0 + 2
+		AND	#$7F
+		STA	valBenVol0, Y
 
 		BRA	@oplset
 
@@ -3839,6 +3876,9 @@ _benitoCCChange:
 		CMP	#VAL_BEN_DEV_SID
 		BEQ	@exsid
 
+		CMP	#VAL_BEN_DEV_OPL
+		BEQ	@exopl
+
 		CMP	#VAL_BEN_DEV_DAC
 		LBNE	@exit2
 
@@ -3855,6 +3895,30 @@ _benitoCCChange:
 
 		TXA
 		JMP	_benitoSetDACLvl
+
+@exopl:
+;	An FM channel's expression is BIDIRECTIONAL on a sounding
+;	note - down and back up - because total level is a direct
+;	attenuator and _herbieVApply rebuilds it from the patch
+;	shadow every time.  That is what a performer expects, and
+;	it is what the SID below cannot give them.
+		LDY	valBenCurCh
+		LDA	valBenBuf0 + 2
+		AND	#$7F
+		STA	valBenExpr0, Y
+
+		LDX	#$FF
+@exowalk:
+		JSR	_herbieNextVoice
+		LBCS	@exit2
+
+		LDA	valHrbKey0, X
+		CMP	#$FF
+		BEQ	@exowalk
+
+		JSR	_herbieVApply
+
+		BRA	@exowalk
 
 @exsid:
 		LDY	valBenCurCh
@@ -3904,11 +3968,27 @@ _benitoCCChange:
 ;	complete signal path with nothing at the front of it.
 		STA	valBenTmp3
 
-;	Drums do not wobble
+;	Drums do not wobble - unless they are SAMPLE drums, where a
+;	wobble on a held hit is the tracker gesture the idiom was
+;	built on.  A synthesised kit is a different thing: vibrato on
+;	a SID or an FM drum is a mistake nobody asked for.
+;
+;	A PERKEY sample channel needs nothing else for this.  It has
+;	a base note and a base rate from _benitoDACKeep like any
+;	other note on, and _benitoDACRate scales that rate by a
+;	RATIO rather than rebuilding a pitch - so the drum key's own
+;	ratio of 1.0 is what the swing rides on, and equal
+;	temperament makes the cents come out the same wherever in
+;	the note table the key happens to sit.
+		CMP	#VAL_BEN_DEV_DAC
+		BEQ	@modwob
+
 		LDY	valBenCurCh
 		LDA	valBenChFlg0, Y
 		AND	#VAL_BEN_CHFLG_PKEY
 		LBNE	@exit2
+
+@modwob:
 
 		LDA	valBenBuf0 + 2
 		STA	valBenTmp0
@@ -7038,7 +7118,7 @@ _benitoInitDACs:
 
 		TAY
 
-		LDA	#VAL_BEN_DACVOLDEF
+		LDA	#VAL_BEN_CHVOLDEF
 		STA	valBenVol0, Y
 
 		LDA	valBenDPan0, X
@@ -7092,9 +7172,17 @@ _benitoSetDACLvl:
 ;-----------------------------------------------------------
 ;	.A is the DAC channel, 0 to 3.  Preserves .X and .Y.
 ;
-;	A linear crossfade: the two sides sum to the channel volume, so
-;	centre sits 6dB below a hard pan.  The channel's own side goes to
-;	$D729 + channel * 16 and the opposite side to $D71C + channel.
+;	A CONSTANT POWER pan through valBenSinT0: the two sides are
+;	sin and cos of the pan rather than a linear split, so centre
+;	sits about 3dB below a hard pan and the sum of the SQUARES is
+;	what stays constant.  A linear crossfade - which this said it
+;	was, and which is what the code did before the table - dips
+;	6dB as it crosses the middle, and that dip is audible on a
+;	sweep.  Part 9 of tools/mkpancheck.py is the check.
+;
+;	The channel's own side goes to $D729 + channel * 16 and the
+;	opposite side to $D71C + channel.  Which is which comes from
+;	valBenDSid0, and nothing else in the engine knows.
 
 		PHX
 		PHY

@@ -265,6 +265,8 @@ branch, so nothing collides.
 | 74 | **modulator TL** | CC 74 is *Brightness*, and on an FM patch the modulator's level **is** brightness. The single most useful live control the chip has |
 | 72 / 73 / 75 | release / attack / decay, **on the carrier** | The carrier's envelope is the loudness envelope, so it carries the same musical meaning it does on a SID voice. The modulator's envelope is timbral and stays patch data |
 | 1 | vibrato depth - **the engine's, not the chip's** | See below |
+| 11 | **expression**, summed into the carrier's TL | An attenuation, added to velocity's. Bidirectional on a sounding note, which the SID's cannot be |
+| 7 | **channel volume**, summed into the carrier's TL | Genuinely per channel here, unlike the SID's master level. See below |
 
 ### The chip's LFO stays patch data
 
@@ -303,16 +305,13 @@ Worth saying that modulator scaling **is** musically desirable - harder is
 brighter, as on a real instrument - but it has to be a deliberate, separate
 amount rather than a side effect of getting the algorithm wrong.
 
-### Expression and channel volume, which should be here
+### Expression and channel volume
 
-**Designed, not built.** CC 11 and CC 7 do nothing on an FM channel today, and
-both should work - the machinery is already in place and it was left out for a
-bad reason.
-
-The controller map above was written **before velocity was built**. Velocity's
-whole job is turning a 0-127 value into an **attenuation in TL steps** and adding
-it to the carrier's total level, which is exactly what expression and channel
-volume need. Nobody revisited the map once that existed.
+Both work. They were left out for a bad reason: the controller map above was
+written **before velocity was built**, and velocity's whole job is turning a
+0-127 value into an **attenuation in TL steps** and adding it to the carrier's
+total level - which is exactly what expression and channel volume need. Nobody
+revisited the map once that existed.
 
 Total level is a log-domain attenuator, so attenuations **add**:
 
@@ -322,12 +321,22 @@ clamped at 63. That is also what MIDI means by velocity x expression x volume -
 a product in amplitude is a sum in decibels - so the arithmetic the spec asks
 for is the cheapest arithmetic available.
 
-What it needs, in full:
+One table, read three times - the curve wanted is the same one and only the
+value driving it differs. `_herbieChanAtt` adds the two channel terms to
+velocity's, `_herbieVApply` calls it past the guard that establishes the voice
+has a channel at all, and both controllers push live through the same arm in
+`_benitoCCChange` that CC 71 and CC 74 use, walking every sounding voice the
+channel owns. `_herbieDrumPrg` calls it too, because a kit that ignores the
+fader while the melodic channel beside it answers is the half-built version.
 
-- two more tables, or one table read three times
-- `_herbieVApply` summing them instead of taking velocity alone
-- CC 11 and CC 7 added to the live-push arm in `_benitoCCChange` that CC 71 and
-  CC 74 already use, which walks every sounding voice the channel owns
+**The default had to move, and it is worth knowing why.** `valBenVol0` held 64
+- the Amiga nominal full volume - because the DAC was the only thing reading it,
+and 64 is a register habit rather than a MIDI number. Fed to the table it is 11
+TL steps, so every FM note would have come up **8.25dB down before anyone asked
+for it**. It is now `VAL_BEN_CHVOLDEF` = 100, which is what General MIDI says
+CC 7 holds when nobody has sent one. That makes **the DAC about 4dB louder**;
+the pan arithmetic tops out at 99 rather than 63, still inside the `$7F` the
+hardware stops liking, but any level balance measured before this is stale.
 
 **It would be better here than on the SID**, which is worth saying because the
 SID's version is the one everybody will have met first. A SID's sustain is a
@@ -343,8 +352,13 @@ performer expects and what the SID cannot give them.
 
 **The `CNT` rule applies to all three of them**, exactly as it does to velocity:
 with `CNT=0` only operator 2 is heard and only it scales; with `CNT=1` both are
-heard and both must. They go through the same `_herbieAtten` call, so getting
-this right once covers all three.
+heard and both must. That is the reason the three are summed into one number
+before anything is written: they reach one `_herbieAtten` call, so the rule is
+applied once by construction rather than three times by discipline.
+
+No overflow is possible. Three table entries cap at 63 each and `_herbieAtten`
+adds at most another 63 on top of that, which is 252 - inside a byte - and it
+then clamps, so anything past 63 is simply silence.
 
 ### MULT stays patch data
 

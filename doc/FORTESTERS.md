@@ -304,6 +304,11 @@ shortcut:
   nothing collides.
 - **CC 72, 73 and 75 shape the CARRIER's envelope** and take effect from the
   **next** note on, exactly as they do on a SID.
+- **CC 11 and CC 7 work, and expression goes back UP.** On a SID, expression
+  can pull a sounding note down and never lift it back — that is the sustain
+  register, not a shortcut. An FM note's level is an attenuator applied
+  continuously, so a fader pulled down and pushed up again is heard both ways.
+  CC 7 is per channel here too, unlike the SID's, where it is the whole chip.
 
 ### Drums
 

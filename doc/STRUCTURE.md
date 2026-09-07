@@ -1185,7 +1185,20 @@ the sustain ratchet, so a fader pushed up would do nothing until the next note.
 A volume control that only goes down is worse than one that occasionally takes
 a neighbour with it.
 
-On the four sample channels CC 7 is unchanged and genuinely per channel.
+On the four sample channels CC 7 is unchanged and genuinely per channel, and on
+an FM channel it is per channel too - the OPL has a total level per operator, so
+nothing has to be shared. Only the SID pays the master-volume trade.
+
+On the OPL, CC 7 and CC 11 are two more **attenuations summed into the carrier's
+total level** beside velocity, through one table read three times. Total level is
+a log-domain attenuator, so attenuations add - and a product in amplitude is a sum
+in decibels, which is exactly what MIDI means by velocity x expression x volume.
+Summing before the write is also what applies the `CNT` rule once rather than
+three times: see `OPL.md`.
+
+FM expression is **bidirectional on a sounding note**, which the SID's cannot be.
+`_herbieVApply` rebuilds every register from the patch shadow, so a fader pulled
+down and pushed back up is heard both ways.
 
 ## Channel mode messages
 
@@ -1472,26 +1485,41 @@ Only the MSB controllers are handled. MIDI does define CC 42 as the pan LSB and
 CC 39 as the volume LSB, but nothing sends them and the extra resolution has
 nowhere to go.
 
-### Levels and the L, R, L, R wiring
+### Levels and the L, L, R, R wiring
 
-The DAC channels are wired **L, R, L, R**. The Amiga convention would be
-**L, R, R, L**, and the opposite-side volume register is how that gets corrected.
+The DAC channels are wired **L, L, R, R**, measured on all four voices. The
+Amiga convention would be **L, R, R, L**, and the opposite-side volume register
+is how that gets corrected.
 
 `valBenDSid0` records the wiring and `valBenDPan0` the power-on pan. Because the
 code decides which register is "own" from the wiring table, **a panned channel
 lands in the same place regardless of how it is wired** - pan 0 is hard left on
 every channel. The wiring only shows through when nothing sets a pan.
 
-**That table was wrong until 2026-09-04**, and the way it was wrong is worth
-keeping. It read `L, L, R, R`, so channels 1 and 2 had their sides swapped and
-their pan came out mirrored - a hard left arriving hard right. Nothing else was
-affected, because everything downstream trusts the table.
+**That table has been wrong twice**, and the way it survives is worth keeping.
+A wrong entry swaps that channel's two sides - a hard left arriving hard right
+- and affects nothing else, because everything downstream trusts the table.
 
-It survived because the sentence above is a double-edged one: a correct wiring
+It survives because the sentence above is a double-edged one: a correct wiring
 table makes pan land correctly regardless of wiring, and centre pan makes an
 *incorrect* one inaudible too. All four channels power up at centre, where the
 two gains are within a step of each other. Only something that actually pans
 shows it - `demo1` puts the hats at CC 10 = 80.
+
+And because a channel reports only on **its own** entry, a fixture has to drive
+all four or it is not a wiring test. `test/pan1.mma` drives MIDI channels 12 and
+13 - voices 0 and 1 - and cannot separate `L, L, R, R` from `L, R, L, R` at all,
+since those differ on voices 1 and 2. **`tools/mkpancheck.py`** walks each voice
+alone, hard left then hard right, at a different pitch each so a silent voice
+cannot pass as a quiet one, and finishes with a slow sweep for the question in
+the next paragraph. See `HISTORY.md` for how the table came to be wrong the
+second time; the short version is that a difference between two candidate
+tables got written down as though it were a measurement.
+
+**The pan is constant power**, not a linear crossfade: `valBenSinT0` gives the
+two sides as sin and cos of the position, so centre sits about 3dB below a hard
+pan rather than 6dB, and a sweep crosses the middle without dipping. The table
+sits in front of a multiply that was already there, so it costs nothing.
 
 The power-on default is centre on all four, which is the General MIDI default and
 makes the wiring invisible. Setting `valBenDPan0` to `$00, $7F, $7F, $00` gives
@@ -1500,14 +1528,26 @@ channels used to sit hard on their wired side at volume 64.
 
 **Register range.** The volume registers take up to `$FF`, but anything much above
 `$7F` misbehaves on the MEGA65, and `$40` is the Amiga nominal maximum. The
-arithmetic tops out at 126 with volume at 127, and at 63 with the default volume
-of 64.
+arithmetic tops out at 126 with volume at 127, and at 99 with the default volume
+of 100.
+
+**That default was 64 until the OPL started reading the same array.** 64 is the
+Amiga nominal full volume - a register habit, from when the DAC was the only
+thing reading `valBenVol0`. On the OPL the value becomes an *attenuation*, where
+64 is 11 TL steps and would have put every FM note 8.25dB down before anyone
+asked for it. So `VAL_BEN_CHVOLDEF` is 100, which is what General MIDI says CC 7
+holds when nobody has sent one, and the array holds what MIDI means rather than
+what one device's register wanted. **The DAC is about 4dB louder for it** - still
+inside the headroom the old number was protecting, but any level balance measured
+before this is stale.
 
 ### SID output assignment - resolved
 
 The four SIDs are wired **R, R, L, L**, which is why MIDI channel 0 comes out
 on the right. Nothing is broken; the assignment is simply not the L, R, L, R
-that was assumed, and not the Amiga-like arrangement anyone would expect.
+that was assumed, and not the Amiga-like arrangement anyone would expect. It is
+also not the DAC's `L, L, R, R` - the two devices were wired independently and
+there is no reason for them to agree.
 
 Unlike the DAC channels, there is no per-channel "other side" volume to correct
 it with - `$D71C` has no SID equivalent. **Panning the SIDs means going through

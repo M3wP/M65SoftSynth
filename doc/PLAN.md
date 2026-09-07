@@ -6,8 +6,8 @@ pick up and do, it belongs there instead.
 
 Reference docs: `STRUCTURE.md` (the engine as built), `DEVICEMAP.md` (the
 channel map), `CLOCKS.md` (the SID clock), `DELIA.md` (the wire format),
-`FORTESTERS.md` (what a tester can drive), `OPL.md` (the FM design, not
-yet built).
+`FORTESTERS.md` (what a tester can drive), `OPL.md` (the FM design),
+`OPLDESIGNER.md` (the editor, and the deferred list its tail carries).
 
 ---
 
@@ -18,7 +18,11 @@ believed rather than known.
 
 | | what to listen for |
 |---|---|
+| `test/pancheck.mma` | **the wiring, properly.** Eight hits, each voice alone at a different pitch, hard left then hard right. Every voice must go LEFT then RIGHT; one that goes the other way round has its own `valBenDSid0` entry wrong and says nothing about the other three, so report all four. Part 9 is a slow sweep and asks a different question - the pan is constant power, so it should cross the middle without dipping |
 | `demo1`, after the wiring fix | the hats sit at CC 10 = 80. Before the fix they came out on the wrong side of centre on two of the four DAC channels |
+| **any FM channel, riding CC 11** | expression should go DOWN and back UP on a held note. That is the whole point of it here and it is what the SID cannot do. Then CC 7, which should be per channel - a second FM channel beside it must not move |
+| **the DAC, at all** | it is about 4dB louder. `VAL_BEN_CHVOLDEF` went from 64 to the General MIDI 100, so `tools/mkbalance.py` needs running again before any coefficient is trusted |
+| **a PERKEY sample channel, wheel up** | sample drums wobble now. `test/olskool/` is what was waiting on it. SID and OPL kits must still refuse |
 | `test/env1`, `test/svol1` | the controllers themselves are verified; these fixtures are not |
 | `test/denv1` | new, and the first thing that ever tested the SAMPLE envelope. Part 3 is the one that matters - see below |
 | `EDIT BEGIN`, and the `.mid` load route | never exercised on hardware |

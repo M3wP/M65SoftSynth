@@ -857,11 +857,13 @@ through `decode_messages`.
 Approved and then correctly deprioritised. Enough here to resume without
 re-deriving anything.
 
-1. **DAC pan wiring is wrong in the shipped beta.** `valBenDSid0` at
-   `src/benito.s:1498` must become `.byte $00, $00, $01, $01` (L, L, R, R).
-   Measured by M3wP on 2026-09-07 across **all four** voices: 1 and 2 mirrored,
-   0 and 3 correct. Five places record the wrong conclusion and must be
-   corrected with it — `src/benito.s:1484-1496`, `src/benito.s:1500-1511`,
+1. ~~**DAC pan wiring is wrong in the shipped beta.**~~ **Fixed 2026-09-08.**
+   `valBenDSid0` is `.byte $00, $00, $01, $01` (L, L, R, R). Measured by M3wP on
+   2026-09-07 across **all four** voices: 1 and 2 mirrored, 0 and 3 correct.
+   Note the table had been changed the WRONG way in `208cef8` between that
+   measurement and this fix, so the diff is `L, R, L, R` back to `L, L, R, R`
+   rather than the one described here. Five places recorded the wrong
+   conclusion and were corrected with it — `src/benito.s:1484-1496`, `src/benito.s:1500-1511`,
    `doc/HISTORY.md:252-265`, `doc/STRUCTURE.md:1412-1436`, and
    `_benitoSetDACLvl`'s stale header claiming a linear 6 dB crossfade when the
    code is constant-power ~3 dB via `valBenSinT0`. Wants a new
@@ -869,15 +871,25 @@ re-deriving anything.
    and cannot distinguish the candidate wirings. The SIDs are `R, R, L, L` and
    are **correct**; do not touch them. Full anatomy of how it was got wrong is
    in the memory note `dac-channels-are-wired-llrr`.
-2. **Modulation on PERKEY DAC channels.** One guard at `src/benito.s:3400-3405`
-   inside `@modwhl` blocks CC 1 for any PERKEY channel. Lift it **for sample
-   channels only** — SID and OPL drums share pitch registers with their pair.
+2. ~~**Modulation on PERKEY DAC channels.**~~ **Built 2026-09-08.** The guard
+   inside `@modwhl` now bypasses on `VAL_BEN_DEV_DAC` and still blocks SID and
+   OPL drums, which share pitch registers with their pair. Nothing else needed
+   changing: `_benitoDACKeep` stores a base note and base rate on every note on,
+   kit or not; `_benitoDACRate` applies a *ratio* rather than rebuilding a pitch,
+   so equal temperament makes a drum key at 36 swing by exactly the cents a
+   melodic note would, riding on the PERKEY note's own ratio of 1.0; and the walk
+   in `benitoModulate` gates on `flgBenMod` and never looked at PKEY at all.
    Pitch bend comes with it deliberately: `_benitoPBUpdate` stores
    `valBenPBOf0` *before* its own PERKEY test, so a standing bend goes live the
    moment the wheel makes the walk run. `test/olskool/` is waiting on this.
-3. **OPL expression (CC 11) and channel volume (CC 7).** Designed in
-   `doc/OPL.md` under "Expression and channel volume, which should be here".
-   Three addends summed through `_herbieAtten` so the CNT rule is applied once.
+3. ~~**OPL expression (CC 11) and channel volume (CC 7).**~~ **Built 2026-09-08.**
+   Three addends summed in `_herbieChanAtt` and taken through one `_herbieAtten`
+   call, so the CNT rule is applied once by construction. `_herbieDrumPrg` calls
+   it too. One thing the design had not seen: `valBenVol0` defaulted to 64, the
+   Amiga nominal full volume, which as an attenuation is 11 TL steps - every FM
+   note would have come up 8.25dB down untouched. `VAL_BEN_CHVOLDEF` is now 100,
+   the General MIDI default, which makes **the DAC about 4dB louder** and any
+   level balance measured before it stale.
 4. ~~**`scratchpad/opl90_time32.py`** - written, unapplied.~~ **Fixed
    2026-09-07**, though not the way that script proposed. Three designs in
    an afternoon, and the middle one is the one worth writing down.

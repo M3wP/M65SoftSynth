@@ -249,10 +249,12 @@ Six steps a cycle is a stepped warble, and it gets worse the slower the piece.
 Tempo-locking the *rate* was a trap `STRUCTURE.md` had already caught;
 tempo-locking the *resolution* is the same trap wearing a hat.
 
-## The DAC channels are wired L, R, L, R
+## The DAC channels are wired L, L, R, R
 
-`valBenDSid0` said `L, L, R, R`, so channels 1 and 2 had their sides swapped
-and their pan came out mirrored.
+`valBenDSid0` records which side each audio DMA channel is wired to, and
+measured on all four voices it is `L, L, R, R`. A wrong entry sends that
+channel's left gain right and its right gain left, on that channel and no
+other.
 
 It survived on a symmetry worth noticing: a *correct* wiring table makes a
 panned channel land in the same place regardless of wiring - which is the
@@ -261,8 +263,84 @@ inaudible too, because the two gains are then within a step of each other. All
 four channels power up at centre, so only something that actually pans shows
 it.
 
+**It was briefly changed to `L, R, L, R`, and how is the part worth keeping.**
+The argument offered for the change was that the old table "mirrored the pan
+on channels 1 and 2". That is not an observation. The two candidate tables
+*differ in exactly entries 1 and 2*, so the sentence is true whichever of them
+is wrong - it is a diff, written in the grammar of a measurement, and it read
+convincingly enough to be acted on. The commit then attributed it to hardware,
+which was an inference about where the information came from and was false.
+
+The measurement that settled it panned **all four** voices: 1 and 2 arrived on
+the wrong side, 0 and 3 on the right one. `test/pan1.mma` could never have
+shown this - it drives MIDI channels 12 and 13, which are voices 0 and 1, and
+the tables under discussion differ on 1 and 2. `tools/mkpancheck.py` walks all
+four and exists for this reason.
+
+The same result proves `$D729 + channel * 16` is genuinely **side dependent**
+rather than a fixed bus. A fixed bus would make the correct table all zeroes,
+and channel 3 would have been mirrored too. It was not.
+
 The four SIDs are wired `R, R, L, L`, which was established separately and was
 already correct in the documentation.
+
+## Sample drums wobble
+
+One guard inside `@modwhl` read "drums do not wobble" and blocked CC 1 on any
+PERKEY channel. That is a fair rule for a SID or an FM kit - those are
+synthesised percussion and a vibrato on them is a mistake nobody asked for. It
+is the wrong rule for a **sample** kit, which is where the tracker idiom lives
+and where a wobble on a held hit is one of its oldest gestures.
+
+The guard now bypasses on `VAL_BEN_DEV_DAC` and nothing else changed, because
+nothing else needed to. Every piece was already built for it:
+
+- `_benitoDACKeep` stores `valBenDBas0` and `valBenDRat0` on **every** note on,
+  kit or not - an idle voice is still the only thing that reads `$FF` there.
+- `_benitoDACRate` applies a **ratio**, `NF[base + s] / NF[base]`, rather than
+  rebuilding a pitch. Equal temperament makes that ratio the same wherever in
+  the table it is taken, so a drum key at 36 swings by exactly the cents a
+  melodic note would - riding on the PERKEY note's own ratio of 1.0, which is
+  simply what gets scaled.
+- the walk in `benitoModulate` gates on `flgBenMod` and the channel's own depth,
+  and never looked at PKEY at all.
+
+So the whole change is a compare and a branch. The reason it sat unbuilt is that
+the guard stated a rule about *drums* when what it had was a rule about two of
+the three devices that can play them.
+
+## Expression and channel volume on the OPL
+
+CC 11 and CC 7 did nothing on an FM channel. Both were designed in `OPL.md` and
+left unbuilt, and the design was right: total level is a log-domain attenuator,
+so attenuations **add**, and a product in amplitude is a sum in decibels - which
+is exactly what MIDI means by velocity x expression x volume. The arithmetic the
+spec asks for is the cheapest arithmetic available.
+
+    att = velT[vel >> 2] + velT[expr >> 2] + velT[vol >> 2]
+
+One table read three times, in `_herbieChanAtt`, and all three reach a single
+`_herbieAtten` call - so the `CNT` rule, that only what is *heard* gets scaled,
+is applied once by construction rather than three times by discipline.
+
+**The one thing the design had not seen was the default.** `valBenVol0` held 64,
+the Amiga nominal full volume, and that number was correct for as long as the
+DAC was the only thing reading it - it is a register habit, not a MIDI value.
+Fed to the table it is 11 TL steps, so every FM note would have come up **8.25dB
+down before anyone asked for it**, and the fault would have presented as "the OPL
+is quiet" rather than as anything to do with CC 7.
+
+`VAL_BEN_CHVOLDEF` is 100 now, which is what General MIDI says CC 7 holds when
+nobody has sent one. The array holds what MIDI means, and the DAC's register
+convention stops being everybody's default. **The DAC is about 4dB louder for
+it** - the pan arithmetic tops out at 99 rather than 63, still inside the `$7F`
+the hardware stops liking, but any level balance measured before this is stale.
+
+FM expression is also **bidirectional on a sounding note**, which the SID's
+cannot be: a SID sustain is a ceiling the envelope can only fall to, so
+`_benitoVExpr` carries an explicit refusal. `_herbieVApply` rebuilds every
+register from the patch shadow each time, so a fader pulled down and pushed back
+up is heard both ways.
 
 ## Things established along the way
 

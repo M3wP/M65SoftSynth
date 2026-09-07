@@ -1080,6 +1080,55 @@ _herbieAtten:
 
 
 ;-----------------------------------------------------------
+_herbieChanAtt:
+;-----------------------------------------------------------
+;	Add channel expression and channel volume to valHrbAtt, for
+;	the MIDI channel in .Y.  .Y survives, .X does not.
+;
+;	Total level is a log domain attenuator, so attenuations ADD -
+;	and a product in amplitude is a sum in decibels, which is
+;	exactly what MIDI means by velocity x expression x volume.
+;	So the spec's arithmetic is also the cheapest available, and
+;	one table serves all three: the curve wanted is the same one
+;	and only the value driving it differs.
+;
+;	This is BETTER here than on a SID, which is worth saying
+;	because the SID's version is the one anyone will have met
+;	first.  A SID sustain is a ceiling the envelope can only fall
+;	to, so _benitoVExpr has to refuse a lift on a sounding note.
+;	Total level is a direct attenuator applied continuously, and
+;	_herbieVApply rebuilds from the patch shadow every time, so
+;	FM expression goes down AND back up while the note sounds.
+;
+;	No overflow: three table entries cap at 63 each and
+;	_herbieAtten adds at most another 63 on top, which is 252.
+;	It then clamps, so anything past 63 is simply silence.
+		LDA	valBenExpr0, Y
+		AND	#$7F
+		LSR
+		LSR
+		TAX
+
+		CLC
+		LDA	valHrbVelT, X
+		ADC	valHrbAtt
+		STA	valHrbAtt
+
+		LDA	valBenVol0, Y
+		AND	#$7F
+		LSR
+		LSR
+		TAX
+
+		CLC
+		LDA	valHrbVelT, X
+		ADC	valHrbAtt
+		STA	valHrbAtt
+
+		RTS
+
+
+;-----------------------------------------------------------
 _herbieVApply:
 ;-----------------------------------------------------------
 ;	Rebuild and write the five registers that channel controllers
@@ -1135,6 +1184,17 @@ _herbieVApply:
 		LDY	valHrbChn0, X
 		CPY	#VAL_BEN_NUMMCHN
 		LBCS	@vel0
+
+;	CC 11 and CC 7 join velocity in the attenuation, which is
+;	why they are here rather than in a branch of their own: all
+;	three end up in one number and go through one _herbieAtten
+;	call, so the CNT rule below - only what is HEARD gets scaled
+;	- covers all three by construction instead of three times
+;	over.
+;
+;	Past the guard, so they need a channel and velocity does
+;	not.  A voice with no channel gets the patch as authored.
+		JSR	_herbieChanAtt
 
 ;	CC 71, feedback - $C0 bits 3 to 1.  Timbre / Harmonic
 ;	Intensity, and feedback is exactly that: how hard operator 1
@@ -1792,10 +1852,12 @@ _herbieDrumPrg:
 ;	Program the drum whose role is in valHrbRole from the patch
 ;	at (ptrBenitoA32 + 2).
 ;
-;	Velocity and nothing else.  Drums are PERKEY, and a PERKEY
-;	channel is already excluded from the wheel and the bend
+;	Velocity, expression and channel volume.  Drums are PERKEY,
+;	and a PERKEY channel is excluded from the wheel and the bend
 ;	everywhere else in the engine - but a drum with no velocity
-;	is not a drum.
+;	is not a drum, and a kit that ignores the fader while the
+;	melodic channel beside it answers is the half built version
+;	of this.
 
 		LDA	valBenBuf0 + 2
 		LSR
@@ -1803,6 +1865,9 @@ _herbieDrumPrg:
 		TAY
 		LDA	valHrbVelT, Y
 		STA	valHrbAtt
+
+		LDY	valBenCurCh
+		JSR	_herbieChanAtt
 
 		LDX	valHrbRole
 		LDA	valHrbROp, X
