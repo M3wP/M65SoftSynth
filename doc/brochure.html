@@ -1,0 +1,874 @@
+<title>René and Delia</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@400;600;700&family=Public+Sans:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;700&display=swap">
+
+<style>
+/* ------------------------------------------------------------------
+   Light is the base palette.  Every colour is a token here so the two
+   dark blocks below can redefine tokens only, never components.
+   ------------------------------------------------------------------ */
+:root {
+  --ground:      #F2F4F3;
+  --panel:       #FFFFFF;
+  --panel-2:     #E9EDEB;
+  --rule:        #C9D2CE;
+  --rule-soft:   #DDE4E1;
+  --ink:         #12191C;
+  --ink-2:       #47565C;
+  --ink-3:       #6E7F85;
+
+  /* Not decorative: these are the colours the engine's own debug
+     border paints, one per device, plus the light blue it paints while
+     it is processing MIDI. */
+  --sid:         #17919C;
+  --dac:         #2E8B47;
+  --fm:          #9A6B00;
+  --sys:         #2C6FB8;
+
+  --sid-face:    #17919C;
+  --dac-face:    #2E8B47;
+  --fm-face:     #9A6B00;
+  --sys-face:    #2C6FB8;
+
+  --alarm:       #C4262B;
+  --shadow:      0 1px 2px rgba(18, 25, 28, .06), 0 8px 24px rgba(18, 25, 28, .05);
+
+  --measure:     66ch;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ground:    #0E1418;
+    --panel:     #151D22;
+    --panel-2:   #1B252B;
+    --rule:      #2C3A42;
+    --rule-soft: #212C33;
+    --ink:       #E6EDEC;
+    --ink-2:     #A3B3B8;
+    --ink-3:     #7A8C93;
+
+    --sid:       #3FC8D4;
+    --dac:       #63C36B;
+    --fm:        #E7B23C;
+    --sys:       #6FA8E8;
+
+    --sid-face:  #3FC8D4;
+    --dac-face:  #63C36B;
+    --fm-face:   #E7B23C;
+    --sys-face:  #6FA8E8;
+
+    --alarm:     #FF6B6B;
+    --shadow:    0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .3);
+  }
+}
+
+:root[data-theme="dark"] {
+  --ground:    #0E1418;
+  --panel:     #151D22;
+  --panel-2:   #1B252B;
+  --rule:      #2C3A42;
+  --rule-soft: #212C33;
+  --ink:       #E6EDEC;
+  --ink-2:     #A3B3B8;
+  --ink-3:     #7A8C93;
+
+  --sid:       #3FC8D4;
+  --dac:       #63C36B;
+  --fm:        #E7B23C;
+  --sys:       #6FA8E8;
+
+  --sid-face:  #3FC8D4;
+  --dac-face:  #63C36B;
+  --fm-face:   #E7B23C;
+  --sys-face:  #6FA8E8;
+
+  --alarm:     #FF6B6B;
+  --shadow:    0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .3);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: "Public Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.62;
+  -webkit-font-smoothing: antialiased;
+}
+
+.wrap {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 0 24px 96px;
+}
+
+/* --- panel-legend labels: the silkscreen on a synth front panel ---- */
+.legend {
+  font-family: "Saira Condensed", "Arial Narrow", sans-serif;
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+h1, h2, h3 {
+  font-family: "Saira Condensed", "Arial Narrow", sans-serif;
+  font-weight: 700;
+  text-wrap: balance;
+  margin: 0;
+  line-height: 1.04;
+  letter-spacing: .01em;
+}
+
+h1 { font-size: clamp(46px, 9vw, 92px); text-transform: uppercase; }
+h2 { font-size: clamp(26px, 4vw, 38px); text-transform: uppercase; letter-spacing: .04em; }
+h3 { font-size: 21px; text-transform: uppercase; letter-spacing: .06em; }
+
+p { margin: 0; max-width: var(--measure); }
+
+code, .mono {
+  font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+code {
+  font-size: .88em;
+  background: var(--panel-2);
+  border: 1px solid var(--rule-soft);
+  border-radius: 3px;
+  padding: .08em .34em;
+}
+
+a { color: inherit; }
+
+/* ------------------------------- masthead ------------------------- */
+header {
+  border-bottom: 1px solid var(--rule);
+  padding: 56px 0 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 14px;
+}
+
+.eyebrow .ver {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  letter-spacing: .04em;
+  color: var(--ink-3);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 2px 7px;
+}
+
+.lede {
+  font-size: clamp(18px, 2.3vw, 22px);
+  line-height: 1.5;
+  color: var(--ink-2);
+  max-width: 58ch;
+}
+.lede strong { color: var(--ink); font-weight: 600; }
+
+/* --------------------------- the three chips ---------------------- */
+.chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(228px, 1fr));
+  gap: 18px;
+  margin-top: 12px;
+}
+
+.chip {
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-top: 3px solid var(--dev, var(--rule));
+  border-radius: 4px;
+  padding: 20px 20px 22px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chip .name {
+  font-family: "Saira Condensed", sans-serif;
+  font-weight: 700;
+  font-size: 24px;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--devface, var(--ink));
+}
+
+.chip .count {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  font-size: 40px;
+  line-height: 1;
+  letter-spacing: -.02em;
+  margin-top: 4px;
+}
+
+.chip .unit {
+  font-size: 13px;
+  color: var(--ink-3);
+  letter-spacing: .04em;
+}
+
+.chip .what {
+  font-size: 14.5px;
+  color: var(--ink-2);
+  margin-top: 8px;
+  line-height: 1.5;
+}
+
+.sid { --dev: var(--sid); --devface: var(--sid-face); }
+.dac { --dev: var(--dac); --devface: var(--dac-face); }
+.fm  { --dev: var(--fm);  --devface: var(--fm-face); }
+.sys { --dev: var(--sys); --devface: var(--sys-face); }
+
+/* ------------------------------ sections -------------------------- */
+section {
+  padding-top: 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.sechead {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-bottom: 1px solid var(--rule-soft);
+  padding-bottom: 14px;
+}
+
+.detail {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(288px, 1fr));
+  gap: 20px;
+}
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--dev, var(--rule));
+  border-radius: 4px;
+  padding: 22px 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.card h3 { color: var(--devface, var(--ink)); }
+
+.card ul {
+  margin: 0;
+  padding-left: 1.05em;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 15px;
+  color: var(--ink-2);
+}
+.card ul strong { color: var(--ink); font-weight: 600; }
+.card li::marker { color: var(--ink-3); }
+
+/* ------------------------------- the matrix ----------------------- */
+.scroller {
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--panel);
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 720px;
+  font-size: 14.5px;
+}
+
+thead th {
+  position: sticky;
+  top: 0;
+  background: var(--panel-2);
+  text-align: left;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--rule);
+  font-family: "Saira Condensed", sans-serif;
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+thead th.dev { border-bottom: 3px solid var(--dev); color: var(--devface); }
+
+tbody td {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--rule-soft);
+  vertical-align: top;
+  color: var(--ink-2);
+}
+
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover td { background: var(--panel-2); }
+
+td.cc {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  width: 1%;
+}
+
+td.what { color: var(--ink); font-weight: 500; white-space: nowrap; }
+
+.no { color: var(--ink-3); }
+.no::before { content: "—"; }
+
+.grp td {
+  background: var(--panel-2);
+  font-family: "Saira Condensed", sans-serif;
+  font-weight: 700;
+  font-size: 12.5px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+
+/* ------------------------------- notes ---------------------------- */
+.notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(268px, 1fr));
+  gap: 18px;
+}
+
+.note {
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 18px 20px 20px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.note p { font-size: 14.5px; color: var(--ink-2); }
+.note .legend { color: var(--ink-3); }
+
+.gap p { color: var(--ink-2); }
+.gap strong { color: var(--ink); }
+
+footer {
+  margin-top: 72px;
+  padding-top: 26px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 40px;
+  align-items: baseline;
+  font-size: 14px;
+  color: var(--ink-3);
+}
+
+footer .mono { color: var(--ink-2); }
+
+@media (max-width: 640px) {
+  header { padding-top: 40px; }
+  section { padding-top: 48px; }
+}
+
+/* ------------------------------------------------------------------
+   Print.  Forced to the DARK palette whatever the screen is set to.
+
+   This is press work rather than an office printer: the page is meant
+   to be laid down as ink on stock, and the dark ground is the
+   identity of the thing.  The usual argument against - "a dark page
+   prints as a solid block and reads worse for it" - is an argument
+   about toner and A4, and it went out with the rule it was there to
+   justify.
+
+   Two things have to be handled rather than hoped about:
+
+     * A browser drops background colours when printing unless told
+       otherwise.  print-color-adjust: exact is that instruction, and
+       without it this comes out as dark text on white - which looks
+       broken rather than plain.
+
+     * The ground has to reach every page, not just the first.  Setting
+       it on <html> is what does that: the root background propagates
+       to the canvas, and the canvas is the whole printed area.  A
+       fixed full-page element also works and was tried first - it is
+       NOT used, because the interactive print path lays fixed
+       elements out differently from headless and pays for it in blank
+       pages at the end.
+
+   The palette is the screen's dark one lifted a little.  Ink gains
+   density on stock where a screen emits, so the ground reproduces
+   heavier than it looks and the accents want more room above it than
+   they need when lit.
+   ------------------------------------------------------------------ */
+@media print {
+  :root, :root[data-theme="dark"], :root[data-theme="light"] {
+    --ground:    #10171B;
+    --panel:     #182126;
+    --panel-2:   #1F2A30;
+    --rule:      #35454D;
+    --rule-soft: #26323A;
+    --ink:       #EDF3F2;
+    --ink-2:     #AFBFC4;
+    --ink-3:     #8698A0;
+    --sid:       #4FD2DE;
+    --dac:       #72CE7A;
+    --fm:        #F0BC4A;
+    --sys:       #7FB4EE;
+    --sid-face:  #4FD2DE;
+    --dac-face:  #72CE7A;
+    --fm-face:   #F0BC4A;
+    --sys-face:  #7FB4EE;
+    --alarm:     #FF7B7B;
+    --shadow:    none;
+  }
+
+  /* Not decorative.  Without this the ground, the panels, the rules
+     and the four device colours are all dropped. */
+  *, *::before, *::after {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  html, body { background: var(--ground); }
+
+
+  /* LANDSCAPE.  Every layout on this page is a three column grid or a
+     five column table, and portrait squeezes both - the matrix worst,
+     because it is the one thing a reader will actually work from. */
+  @page { size: A4 landscape; margin: 0; }
+
+  body { font-size: 10.5pt; line-height: 1.5; }
+  .wrap { max-width: none; padding: 0; }
+
+  /* One section to a page.  Letting them flow was what produced the
+     bad breaks: a section head stranded at the foot of a page, and
+     cards split from the heading that says what they are.
+
+     The controllers matrix is twenty-four rows and does not fit a
+     landscape page beside a section head at any size worth reading -
+     measured, not assumed, and 8.6pt still spills.  So it is TWO
+     sections rather than one table with a forced break in it.
+
+     That is not tidiness.  With @page margin at zero the margins live
+     on the blocks, and a block's padding applies once rather than once
+     per page - so the second page of a split table starts on the trim
+     and no rule can reach it.  A section starts a page AND carries the
+     margins, so the mechanism that already works is the one to use. */
+  section { break-before: page; padding: 11mm 13mm; gap: 16pt; }
+  .sechead { break-after: avoid; padding-bottom: 10pt; }
+
+  header { padding: 11mm 13mm 18pt; break-after: avoid; }
+  h1 { font-size: 54pt; }
+  h2 { font-size: 24pt; }
+  h3 { font-size: 13.5pt; }
+  .lede { font-size: 13pt; max-width: 70ch; }
+
+  .chip, .card, .note { break-inside: avoid; box-shadow: none; }
+  .chip .count { font-size: 34pt; }
+
+  .chips  { grid-template-columns: repeat(3, 1fr); gap: 12pt; margin-top: 16pt; }
+  .detail { grid-template-columns: repeat(3, 1fr); gap: 12pt; }
+  .notes  { grid-template-columns: repeat(3, 1fr); gap: 12pt; }
+
+  /* Paper does not scroll sideways. */
+  .scroller { overflow: visible; break-inside: auto; }
+  table { min-width: 0; width: 100%; font-size: 9.4pt; }
+  thead { display: table-header-group; }
+  thead th { position: static; padding: 7pt 9pt; font-size: 9pt; }
+  tbody td { padding: 5.5pt 9pt; }
+  td.what, thead th { white-space: normal; }
+  tr, .grp { break-inside: avoid; }
+  .grp td { padding: 6pt 9pt; }
+  tbody tr:hover td { background: none; }
+
+  .card ul { font-size: 10pt; gap: 5pt; }
+  .note p  { font-size: 10pt; }
+
+  footer { margin: 20pt 13mm 11mm; break-inside: avoid; }
+}
+
+</style>
+
+<div class="wrap">
+
+<header>
+  <div class="eyebrow">
+    <span class="legend">MEGA65 &middot; Software Synthesizer</span>
+    <span class="ver">V0.01.98B</span>
+  </div>
+
+  <h1>René<br>and Delia</h1>
+
+  <p class="lede">
+    Two programs, one engine. <strong>René</strong> plays standard MIDI files from
+    disk. <strong>Delia</strong> is a live synth that takes AppleMIDI over the
+    network from any DAW. Both drive <strong>three different sound devices at
+    once</strong> &mdash; SID, sampled audio and FM &mdash; and every controller
+    in this document has been heard on real hardware.
+  </p>
+
+  <div class="chips">
+    <div class="chip sid">
+      <span class="name">SID</span>
+      <span class="count">12</span>
+      <span class="unit">voices &middot; four chips</span>
+      <span class="what">Filter, ring modulation, hard sync, and per-patch wave
+        and pulse tables.</span>
+    </div>
+    <div class="chip dac">
+      <span class="name">Sample</span>
+      <span class="count">4</span>
+      <span class="unit">channels &middot; audio DMA</span>
+      <span class="what">8 or 16 bit, signed or unsigned, looping, panned, with
+        their own envelope.</span>
+    </div>
+    <div class="chip fm">
+      <span class="name">FM</span>
+      <span class="count">9</span>
+      <span class="unit">voices &middot; OPL2</span>
+      <span class="what">Two-operator FM. Or six voices and a five-piece drum kit,
+        together.</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="sechead">
+    <span class="legend">Devices</span>
+    <h2>Sixteen channels, twenty-five voices, mapped how you like</h2>
+    <p>Nothing is fixed. A device map in the file says which MIDI channel drives
+      which device and which voice, so a channel can be one SID voice, four of
+      them sharing a chord, a sample, or the whole FM chip. All twenty-five exist at
+      once and none of them are borrowed from each other &mdash; three separate
+      pieces of hardware, playing together.</p>
+  </div>
+
+  <div class="detail">
+    <div class="card sid">
+      <h3>SID</h3>
+      <ul>
+        <li><strong>Twelve voices</strong> across four chips, three each.</li>
+        <li>Multi-mode <strong>filter per chip</strong> &mdash; low, band, high,
+          notch &mdash; with cutoff and resonance on controllers.</li>
+        <li><strong>Ring modulation</strong> and <strong>hard sync</strong>.</li>
+        <li><strong>Wave tables</strong> and <strong>pulse tables</strong> per
+          patch, so an instrument can move on its own.</li>
+        <li>Polyphony by spreading: a channel takes the voices after the one it
+          is mapped to, stopping where the next channel starts.</li>
+      </ul>
+    </div>
+
+    <div class="card dac">
+      <h3>Sample</h3>
+      <ul>
+        <li><strong>Four channels</strong> on the audio DMA.</li>
+        <li>8 or 16 bit, signed or unsigned, <strong>looping</strong> with a
+          loop point and length.</li>
+        <li><strong>Panned</strong> and levelled per channel.</li>
+        <li>Their own <strong>attack and release</strong>, independent of the
+          sample's own shape.</li>
+        <li>A <strong>drum kit follows the mod wheel</strong> &mdash; the tracker
+          gesture, on a held hit. Synthesised kits deliberately do not.</li>
+        <li>Streamed from attic RAM, so a sample is not limited to what the DMA
+          can address &mdash; and the ring buffers are <strong>2K a channel</strong>,
+          not 32K. Priced on hardware rather than estimated.</li>
+      </ul>
+    </div>
+
+    <div class="card fm">
+      <h3>FM &mdash; new</h3>
+      <ul>
+        <li><strong>Nine two-operator voices</strong> on the OPL2 that has been
+          sitting in the MEGA65's IO space all along.</li>
+        <li>Four waveforms an operator, feedback, and the full ADSR on both
+          operators.</li>
+        <li><strong>Rhythm mode:</strong> six melodic voices and a five-piece kit
+          &mdash; kick, snare, tom, cymbal, hi-hat &mdash; at the same time.</li>
+        <li>The whole kit runs from <strong>one MIDI channel</strong>, and all
+          five drums sound together with no voice stealing.</li>
+        <li><strong>Expression and channel volume</strong> that behave the way a
+          performer expects: an FM note can be pulled down and pushed back up
+          while it sounds, which a SID note cannot.</li>
+        <li>Tuned by ear on real hardware: this core does not clock its OPL at
+          the AdLib rate, and the note table is measured, not assumed.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sechead">
+    <span class="legend">System</span>
+    <h2>How the notes get in</h2>
+    <p>René reads a file. Delia listens on the network. The same engine sits
+      behind both, so an instrument built for one plays on the other.</p>
+  </div>
+
+  <div class="detail">
+    <div class="card sys">
+      <h3>Delia &mdash; live</h3>
+      <ul>
+        <li><strong>RTP-MIDI</strong> over Ethernet &mdash; the AppleMIDI session
+          protocol, so any DAW that talks to a network MIDI device talks to this
+          one.</li>
+        <li>Invitation, teardown and <strong>clock synchronisation</strong> on
+          ports 5004 and 5005, exactly as the protocol specifies.</li>
+        <li><strong>Bonjour</strong>, so Delia appears in the DAW's list by name
+          rather than as an address somebody had to read off the screen.</li>
+        <li><strong>DHCP</strong>, or a fixed address if you would rather.</li>
+        <li>Follows <strong>MIDI clock</strong>: the wave and pulse tables step at
+          a real note value, and start, continue and stop are honoured.</li>
+      </ul>
+    </div>
+
+    <div class="card sys">
+      <h3>René &mdash; from disk</h3>
+      <ul>
+        <li>Plays <strong>standard MIDI files</strong> from the SD card, with the
+          instruments carried inside the same file.</li>
+        <li>One file holds the music, the <strong>device map</strong> that says
+          which channel drives what, and the <strong>patch bank</strong>.</li>
+        <li>Tempo, time signature and multiple tracks, merged as written.</li>
+      </ul>
+    </div>
+
+    <div class="card sys">
+      <h3>Instruments over the wire</h3>
+      <ul>
+        <li>A bank reaches Delia as <strong>MIDI system exclusive</strong>, so an
+          editor can send one down the same cable the notes arrive on.</li>
+        <li>Chunked and <strong>checksummed</strong>, with acknowledgements, and a
+          count at the end that catches a short delivery.</li>
+        <li>Send the <strong>whole device</strong> or edit a <strong>single
+          patch</strong> in place, which is what makes live audition possible.</li>
+        <li>The same bytes either way &mdash; a bank off the card and a bank off
+          the network are the same records in the same order.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sechead">
+    <span class="legend">MIDI</span>
+    <h2>Controllers</h2>
+    <p>The same controller number carries the meaning that suits the device it
+      lands on &mdash; a channel reaches one device and never two, so nothing
+      collides. Pitch bend, velocity, program change and the RPN for bend range
+      work everywhere.</p>
+  </div>
+
+  <div class="scroller">
+    <table>
+      <thead>
+        <tr>
+          <th>CC</th>
+          <th>Control</th>
+          <th class="dev sid">SID</th>
+          <th class="dev dac">Sample</th>
+          <th class="dev fm">FM</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="grp"><td colspan="5">Performance</td></tr>
+        <tr>
+          <td class="cc">1</td><td class="what">Modulation</td>
+          <td>Vibrato depth</td><td>Vibrato depth</td><td>Vibrato depth</td>
+        </tr>
+        <tr>
+          <td class="cc">11</td><td class="what">Expression</td>
+          <td>Scales a sounding note down</td><td>Scales the level</td>
+          <td>Scales the level &mdash; down <em>and back up</em></td>
+        </tr>
+        <tr>
+          <td class="cc">64</td><td class="what">Sustain pedal</td>
+          <td>Holds notes past their note off</td><td class="no"></td>
+          <td>Holds notes past their note off</td>
+        </tr>
+        <tr>
+          <td class="cc">68</td><td class="what">Legato</td>
+          <td>Changes pitch instead of retriggering</td>
+          <td>Changes pitch instead of retriggering</td>
+          <td>Changes pitch instead of retriggering</td>
+        </tr>
+        <tr>
+          <td class="cc">65 / 5</td><td class="what">Portamento, time</td>
+          <td>Glide between legato notes</td><td>Glide between legato notes</td>
+          <td>Glide between legato notes</td>
+        </tr>
+
+        <tr class="grp"><td colspan="5">Level and place</td></tr>
+        <tr>
+          <td class="cc">7</td><td class="what">Volume</td>
+          <td>The chip's master volume, shared by its three voices</td>
+          <td>Channel level</td>
+          <td>Channel level, and genuinely per channel</td>
+        </tr>
+        <tr>
+          <td class="cc">10</td><td class="what">Pan</td>
+          <td class="no"></td><td>Channel pan</td>
+          <td class="no"></td>
+        </tr>
+
+              </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="sechead">
+    <span class="legend">MIDI &middot; continued</span>
+  </div>
+
+  <div class="scroller">
+    <table>
+      <thead>
+        <tr>
+          <th>CC</th>
+          <th>Control</th>
+          <th class="dev sid">SID</th>
+          <th class="dev dac">Sample</th>
+          <th class="dev fm">FM</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="grp"><td colspan="5">Timbre</td></tr>
+        <tr>
+          <td class="cc">70</td><td class="what">Filter mode</td>
+          <td>Off, low, band, high, notch</td>
+          <td class="no"></td><td class="no"></td>
+        </tr>
+        <tr>
+          <td class="cc">71</td><td class="what">Harmonic intensity</td>
+          <td>Filter resonance</td><td class="no"></td>
+          <td>Operator feedback</td>
+        </tr>
+        <tr>
+          <td class="cc">74 / 16</td><td class="what">Brightness</td>
+          <td>Filter cutoff, coarse</td><td class="no"></td>
+          <td>Modulator level &mdash; the most useful live knob the chip has</td>
+        </tr>
+        <tr>
+          <td class="cc">48</td><td class="what">Brightness, fine</td>
+          <td>Filter cutoff, fine</td><td class="no"></td><td class="no"></td>
+        </tr>
+
+        <tr class="grp"><td colspan="5">Envelope &mdash; from the next note on</td></tr>
+        <tr>
+          <td class="cc">73</td><td class="what">Attack</td>
+          <td>Overrides the patch</td><td>Overrides the patch</td>
+          <td>On the carrier</td>
+        </tr>
+        <tr>
+          <td class="cc">75</td><td class="what">Decay</td>
+          <td>Overrides the patch</td>
+          <td class="no"></td>
+          <td>On the carrier</td>
+        </tr>
+        <tr>
+          <td class="cc">72</td><td class="what">Release</td>
+          <td>Overrides the patch</td><td>Overrides the patch</td>
+          <td>On the carrier</td>
+        </tr>
+
+        <tr class="grp"><td colspan="5">Housekeeping</td></tr>
+        <tr>
+          <td class="cc">67 / 80</td><td class="what">Loop suppression</td>
+          <td class="no"></td><td>Play a looping sample once</td>
+          <td class="no"></td>
+        </tr>
+        <tr>
+          <td class="cc">6 / 100 / 101</td><td class="what">RPN, data entry</td>
+          <td>Pitch bend range</td><td>Pitch bend range</td>
+          <td>Pitch bend range</td>
+        </tr>
+        <tr>
+          <td class="cc">120 / 123&ndash;127</td><td class="what">All sound / notes off</td>
+          <td>Stop dead, or release</td><td>Stop dead, or release</td>
+          <td>Release</td>
+        </tr>
+        <tr>
+          <td class="cc">121</td><td class="what">Reset all controllers</td>
+          <td>Back to the patch</td><td>Back to the patch</td>
+          <td>Back to the patch</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="sechead">
+    <span class="legend">Worth knowing</span>
+    <h2>What the hardware will not do</h2>
+  </div>
+
+  <div class="notes">
+    <div class="note">
+      <span class="legend">FM &middot; mono</span>
+      <p>OPL2 is mono and the MEGA65's mixer cannot pan it either, so CC 10 does
+        nothing on an FM channel. Not a gap &mdash; there is nowhere to put it.</p>
+    </div>
+    <div class="note">
+      <span class="legend">FM &middot; shared pitch</span>
+      <p>In rhythm mode the snare and hi-hat share one pitch, and the tom and
+        cymbal share another. A five-piece kit is really three pitches. Each drum
+        does have its own frequency multiplier, which is how you get a crash to
+        sit above the tom it shares a channel with.</p>
+    </div>
+    <div class="note">
+      <span class="legend">FM &middot; chip-wide</span>
+      <p>Turning the drum kit on costs three of the nine voices for the whole
+        file, not just that channel.</p>
+    </div>
+    <div class="note">
+      <span class="legend">SID &middot; chip state</span>
+      <p>A SID's filter and master volume belong to the chip, not the voice. Two
+        channels on one chip share them, and the last write wins. That is the
+        hardware showing through rather than being hidden.</p>
+    </div>
+    <div class="note">
+      <span class="legend">Later</span>
+      <p>Two blocks in the device settings, both designed and neither built:
+        a <strong>mixer</strong> section, which is also the only way to place a
+        SID in the stereo field, and <strong>chorus</strong> &mdash; two detuned
+        voices with their vibrato in opposition.</p>
+    </div>
+    <div class="note">
+      <span class="legend">This build</span>
+      <p>The beta shows its own timing: the worst interrupt in microseconds, how
+        often it ran late, and the beat. <span class="mono">demo2</span> &mdash;
+        four FM parts, a five-piece kit, nine voices &mdash; peaks near 340
+        microseconds and has never run late.</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <span class="legend">René and Delia</span>
+  <span class="mono">V0.01.98B</span>
+  <span>MEGA65 &middot; 45GS02 &middot; ca65</span>
+</footer>
+
+</div>

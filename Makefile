@@ -106,6 +106,15 @@ $(TOOL): $(TOOLSRC)
 distro: all
 	python tools/mkdistro.py
 
+# The capability brochure.  doc/brochure.html is the source; the PDF
+# in _press/ is generated and gitignored, the same way _distro is.
+#
+# Do NOT print the published artifact from its own page - it renders
+# in an iframe, so the browser prints the host document and the
+# brochure's @page rules never apply.
+brochure:
+	python tools/mkbrochure.py
+
 clean:
 	rm -f $(OBJECT) $(TARGET) $(OBJECTD) $(TARGETD)
 	rm -f $(OBJDIR)/rene.lbl $(OBJDIR)/delia.lbl
@@ -113,4 +122,4 @@ clean:
 clean-tool:
 	rm -rf $(TOOLDIR)/lib $(TOOL)
 
-.PHONY: all rene delia tool distro clean clean-tool
+.PHONY: all rene delia tool distro brochure clean clean-tool
