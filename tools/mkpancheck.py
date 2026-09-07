@@ -98,13 +98,22 @@ def sine(cycles=32, rate=RATE, freq=440.0, peak=110):
 
 def song():
     ev = bytearray()
+    pend = [0]
 
-    def add(delay, *b):
-        ev.extend(vlq(delay))
+    def add(*b):
+        """One event, carrying however much silence is owed to it."""
+        ev.extend(vlq(pend[0]))
+        pend[0] = 0
         ev.extend(b)
 
+    def rest(ticks):
+        """MIDI has no rest.  Owe it to the next event instead - a
+        delta on its own is read as an event, and takes the rest of
+        the track down with it."""
+        pend[0] += ticks
+
     for v in range(4):
-        add(0, 0xC0 | (CH0 + v), 0)
+        add(0xC0 | (CH0 + v), 0)
 
     #   Each voice alone, hard left then hard right.  Alone matters:
     #   two voices sounding at once would let a mirrored one hide
@@ -112,27 +121,31 @@ def song():
     for v in range(4):
         ch = CH0 + v
         for side in (LEFT, RIGHT):
-            add(0, 0xB0 | ch, CC_PAN, side)
-            add(0, 0x90 | ch, NOTES[v], VEL)
-            add(HOLD, 0x80 | ch, NOTES[v], 0)
-            add(GAP)
-        add(BREAK - GAP)
+            add(0xB0 | ch, CC_PAN, side)
+            add(0x90 | ch, NOTES[v], VEL)
+            rest(HOLD)
+            add(0x80 | ch, NOTES[v], 0)
+            rest(GAP)
+        rest(BREAK - GAP)
 
     #   The sweep is a different question and belongs after the answer
     #   to the first one, not tangled up in it: the pan is constant
     #   power, so the traverse should be even with no dip as it crosses
     #   centre.  Voice 0, because voice 0 has never been in doubt.
-    add(0, 0xB0 | CH0, CC_PAN, LEFT)
-    add(0, 0x90 | CH0, NOTES[0], VEL)
+    add(0xB0 | CH0, CC_PAN, LEFT)
+    add(0x90 | CH0, NOTES[0], VEL)
 
     val = LEFT
     while val < RIGHT:
         val = min(RIGHT, val + SWEEP_STEP)
-        add(SWEEP_TICK, 0xB0 | CH0, CC_PAN, val)
+        rest(SWEEP_TICK)
+        add(0xB0 | CH0, CC_PAN, val)
 
-    add(GAP, 0x80 | CH0, NOTES[0], 0)
+    rest(GAP)
+    add(0x80 | CH0, NOTES[0], 0)
 
-    add(0, 0xFF, 0x2F, 0x00)
+    rest(GAP)
+    add(0xFF, 0x2F, 0x00)
     return bytes(ev)
 
 

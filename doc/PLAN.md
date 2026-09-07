@@ -535,7 +535,7 @@ because somebody needed each one, not as a policy.
 
 | knob | why an embedder wants it |
 |---|---|
-| `SIZ_SND_CHUNK` | `$1000` is the measured sweet spot up to ~11kHz, but a player that never exceeds that can take the 24K back |
+| `SIZ_SND_CHUNK` | `$400`, measured. The rings are 2K each now rather than 32K, so the footprint argument this row used to make is mostly already banked |
 | sample support at all | a game with no sample patches should not carry `sandy` or the rings |
 | the display | René draws every pass; an embedded player wants none of it and the CPU back |
 | the disk loader | a game that links its bank in does not need `bigglesworth`/`minime` |
@@ -549,6 +549,82 @@ back for the game.
 None of it is hard - it is `.if` around things that are already separate
 modules. The value is that it makes "use the engine in an application" a
 supported thing rather than a fork.
+
+## Split benito by device, then flag the engine
+
+`benito.s` is the whole engine in one file and it no longer has to be.
+`herbie.s` already proved the pattern from the other end - the OPL came out
+clean because it was written outside from the start. The goal is that a game
+embedding this can say **DAC only**, or **SID and OPL but no portamento**, and
+get a binary that carries only what it asked for.
+
+### Order, and why this one
+
+Each step leaves a working build, and the flags are far easier to place once
+each device's code is contiguous.
+
+1. **Move the three routines that are already in the wrong file.**
+   `_herbieNextVoice` and `_herbieAllocVoice` are in `benito.s`, and so is
+   `_benitoSilenceOPL`. All three belong in `herbie.s`. Free, no behaviour
+   change, and it proves the seam before two new files are cut along it.
+2. **`amy.s` - the DAC.** `_benitoCalcSmpCtrl`, `_benitoCalcSmpRate`,
+   `_benitoDACKeep`, `_benitoDACSwing`, `_benitoDACRate`, `_benitoInitDACs`,
+   `_benitoDACGain`, `_benitoSetDACLvl`, the four `_benitoDACEnv*`,
+   `_benitoDPrtStep`, all the `valBenD*` arrays and `recBenSPc0`/`idxBenSPc0`.
+   Fewer tendrils than the SID set, so it is the one to cut first.
+3. **`robbie.s` - the SID.** The `_benitoWrSID*` trio, `_benitoGetSIDBase`,
+   `_benitoSVol`, the six filter routines, `_benitoInitSIDs`,
+   `_benitoCalcBFrq`, `_benitoCalcSIDFreq`, `_benitoVExpr`,
+   `_benitoScaleSus`, the wave and pulse table walkers, `_benitoVPrtStep`,
+   `_benitoAllocVoice`, `_benitoNextVoice`, and the `valBenV*` state.
+4. **Device flags** - one per device, and the state arrays go with the code.
+   A flag that drops a device but leaves `valHrb*` or `valBenD*` standing has
+   saved code and no RAM, which is the half of it that matters least.
+5. **Effect flags**, last.
+
+### What cannot move, and is where the work actually is
+
+`_benitoNoteOn`, `_benitoNoteOff` and `_benitoCCChange` each branch three ways
+on device. They stay in the core, and **every device flag has to cut a branch
+out of each of them**. That is the bulk of the define work and the part most
+likely to fail quietly: a removed branch that falls through instead of exiting
+does not fail to build, it plays the wrong thing.
+
+`valBenSinT0` is shared - the DAC pan reads it in `_benitoSetDACLvl` and the
+LFO reads it in `_benitoStepLFO`. It is a maths table, not device state, and
+stays in the core.
+
+### The effect layers, and the dependency between them
+
+The tiers first proposed were **common / basic / additional / advanced**. The
+reservation on record is that those are names invented before the thing they
+describe: put portamento in "additional" and the first game that wants
+portamento without DAC envelopes finds the boundary cuts the wrong way. The
+recommendation is a flag per **effect** first, and the tiers derived later from
+what combinations are actually asked for and what each costs in bytes - naming
+is packaging, and packaging is the last thing worth fixing.
+
+**Effects do depend on each other, and pitch is the real one.** Portamento
+(`_benitoPrtStep`, `_benitoVPrtStep`, `_benitoDPrtStep`), vibrato
+(`_benitoApplyVib`, `_benitoDACSwing`) and pitch bend (`_benitoPBUpdate`) all
+converge on one offset in 256ths of a semitone and on the same three routines
+that consume it - `_benitoWrSIDFrq`, `_benitoDACRate`, `_herbieVPitch`. So the
+layer underneath all three is not a tier, it is **pitch**. Name the layers
+after what they are and most of the graph writes itself.
+
+**Resolve the flags once, at the top of `austin.s`.** Each `DEF_EFF_*` is a
+raw request; a block below them ORs in what each one requires, so
+`DEF_EFF_PORTA` forces `DEF_EFF_PITCH` on. Every `.if` in the code then tests
+a **resolved** symbol and no individual site has to know the graph. Without
+that pass, a dependency is a link error found one at a time by whoever picked
+the unlucky combination.
+
+### Runtime, not just build time
+
+A game should be able to **ask** what the engine it linked supports rather than
+having to remember what it asked for. That wants a capability word the flags
+write, exposed the way the meters are - designed alongside the flags rather
+than bolted on after, because the flags are what fill it in.
 
 ## Bank layout - alignment and the loop unroll, in the loader
 
