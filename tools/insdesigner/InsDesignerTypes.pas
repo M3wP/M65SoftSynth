@@ -80,7 +80,7 @@ const
     VAL_INS_SPLIT   = $8000;
 
 {   One place.  Shown in the title bar and in Help / About. }
-    LIT_INS_VERSION = '0.00.76B';
+    LIT_INS_VERSION = '0.01.98B';
 
 type
     EInsFormat = class(Exception);
