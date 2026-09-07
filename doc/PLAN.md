@@ -588,8 +588,17 @@ and both are spoken for, so adding a column means either a third byte per entry
 type, stepping on the same clock. The second is how the pulse table already
 works, and the pulse table is the precedent to follow rather than a coincidence.
 
-Worth deciding early whether the offsets are absolute semitones (an arpeggio) or
-signed deltas (a bend), because that decision is the format.
+**Both absolute and relative**, which is what GoatTracker offers and therefore
+what anybody arriving from it will expect. That settles the question this entry
+used to leave open - it is not a choice between an arpeggio and a bend, it is a
+command byte with two modes, and the format has to carry the distinction from
+the start rather than gain it later.
+
+**The wave table cannot absorb it**, which is the other half of why it is a new
+table. A wave entry's `Left` goes straight to the SID control register, so its
+bits are the chip's and not ours to reallocate - freeing `TEST` behind a hard
+reset feature would win one bit, in the wrong byte, at the cost of coupling the
+table format to an unrelated feature.
 
 ### The pulse table has no bounce, and no coarse step
 
@@ -600,8 +609,40 @@ shift it by 16**. That is not a table anybody wants to author by hand.
 
 `FORTESTERS.md` already documents both as known - "Sweeps do not bounce" and
 the sweep-rate section - which means they have been described rather than fixed.
-A bounce flag on the sweep command, and a coarser step, are both small next to
-the annoyance they remove.
+
+**There is room, and it needs no format change.** Read out of
+`_benitoProcPPls`, the command byte decodes as:
+
+| command | meaning | spare |
+|---|---|---|
+| `$00` | no-op | — |
+| `$01`-`$0F` | delay, that many pulses | — |
+| `$10`-`$1F` | SET, low nibble is the width's top four bits | none, the nibble is data |
+| `$20`-`$2F` | SWEEP, `data` is the signed rate | **the low nibble is never read** |
+| `$30`-`$FE` | reserved, advances like a no-op | **207 whole commands** |
+| `$FF` | jump, `data` is the target | — |
+
+So the sweep already carries **four unread bits**. Both writers - `mkbank.py`
+and InsDesigner - emit `$20` flat, so every patch in existence has them at zero,
+and any meaning given to them only has to make zero mean what it means today.
+A bounce flag is one of those four bits and nothing else moves.
+
+**A "continue" entry after the sweep would be the worse answer**, and it is
+worth saying why: it costs a table entry per sweep in a table that is short, and
+it breaks the property that one entry is one idea - a reader would have to look
+at the *next* entry to know what this one does. The flag is free and local.
+
+**What bounce actually needs deciding is the RANGE, not the bit.** The sweep
+saturates at `$000` and `$FFF` today and the clamp code is already there, so
+"negate the rate instead of clamping" is nearly free - but a full-register
+bounce is a very wide PWM, and what a patch usually wants is to breathe inside a
+narrower band. Somewhere to keep that band is the only part with a cost, and the
+three remaining spare bits or one of the 207 free commands are both candidates.
+Decide the range first; the encoding follows it.
+
+The coarse step is separate and simpler: the rate is applied once per pulse and
+is signed 8-bit, so the fix is either a multiplier in those same spare bits or a
+second sweep command that shifts the rate left before applying it.
 
 ### Importing GoatTracker instruments
 

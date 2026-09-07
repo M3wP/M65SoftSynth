@@ -88,3 +88,8 @@ __pycache__/
 # published artifact.  Regenerable, and a binary, so it lives outside
 # git the same way _distro does.
 /_press/
+
+# InsDesigner scratch copies.  Kept deliberately and not ours to
+# version - a git add of the tools directory swept them in twice
+# before this rule existed.
+/tools/insdesigner/backup/
