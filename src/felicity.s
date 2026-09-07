@@ -127,6 +127,18 @@ resetPatches:
 ;	M65D chunk would quietly inherit the last one that had
 		JSR	benitoResetChanMap
 
+;	And the chip globals, for the same reason.  A song that turned
+;	the deep vibrato on would otherwise leave it on for the next
+;	one, which says nothing about it and is entitled to the
+;	default.
+;
+;	Rhythm mode is NOT cleared here.  benitoResetChanMap above
+;	runs _benitoBindVoices, which turns it off when the new map
+;	does not ask for it - and doing it in both places would only
+;	mean two descriptions of one rule to keep in step.
+		LDA	#$00
+		JSR	herbieSetGlob
+
 		RTS
 
 
@@ -656,6 +668,9 @@ loadDeviceMap:
 		BNE	@loop1
 
 		LDA	valRenPBB0
+		CMP	#$50
+		BEQ	@setting
+
 		CMP	#$40
 		BNE	@done
 
@@ -691,6 +706,38 @@ loadDeviceMap:
 		STA	valBenDrum0, Y
 		INY
 		BPL	@loop3
+
+		JMP	@loop0
+
+;	The $50 chip global record.  It is in M65D and not M65B
+;	because it is a device setting and not a patch - and that
+;	turns out to be exactly what it needs, because this chunk
+;	is read before the bank and the chip is therefore
+;	configured before a single instrument lands on it.
+;
+;	All four bytes are read even though three are reserved.
+;	This walk has no length to skip by - the next header must
+;	start where the record ends - so they are consumed rather
+;	than stepped over.
+@setting:
+		LDA	valRenPBB0 + 3
+		BNE	@done
+		LDA	valRenPBB0 + 4
+		CMP	#VAL_HRB_GLBLEN
+		BNE	@done
+
+		JSR	readByte
+		BCS	@done
+
+		JSR	herbieSetGlob
+
+		LDY	#$03
+@loop4:
+		JSR	readByte
+		BCS	@done
+
+		DEY
+		BNE	@loop4
 
 		JMP	@loop0
 
@@ -895,6 +942,19 @@ reneSetTimer:
 		STA	$DC04
 		LDA	valRenDummy + 1
 		STA	$DC05
+
+	.if	DEF_SYN_TIMES
+;	And a copy of the whole period, for the one case CIA#1 Timer
+;	B cannot report: when this fits in sixteen bits, Timer B's
+;	latch is nought and it never moves, so an entry that outlasts
+;	a tick has to be found by comparing against this instead.
+		LDX	#$03
+@per0:
+		LDA	valRenDummy, X
+		STA	valBenTPer, X
+		DEX
+		BPL	@per0
+	.endif
 
 ;	Timer B to HIWORD
 		LDA	valRenDummy + 2

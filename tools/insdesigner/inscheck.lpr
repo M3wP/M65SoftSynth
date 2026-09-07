@@ -203,7 +203,7 @@ procedure CheckFile(const AMMA, ASYX: string);
     src, syx, mma, bare: TMemoryStream;
     a, b, c, unk: TInsRecordList;
     map: TDeviceMap;
-    voices, samples: TPatchBank;
+    voices, samples, fmvoc: TPatchBank;
     i: Integer;
 
     begin
@@ -217,14 +217,18 @@ procedure CheckFile(const AMMA, ASYX: string);
     map:= TDeviceMap.Create;
     voices:= TPatchBank.Create;
     samples:= TPatchBank.Create;
+    fmvoc:= TPatchBank.Create;
     unk:= TInsRecordList.Create(True);
 
-    ApplyRecords(a, map, voices, samples, unk);
+    ApplyRecords(a, map, voices, samples, fmvoc, unk);
 
+{   `carried through` is the number that matters on an FM bank now.  It
+    counts records no class claimed, and a $30 among them means the
+    reader let one past rather than that the file was odd. }
     WriteLn(Format('  %d records, %d bytes;  %d voices, %d samples, '
-            + '%d drum keys, %d carried through',
+            + '%d FM, %d drum keys, %d carried through',
             [a.Count, Payload(a), voices.Count, samples.Count,
-             Length(map.Drums), unk.Count]));
+             fmvoc.Count, Length(map.Drums), unk.Count]));
 
 {   1 - out of the model again }
     b:= TInsRecordList.Create(True);
@@ -236,6 +240,9 @@ procedure CheckFile(const AMMA, ASYX: string);
 
     for i:= 0 to samples.Count - 1 do
         samples[i].AddRecords(b);
+
+    for i:= 0 to fmvoc.Count - 1 do
+        fmvoc[i].AddRecords(b);
 
     while unk.Count > 0 do
         b.Add(unk.Extract(unk[0]));
@@ -282,8 +289,12 @@ procedure CheckFile(const AMMA, ASYX: string);
     for i:= 0 to samples.Count - 1 do
         samples[i].Free;
 
+    for i:= 0 to fmvoc.Count - 1 do
+        fmvoc[i].Free;
+
     voices.Free;
     samples.Free;
+    fmvoc.Free;
     map.Free;
     a.Free;
     src.Free;

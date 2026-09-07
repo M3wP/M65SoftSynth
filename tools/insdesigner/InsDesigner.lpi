@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <CONFIG>
   <ProjectOptions>
-    <Version Value="11"/>
+    <Version Value="12"/>
     <PathDelim Value="\"/>
     <General>
+      <Flags>
+        <CompatibilityMode Value="True"/>
+      </Flags>
       <SessionStorage Value="InProjectDir"/>
-      <MainUnit Value="0"/>
       <Title Value="InsDesigner"/>
       <Scaled Value="True"/>
       <ResourceType Value="res"/>
@@ -28,9 +30,6 @@
             <IncludeFiles Value="$(ProjOutDir)"/>
             <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)-debug"/>
           </SearchPaths>
-          <Debugging>
-            <DebugInfoType Value="dsDwarf3"/>
-          </Debugging>
           <Linking>
             <Options>
               <Win32>
@@ -47,7 +46,6 @@
     </PublishOptions>
     <RunParams>
       <FormatVersion Value="2"/>
-      <Modes Count="0"/>
     </RunParams>
     <RequiredPackages Count="2">
       <Item1>
@@ -57,7 +55,7 @@
         <PackageName Value="LCL"/>
       </Item2>
     </RequiredPackages>
-    <Units Count="14">
+    <Units Count="16">
       <Unit0>
         <Filename Value="InsDesigner.lpr"/>
         <IsPartOfProject Value="True"/>
@@ -147,6 +145,20 @@
         <Filename Value="InsDesignerRecords.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit13>
+      <Unit14>
+        <Filename Value="FrameInsDesignerFMVoc.pas"/>
+        <IsPartOfProject Value="True"/>
+        <ComponentName Value="InsDesignerFMVocFrame"/>
+        <HasResources Value="True"/>
+        <ResourceBaseClass Value="Frame"/>
+      </Unit14>
+      <Unit15>
+        <Filename Value="FormInsDesignerChip.pas"/>
+        <IsPartOfProject Value="True"/>
+        <ComponentName Value="InsDesignerChipForm"/>
+        <HasResources Value="True"/>
+        <ResourceBaseClass Value="Form"/>
+      </Unit15>
     </Units>
   </ProjectOptions>
   <CompilerOptions>
@@ -167,6 +179,7 @@
     <Linking>
       <Debugging>
         <GenerateDebugInfo Value="False"/>
+        <DebugInfoType Value="dsDwarf3"/>
         <UseLineInfoUnit Value="False"/>
         <StripSymbols Value="True"/>
       </Debugging>

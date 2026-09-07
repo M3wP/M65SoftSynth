@@ -26,7 +26,8 @@ type
                 ACol, ARow: Integer; var HintText: string);
     private
         FSid,
-        FDac: Boolean;
+        FDac,
+        FOpl: Boolean;
 
         procedure SetRow(const ARow: Integer; const ANote, APatch: Byte);
         procedure RefreshNames;
@@ -39,7 +40,7 @@ type
         function  FreeNote: Integer;
     public
         procedure LoadMap(const AMap: TDeviceMap;
-                const ASid, ADac: Boolean);
+                const ASid, ADac, AOpl: Boolean);
         procedure SaveMap(const AMap: TDeviceMap);
 
     end;
@@ -62,10 +63,11 @@ const
 
 { TInsDesignerDrumsForm }
 
-{   Look a patch number up in a bank.  Both banks are indexed separately,
-    so patch 5 means voice patch 5 on a SID channel and sample patch 5 on
-    a DAC one - which is why this reports whichever spaces the map's
-    PERKEY channels actually use, and both when both. }
+{   Look a patch number up in a bank.  The banks are indexed separately,
+    so patch 5 means voice patch 5 on a SID channel, sample patch 5 on a
+    DAC one and FM patch 5 on the OPL - which is why this reports
+    whichever spaces the map's PERKEY channels actually use, and all of
+    them when all of them. }
 function PatchName(const ABank: TPatchBank; const AIndex: Byte): string;
     var
     i: Integer;
@@ -106,14 +108,25 @@ function CellPatch(const AText: string): Integer;
     Result:= StrToIntDef(Copy(s, 1, i - 1), 0) - 1;
     end;
 
-{   Which bank a PERKEY channel on this map actually indexes.  A DAC channel
-    takes sample patches and a SID channel takes voice patches; when the map
-    has both, the samples win here because they are the ones that carry a
-    key worth copying. }
+{   Which bank a PERKEY channel on this map actually indexes.  A DAC
+    channel takes sample patches, an OPL channel takes FM patches and a
+    SID channel takes voice patches.
+
+    Only one bank can fill the pick list, so when the map has more than
+    one kind of kit the order here decides.  It is the order of how much
+    the bank can tell us: a sample knows the key it was sampled at, an FM
+    patch knows the key it is pinned to, and a voice patch knows no key
+    at all.  Picking the keyless one to drive a note column would be the
+    wrong way round.
+
+    DAC ahead of OPL is not a judgement, it is just the order it was
+    already in, and no file that has both has come up yet. }
 function TInsDesignerDrumsForm.DrumBank: TPatchBank;
     begin
     if  FDac then
         Result:= InsDesignerMainDMod.SampleBank
+    else if FOpl then
+        Result:= InsDesignerMainDMod.FMVocBank
     else if FSid then
         Result:= InsDesignerMainDMod.VoiceBank
     else
@@ -153,31 +166,54 @@ procedure TInsDesignerDrumsForm.BuildPatchList;
                 PatchLabel(b, b[i].Index));
     end;
 
-{   A sample knows the key it was sampled at, so choosing the patch is
-    enough to place it.  Nothing else in the editor has that information and
-    typing it by hand is the part everybody gets wrong.
+{   A sample knows the key it was sampled at and an FM patch knows the key
+    it is pinned to, so choosing the patch is enough to place it.  Nothing
+    else in the editor has that information and typing it by hand is the
+    part everybody gets wrong.
 
-    A voice patch has no key, so a SID drum map leaves the note alone rather
-    than inventing one. }
+    A voice patch has no key, so a SID drum map leaves the note alone
+    rather than inventing one.  That is decided by the patch's CLASS and
+    not by which flag is set, which is the change here: DrumBank has
+    already picked one bank, and asking what came out of it is both
+    shorter and right when a map has two kinds of kit on it. }
 procedure TInsDesignerDrumsForm.TakeKeyFromPatch(const ARow: Integer);
     var
     i, p, k, r: Integer;
     b: TPatchBank;
+    ok: Boolean;
 
     begin
     b:= DrumBank;
 
-    if  (not Assigned(b))
-    or  (not FDac) then
+    if  not Assigned(b) then
         Exit;
 
     p:= CellPatch(StringGrid1.Cells[COL_PATCH, ARow]);
 
     for i:= 0 to b.Count - 1 do
-        if  (b[i].Index = p)
-        and (b[i] is TSamplePatch) then
+        if  b[i].Index = p then
             begin
-            k:= TSamplePatch(b[i]).Key;
+            k:= 0;
+            ok:= False;
+
+            if  b[i] is TSamplePatch then
+                begin
+                k:= TSamplePatch(b[i]).Key;
+                ok:= True;
+                end
+            else if b[i] is TFMVocPatch then
+                begin
+                k:= TFMVocPatch(b[i]).FixedNote;
+
+{   Zero is not note zero on an FM patch, it is "play the key you were
+    given" - so it names no key and there is nothing here to copy.  Any
+    other reading would drag the row down onto note 0 and look like the
+    tool had lost it. }
+                ok:= k > 0;
+                end;
+
+            if  not ok then
+                Exit;
 
 {   Only onto a key nothing else holds.  Landing this row on another row's
     note looks like a helpful auto-fill and then destroys that other entry
@@ -280,7 +316,16 @@ procedure TInsDesignerDrumsForm.RefreshNames;
                 s:= s + 'DAC: ' + PatchName(InsDesignerMainDMod.SampleBank, p);
                 end;
 
-            if  not (FSid or FDac) then
+            if  FOpl then
+                begin
+                if  Length(s) > 0 then
+                    s:= s + '   ';
+
+                s:= s + 'OPL: '
+                        + PatchName(InsDesignerMainDMod.FMVocBank, p);
+                end;
+
+            if  not (FSid or FDac or FOpl) then
                 s:= 'no PERKEY channel uses this map';
             end;
 
@@ -289,13 +334,14 @@ procedure TInsDesignerDrumsForm.RefreshNames;
     end;
 
 procedure TInsDesignerDrumsForm.LoadMap(const AMap: TDeviceMap;
-        const ASid, ADac: Boolean);
+        const ASid, ADac, AOpl: Boolean);
     var
     i: Integer;
 
     begin
     FSid:= ASid;
     FDac:= ADac;
+    FOpl:= AOpl;
 
     BuildPatchList;
 

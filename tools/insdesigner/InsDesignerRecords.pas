@@ -56,13 +56,17 @@ const
     LIT_TOK_M65B: AnsiString = 'M65B';
     LIT_TOK_M65D: AnsiString = 'M65D';
 
-{   The record types.  $30 and $50 are reserved for the OPL and for
-    chip-global settings; nothing here switches on a type, so a file
-    carrying them travels through this tool untouched. }
+{   The record types.  $50, the OPL's chip-global settings, is still
+    reserved - designed in doc/OPL.md and built nowhere - and a file
+    carrying one travels through this tool untouched.
+
+    $30 no longer does.  ApplyRecords switches on it below and hands it
+    to a TFMVocPatch. }
     REC_VOICE  = $10;
     REC_SAMPLE = $20;
     REC_OPL    = $30;
     REC_MAP    = $40;
+    REC_SET    = $50;
     REC_CHIP   = $50;
 
 
@@ -80,7 +84,8 @@ procedure WriteSysEx(const ARecs: TInsRecordList; const AStream: TStream;
 function  ReadSysEx(const AStream: TStream): TInsRecordList;
 
 procedure ApplyRecords(const ARecs: TInsRecordList;
-        const ADeviceMap: TDeviceMap; const AVoices, ASamples: TPatchBank;
+        const ADeviceMap: TDeviceMap;
+        const AVoices, ASamples, AFMVoc: TPatchBank;
         const AUnknown: TInsRecordList);
 function  SameRecords(const A, B: TInsRecordList): string;
 
@@ -114,9 +119,17 @@ procedure BufPut(var ABuf: TByteBuf; const AValue: Byte);
     Record frames
  ===========================================================================}
 
+{   Which chunk a record belongs in.  M65D carries the device records -
+    the channel map, the drum map and the chip settings, everything that
+    configures the machine rather than describing an instrument - and
+    M65B carries the patches. }
+function IsDeviceRecord(const AType: Byte): Boolean;
+    begin
+    Result:= (AType = REC_MAP) or (AType = REC_SET);
+    end;
+
 {   The five byte header and the payload.  AMap selects which half of the
-    list goes out: the M65D chunk carries the device map records and the
-    M65B chunk carries everything else.
+    list goes out - see IsDeviceRecord.
 
     M65D MUST be written first.  loadPatches in src/rene.s reads records
     until the FILE runs out rather than until its own chunk does, so
@@ -132,7 +145,7 @@ procedure WriteRecordFrames(const ARecs: TInsRecordList;
         begin
         r:= ARecs[i];
 
-        if  (r.RType = REC_MAP) <> AMap then
+        if  IsDeviceRecord(r.RType) <> AMap then
             Continue;
 
         AStream.WriteByte(r.RType);
@@ -147,9 +160,10 @@ procedure WriteRecordFrames(const ARecs: TInsRecordList;
     end;
 
 {   Walk a chunk body by LENGTH, never by type.  A record this tool has
-    never heard of is appended with the rest rather than stopping the read -
-    which is the whole reason an OPL bank will survive a trip through here
-    long before there is an OPL editor. }
+    never heard of is appended with the rest rather than stopping the
+    read - which is what carried OPL banks through here unharmed for as
+    long as there was no OPL editor, and what will do the same for
+    whatever is added after it. }
 function ReadRecordFrames(const AData: TBytes;
         const AList: TInsRecordList): Integer;
     var
@@ -684,17 +698,31 @@ function ReadSysEx(const AStream: TStream): TInsRecordList;
     patch after it down one - so the gap is filled with real, default
     patches and the indices stay meaning what they said. }
 function EnsurePatch(const ABank: TPatchBank; const AIndex: Integer;
-        const AVoice: Boolean): TPatch;
+        const AType: Byte): TPatch;
     var
     p: TPatch;
 
     begin
     while ABank.Count <= AIndex do
         begin
-        if  AVoice then
-            p:= TVoicePatch.Create
-        else
-            p:= TSamplePatch.Create;
+{       The record TYPE rather than a flag, because there are three
+        kinds now and a Boolean cannot say three things.  The only
+        caller is switching on this same value already, so nothing is
+        translated on the way in and nothing can be translated wrongly.
+
+        The else raises rather than picking a default: handing back the
+        wrong class here would fill a bank with patches that read the
+        wrong bytes and still saved without complaint. }
+        case AType of
+            REC_VOICE:  p:= TVoicePatch.Create;
+            REC_SAMPLE: p:= TSamplePatch.Create;
+            REC_OPL:    p:= TFMVocPatch.Create;
+
+            else
+                raise EInsFormat.CreateFmt(
+                        'no patch class for record type $%.2x',
+                        [AType]);
+            end;
 
         p.Index:= ABank.Count;
         p.Meta:= 'Patch ' + IntToStr(ABank.Count + 1);
@@ -706,7 +734,8 @@ function EnsurePatch(const ABank: TPatchBank; const AIndex: Integer;
     end;
 
 procedure ApplyRecords(const ARecs: TInsRecordList;
-        const ADeviceMap: TDeviceMap; const AVoices, ASamples: TPatchBank;
+        const ADeviceMap: TDeviceMap;
+        const AVoices, ASamples, AFMVoc: TPatchBank;
         const AUnknown: TInsRecordList);
     var
     i: Integer;
@@ -721,18 +750,25 @@ procedure ApplyRecords(const ARecs: TInsRecordList;
         took:= False;
 
         case r.RType of
-            REC_MAP:
+            REC_MAP,
+            REC_SET:
                 took:= ADeviceMap.ReadRecord(r);
 
             REC_VOICE:
                 begin
-                t:= EnsurePatch(AVoices, r.Index, True);
+                t:= EnsurePatch(AVoices, r.Index, REC_VOICE);
                 took:= t.ReadRecord(r);
                 end;
 
             REC_SAMPLE:
                 begin
-                t:= EnsurePatch(ASamples, r.Index, False);
+                t:= EnsurePatch(ASamples, r.Index, REC_SAMPLE);
+                took:= t.ReadRecord(r);
+                end;
+
+            REC_OPL:
+                begin
+                t:= EnsurePatch(AFMVoc, r.Index, REC_OPL);
                 took:= t.ReadRecord(r);
                 end;
             end;

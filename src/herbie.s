@@ -311,6 +311,34 @@ valHrbOpIdx:
 valHrbBD:
 	.byte		$00
 
+;The $50 chip global record's flag byte, as last received.
+;
+;	bit 0	FORCE WSE OFF	-> $01 bit 5, INVERTED
+;	bit 1	NOTE-SEL	-> $08 bit 6
+;	bit 2	AM depth	-> $BD bit 7
+;	bit 3	VIB depth	-> $BD bit 6
+;
+;Zero is what a bank that has never heard of this record gets, and it
+;is deliberately the state the chip was brought up in before the
+;record existed - WSE on, no keyboard split, both depths shallow.  So
+;an old file and a new file with an empty record behave identically.
+;
+;Bit 0 reads backwards for that reason.  WSE is normally ON and the
+;flag exists only to turn it off deliberately, so the bit had to be
+;the override rather than the setting.
+valHrbGlob:
+	.byte		$00
+
+VAL_HRB_GLB_NOWSE	=	$01
+VAL_HRB_GLB_NOTESEL	=	$02
+VAL_HRB_GLB_AMDEP	=	$04
+VAL_HRB_GLB_VIBDEP	=	$08
+
+;Four bytes on the wire, three of them reserved.  Exact, the way
+;benitoAcceptPBPage is exact about a patch - a record of any other
+;size is a record this build does not understand.
+VAL_HRB_GLBLEN		=	$04
+
 ;The role being worked on, 1 to 5.
 valHrbRole:
 	.byte		$00
@@ -540,24 +568,26 @@ herbieInit:
 		CPY	#$10
 		BNE	@loop1
 
-;	Waveform select ENABLED.  Without this every operator is a
-;	plain sine whatever $E0 says - which happens to be what this
-;	patch wants anyway, but a patch that asked for anything else
-;	would be silently ignored and that is a bad thing to leave
-;	switched off.
-		LDA	#$01
-		LDX	#$20
-		JSR	_herbieWrite
+;	The three chip global registers, from the $50 record if one
+;	has arrived and from its all zero default if none has -
+;	which is waveform select ON, no keyboard split and no CSM,
+;	rhythm mode off and both depths shallow.  Exactly the three
+;	literal writes this replaces.
+;
+;	Waveform select matters most of the three: without it every
+;	operator is a plain sine whatever $E0 says, so a patch that
+;	asked for anything else would be silently ignored.
+;
+;	The SHADOW is cleared first.  $BD comes up empty here -
+;	rhythm mode off, every percussion trigger released - and
+;	herbieGlobals then folds the depths into it, so the byte on
+;	the chip and the byte in valHrbBD agree from the start.
+;	They did not before: this wrote $BD raw and left the shadow
+;	holding whatever the last run had put there.
+		LDA	#$00
+		STA	valHrbBD
 
-;	No keyboard split, no CSM
-		LDA	#$08
-		LDX	#$00
-		JSR	_herbieWrite
-
-;	Rhythm mode off, and no AM or vibrato depth
-		LDA	#$BD
-		LDX	#$00
-		JSR	_herbieWrite
+		JSR	herbieGlobals
 
 ;	Key off every channel, so nothing is left sounding from
 ;	whatever ran before this.
@@ -1529,6 +1559,92 @@ herbieSilence:
 		AND	#(255 - $1F)
 		STA	valHrbBD
 
+		JMP	_herbieBDWr
+
+
+;-----------------------------------------------------------
+herbieSetGlob:
+;-----------------------------------------------------------
+;	Take the $50 record's flag byte in .A, keep it, and apply
+;	it.
+;
+;	Kept as well as applied because herbieInit applies it
+;	again.  A record may arrive either side of the chip being
+;	brought up - Rene reads M65D before benitoInit has ever
+;	run on a restart, Delia takes one live from the wire - and
+;	the answer has to be the same both ways round.
+
+		STA	valHrbGlob
+
+;	falls into herbieGlobals
+
+
+;-----------------------------------------------------------
+herbieGlobals:
+;-----------------------------------------------------------
+;	valHrbGlob out to the three chip global registers.
+;
+;	$BD is a READ MODIFY WRITE on the shadow and not a bare
+;	write, because that byte also carries rhythm mode's enable
+;	and the five percussion triggers.  Writing it whole would
+;	silence a kit that was sounding and desynchronise the
+;	shadow every drum hit depends on.
+
+;	$01 bit 5, waveform select.  The flag is FORCE OFF, so the
+;	bit is its inverse and a bank that says nothing gets WSE
+;	on - which is what this chip was brought up with before the
+;	record existed.
+		LDX	#$20
+		LDA	valHrbGlob
+		AND	#VAL_HRB_GLB_NOWSE
+		BEQ	@wse0
+
+		LDX	#$00
+
+@wse0:
+		LDA	#$01
+		JSR	_herbieWrite
+
+;	$08 bit 6, NOTE-SEL, which moves the split point the key
+;	scale number is worked out from.  Bit 7 is CSM and stays
+;	off - this driver has no use for a timer driven voice.
+		LDX	#$00
+		LDA	valHrbGlob
+		AND	#VAL_HRB_GLB_NOTESEL
+		BEQ	@nsel0
+
+		LDX	#$40
+
+@nsel0:
+		LDA	#$08
+		JSR	_herbieWrite
+
+;	$BD bits 7 and 6, the AM and VIB depths.  Deep when set:
+;	4.8dB rather than 1.0dB of tremolo, 14 cents rather than 7
+;	of vibrato, and both of them chip wide - which is why they
+;	are here and not in a patch.
+		LDA	valHrbBD
+		AND	#$3F
+		STA	valHrbBD
+
+		LDA	valHrbGlob
+		AND	#VAL_HRB_GLB_AMDEP
+		BEQ	@am0
+
+		LDA	valHrbBD
+		ORA	#$80
+		STA	valHrbBD
+
+@am0:
+		LDA	valHrbGlob
+		AND	#VAL_HRB_GLB_VIBDEP
+		BEQ	@vib0
+
+		LDA	valHrbBD
+		ORA	#$40
+		STA	valHrbBD
+
+@vib0:
 		JMP	_herbieBDWr
 
 

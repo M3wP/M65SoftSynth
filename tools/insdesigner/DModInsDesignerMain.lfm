@@ -607,6 +607,9 @@ object InsDesignerMainDMod: TInsDesignerMainDMod
       object MenuItem14: TMenuItem
         Action = ActEditSampleNew
       end
+      object MenuItem16: TMenuItem
+        Action = ActEditFMVocNew
+      end
     end
     object MenuItem3: TMenuItem
       Caption = '&Help'
@@ -636,6 +639,12 @@ object InsDesignerMainDMod: TInsDesignerMainDMod
       Caption = 'New Sample Patch'
       ImageIndex = 6
       OnExecute = ActEditSampleNewExecute
+    end
+    object ActEditFMVocNew: TAction
+      Category = 'Edit'
+      Caption = 'New FM Patch'
+      ImageIndex = 3
+      OnExecute = ActEditFMVocNewExecute
     end
     object ActFileNew: TAction
       Category = 'File'

@@ -11,17 +11,20 @@ uses
 type
     TSidOwners = array[0..VAL_DEV_NUMSVCE - 1] of Integer;
     TDacOwners = array[0..VAL_DEV_NUMDVCE - 1] of Integer;
+    TOplOwners = array[0..8] of Integer;
 
     { TInsDesignerDeviceFrame }
 
     TInsDesignerDeviceFrame = class(TInsDesignerPatchFrame)
         Button1: TButton;
         Button2: TButton;
+        Button3: TButton;
         Label1: TLabel;
         Label2: TLabel;
         StringGrid1: TStringGrid;
         procedure Button1Click(Sender: TObject);
         procedure Button2Click(Sender: TObject);
+        procedure Button3Click(Sender: TObject);
         procedure StringGrid1CheckboxToggled(Sender: TObject; aCol,
             aRow: Integer; aState: TCheckboxState);
         procedure StringGrid1EditingDone(Sender: TObject);
@@ -35,11 +38,14 @@ type
         procedure GridToMap;
         function  BlockedBy(const AChan: Integer;
                 const ASid: TSidOwners): Integer;
+        function  BlockedByOpl(const AChan: Integer;
+                const AOpl: TOplOwners): Integer;
         procedure RefreshOwners;
 
         function  PerKeyOn(const AClass: TDeviceClass): Boolean;
     public
-        procedure Bind(out ASid: TSidOwners; out ADac: TDacOwners);
+        procedure Bind(out ASid: TSidOwners; out ADac: TDacOwners;
+                out AOPL: TOPLOwners);
 
         procedure Unprepare; override;
         procedure Initialise; override;
@@ -50,7 +56,7 @@ implementation
 {$R *.lfm}
 
 uses
-    DModInsDesignerMain, FormInsDesignerDrums;
+    DModInsDesignerMain, FormInsDesignerDrums, FormInsDesignerChip;
 
 const
 {   Column order in StringGrid1.  The grid has no fixed column, so these
@@ -68,8 +74,13 @@ const
 
     Numbered from one for the reader; Instance on the wire is still 0 to 3,
     which is what the subtraction in GridToMap is for. }
-    LIT_DEVNAMES: array[0..5] of string =
-            ('-', 'SID 1', 'SID 2', 'SID 3', 'SID 4', 'DAC');
+    LIT_DEVNAMES: array[0..6] of string =
+            ('-', 'SID 1', 'SID 2', 'SID 3', 'SID 4', 'DAC', 'OPL');
+
+{   The first OPL voice rhythm mode takes.  It and everything above it
+    go to the five percussion sounds, chip wide, the moment any channel
+    is a PERKEY OPL one. }
+    VAL_DEV_OPLRHY = 6;
 
 { TInsDesignerDeviceFrame }
 
@@ -79,7 +90,7 @@ const
     the file goes near the machine, is most of the value of editing the
     map in a tool at all. }
 procedure TInsDesignerDeviceFrame.Bind(out ASid: TSidOwners;
-        out ADac: TDacOwners);
+        out ADac: TDacOwners; out AOPL: TOPLOwners);
     var
     ch, v, e: Integer;
 
@@ -89,6 +100,9 @@ procedure TInsDesignerDeviceFrame.Bind(out ASid: TSidOwners;
 
     for v:= 0 to High(ADac) do
         ADac[v]:= -1;
+
+    for v:= 0 to High(AOPL) do
+        AOPL[v]:= -1;
 
     if  not Assigned(FDMap) then
         Exit;
@@ -111,6 +125,22 @@ procedure TInsDesignerDeviceFrame.Bind(out ASid: TSidOwners;
             mdcDAC:
                 if  v <= High(ADac) then
                     ADac[v]:= ch;
+
+{   A PERKEY OPL channel is a drum kit, and rhythm mode takes the top
+    three voices for its five percussion sounds.  Claim all three HERE,
+    in the first pass, so that no POLY channel can spread into them
+    afterwards - which is what _benitoBindVoices does at @opl, and for
+    the same reason.
+
+    Its mapped voice is not read at all in that case.  A drum kit does
+    not sit anywhere in particular; rhythm mode is CHIP GLOBAL and costs
+    the whole file three melodic voices, not just this channel. }
+            mdcOPL:
+                if  FDMap.Channels[ch].PerKey then
+                    for e:= VAL_DEV_OPLRHY to High(AOPL) do
+                        AOPL[e]:= ch
+                else if v <= High(AOPL) then
+                    AOPL[v]:= ch;
             end;
         end;
 
@@ -122,27 +152,50 @@ procedure TInsDesignerDeviceFrame.Bind(out ASid: TSidOwners;
     for ch:= 0 to VAL_DEV_NUMCHAN - 1 do
         begin
         if  (not FDMap.Channels[ch].Poly)
-        or  (FDMap.Channels[ch].DevClass <> mdcSID) then
+        or  (not (FDMap.Channels[ch].DevClass in [mdcSID, mdcOPL])) then
             Continue;
 
-        v:= FDMap.Channels[ch].Voice + FDMap.Channels[ch].Instance * 3;
 
-        if  v > High(ASid) then
-            Continue;
-
-        if  FDMap.Channels[ch].Wide then
-            e:= High(ASid)
-        else
-            e:= v - (v mod 3) + 2;
-
-        while v < e do
+        if  FDMap.Channels[ch].DevClass = mdcSID then
             begin
-            Inc(v);
+	        v:= FDMap.Channels[ch].Voice + FDMap.Channels[ch].Instance * 3;
 
-            if  ASid[v] >= 0 then
-                Break;
+            if  v > High(ASid) then
+                Continue;
 
-            ASid[v]:= ch;
+            if  FDMap.Channels[ch].Wide then
+                e:= High(ASid)
+            else
+                e:= v - (v mod 3) + 2;
+
+            while v < e do
+                begin
+                Inc(v);
+
+                if  ASid[v] >= 0 then
+                    Break;
+
+                ASid[v]:= ch;
+                end;
+            end
+       	else
+        	begin
+            v:= FDMap.Channels[ch].Voice;
+
+            if  v > High(AOPL) then
+                Continue;
+
+            e:= High(AOPL);
+
+            while v < e do
+                begin
+                Inc(v);
+
+                if  AOPL[v] >= 0 then
+                    Break;
+
+                AOPL[v]:= ch;
+                end;
             end;
         end;
     end;
@@ -166,6 +219,7 @@ procedure TInsDesignerDeviceFrame.MapToGrid;
             case e.DevClass of
                 mdcSID: i:= 1 + e.Instance;
                 mdcDAC: i:= 5;
+                mdcOPL: i:= 6;
                 else    i:= 0;
                 end;
 
@@ -209,6 +263,19 @@ procedure TInsDesignerDeviceFrame.StringGrid1GetCellHint(Sender: TObject;
     if  (ACol = COL_OWNED)
     and (ARow >= 1) then
         HintText:= StringGrid1.Cells[ACol, ARow];
+
+{   The device cell on an OPL row answers the two things the grid has no
+    room to say and which are true of every such row, so cell text would
+    only be the same sentence written out sixteen times.  Both are the
+    same fact underneath: there is one OPL. }
+    if  (ACol = COL_DEV)
+    and (ARow >= 1)
+    and Assigned(FDMap)
+    and (FDMap.Channels[ARow - 1].DevClass = mdcOPL) then
+        HintText:= 'The OPL is one chip of nine voices.  WIDE has'
+                + ' nothing to reach past, and CC 10 has nothing to'
+                + ' pan - OPL2 is mono and the mixer takes it as one'
+                + ' signal.';
     end;
 
 procedure TInsDesignerDeviceFrame.GridToMap;
@@ -237,6 +304,7 @@ procedure TInsDesignerDeviceFrame.GridToMap;
             0:  FDMap.Channels[ch].DevClass:= mdcNone;
 
             5:  FDMap.Channels[ch].DevClass:= mdcDAC;
+            6:  FDMap.Channels[ch].DevClass:= mdcOPL;
 
             else
                 begin
@@ -270,12 +338,13 @@ procedure TInsDesignerDeviceFrame.RefreshOwners;
     var
     sid: TSidOwners;
     dac: TDacOwners;
+    opl: TOPLOwners;
     ch, v, b: Integer;
     s: string;
     n: Integer;
 
     begin
-    Bind(sid, dac);
+    Bind(sid, dac, opl);
 
     for ch:= 0 to VAL_DEV_NUMCHAN - 1 do
         begin
@@ -304,7 +373,18 @@ procedure TInsDesignerDeviceFrame.RefreshOwners;
                         s:= s + IntToStr(v + 1);
                         Inc(n);
                         end;
-            end;
+
+            mdcOPL:
+                for v:= 0 to High(opl) do
+                    if  opl[v] = ch then
+                        begin
+                        if  n > 0 then
+                            s:= s + ',';
+
+                        s:= s + IntToStr(v + 1);
+                        Inc(n);
+                        end;
+        	end;
 
         if  FDMap.Channels[ch].DevClass = mdcNone then
             s:= 'ignored'
@@ -331,6 +411,53 @@ procedure TInsDesignerDeviceFrame.RefreshOwners;
             if  b >= 0 then
                 s:= s + '  - blocked by channel ' + IntToStr(b + 1);
             end;
+
+{   The same for the OPL, which needs its own because the spread has no
+    chip boundary - see BlockedByOpl.
+
+    Nearly always the blocker is a drum kit and the real answer is that
+    rhythm mode has the top three, so say which it was.  Otherwise the
+    row reads "voices 1,2,3 - blocked by channel 10" and sends you to
+    channel 10 looking for a voice number that is not written there. }
+        if  (n > 0)
+        and (FDMap.Channels[ch].Poly)
+        and (FDMap.Channels[ch].DevClass = mdcOPL) then
+            begin
+            b:= BlockedByOpl(ch, opl);
+
+            if  b >= 0 then
+                begin
+                s:= s + '  - blocked by channel ' + IntToStr(b + 1);
+
+                if  FDMap.Channels[b].PerKey then
+                    s:= s + '''s rhythm mode';
+                end;
+            end;
+
+{   A melodic OPL channel pointed into the top three while something
+    else has turned rhythm mode on.
+
+    Both ways round are wrong and only one of them looks it.  If the
+    kit is on a lower channel this row reads "NOTHING - the map has it
+    taken", which is true and unhelpful.  If the kit is on a HIGHER
+    channel this row wins the binding and reads "voice 7" - and the
+    voice still will not sound, because herbieRhythm has dropped KEY-ON
+    on it and the percussion writes go to the same registers.  So this
+    is said whatever the row otherwise says. }
+        if  (FDMap.Channels[ch].DevClass = mdcOPL)
+        and (not FDMap.Channels[ch].PerKey)
+        and (FDMap.Channels[ch].Voice >= VAL_DEV_OPLRHY)
+        and (FDMap.Channels[ch].Voice <= High(opl))
+        and (PerKeyOn(mdcOPL)) then
+            s:= s + '  - rhythm mode has OPL voices '
+                    + IntToStr(VAL_DEV_OPLRHY + 1) + ' to '
+                    + IntToStr(High(opl) + 1);
+
+{   WIDE lifts a SID channel past the end of its own chip.  The OPL is
+    one chip, so there is nothing on the far side of it to reach. }
+        if  (FDMap.Channels[ch].DevClass = mdcOPL)
+        and (FDMap.Channels[ch].Wide) then
+            s:= s + '  (WIDE does nothing here - the OPL is one chip)';
 
         if  (n > 0)
         and (FDMap.Channels[ch].PerKey)
@@ -385,6 +512,45 @@ function TInsDesignerDeviceFrame.BlockedBy(const AChan: Integer;
         end;
     end;
 
+{   The channel holding the voice an OPL POLY spread ran into, or -1.
+
+    Its own function rather than a flag on BlockedBy, because the two
+    spreads differ in what the limit IS.  A SID channel stops at the end
+    of its own chip because the filter and the master volume are shared
+    per chip and WIDE is what lifts that; the OPL is one chip of nine,
+    so the limit is simply the last voice and WIDE means nothing.
+
+    Mirrors the second OPL pass of _benitoBindVoices. }
+function TInsDesignerDeviceFrame.BlockedByOpl(const AChan: Integer;
+        const AOpl: TOplOwners): Integer;
+    var
+    v: Integer;
+
+    begin
+    Result:= -1;
+
+    v:= FDMap.Channels[AChan].Voice;
+
+    if  v > High(AOpl) then
+        Exit;
+
+    while v < High(AOpl) do
+        begin
+        Inc(v);
+
+        if  AOpl[v] < 0 then
+            Exit;
+
+{   Walk THROUGH this channel's own footprint - same reason BlockedBy
+    does, which is written out there. }
+        if  AOpl[v] <> AChan then
+            begin
+            Result:= AOpl[v];
+            Exit;
+            end;
+        end;
+    end;
+
 function TInsDesignerDeviceFrame.PerKeyOn(const AClass: TDeviceClass): Boolean;
     var
     ch: Integer;
@@ -423,7 +589,8 @@ procedure TInsDesignerDeviceFrame.Button1Click(Sender: TObject);
     if  not Assigned(InsDesignerDrumsForm) then
         Application.CreateForm(TInsDesignerDrumsForm, InsDesignerDrumsForm);
 
-    InsDesignerDrumsForm.LoadMap(FDMap, PerKeyOn(mdcSID), PerKeyOn(mdcDAC));
+    InsDesignerDrumsForm.LoadMap(FDMap, PerKeyOn(mdcSID),
+            PerKeyOn(mdcDAC), PerKeyOn(mdcOPL));
 
     if  InsDesignerDrumsForm.ShowModal = mrOk then
         begin
@@ -448,6 +615,31 @@ procedure TInsDesignerDeviceFrame.Button2Click(Sender: TObject);
     FDMap.Dirty:= True;
 
     MapToGrid;
+    end;
+
+{   The chip settings, reached from the channel map for the same reason
+    the drum map is - rhythm mode is derived from THIS grid, and the
+    dialog says so, so the two belong within one click of each other.
+
+    RefreshOwners afterwards because the settings can change what the
+    owner column ought to say: nothing in the $50 record moves a voice,
+    but a reader who has just been told rhythm mode is on will look
+    straight back at the grid to see what it cost. }
+procedure TInsDesignerDeviceFrame.Button3Click(Sender: TObject);
+    begin
+    if  not Assigned(InsDesignerChipForm) then
+        Application.CreateForm(TInsDesignerChipForm,
+                InsDesignerChipForm);
+
+    InsDesignerChipForm.LoadMap(FDMap);
+
+    if  InsDesignerChipForm.ShowModal = mrOk then
+        begin
+        InsDesignerChipForm.SaveMap(FDMap);
+        FDMap.Dirty:= True;
+
+        RefreshOwners;
+        end;
     end;
 
 procedure TInsDesignerDeviceFrame.Unprepare;

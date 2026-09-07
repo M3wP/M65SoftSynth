@@ -541,6 +541,22 @@ showTimes:
 ;	- so anything closer would have one field eat another's last
 ;	digit.
 
+;	The tick's own timekeeping first: how long the last one took
+;	to ARRIVE.  Sitting beside the period it should equal, it is
+;	the number that tells a slow handler apart from a blocked
+;	one - and only the second of those is red at beat 825.
+		LDA	#<(ADDR_SCREEN + 50)
+		STA	numConvHeapPtr
+		LDA	#>(ADDR_SCREEN + 50)
+		STA	numConvHeapPtr + 1
+
+		LDA	valBenTGap
+		STA	numConvVALUE
+		LDA	valBenTGap + 1
+		STA	numConvVALUE + 1
+
+		JSR	numConvPRTINT
+
 		LDA	#<(ADDR_SCREEN + 58)
 		STA	numConvHeapPtr
 		LDA	#>(ADDR_SCREEN + 58)
@@ -658,12 +674,25 @@ resetSong:
 		LDA	#$00
 		STA	flgRenLoad
 
-		LDA	flgRenPlay
-		BEQ	@cont0
-
+;	UNCONDITIONALLY.  This used to run only when flgRenPlay was
+;	set, which reads as an optimisation - why stop something
+;	that is not playing - and is not one, because benitoStop
+;	does far more than stop sound.  _benitoInitCtrl inside it
+;	resets the pitch bend and its range, the RPN state,
+;	expression, the pedal, the modulation depth and the LFO for
+;	all sixteen channels.
+;
+;	And flgRenPlay is cleared at the END OF A TRACK without
+;	benitoStop being called - handleEvent does it directly,
+;	unlike the failure path beside it, which stops properly.  So
+;	the ordinary case of playing one song to its end and loading
+;	another skipped the controller reset altogether, and the new
+;	song began with the old one's expression and bend standing.
+;
+;	Idempotent, and stopping a synth that is not playing costs a
+;	handful of register writes once per load.
 		JSR	benitoStop
 
-@cont0:
 		LDA	#$00
 		STA	flgRenPlay
 		STA	flgRenRsrt
@@ -1429,7 +1458,21 @@ plyrIRQ:
 		STA	$D020
 	.endif
 
+;	Only while it is PLAYING.  Loading holds SEI for long
+;	stretches, so ticks are genuinely missed - but the entry that
+;	runs after the CLI is a short one, and timing it says nothing
+;	about anything.  Worse, it says it confidently: the peak and
+;	the late count would both be describing the loader.
+;
+;	No matching benitoTimeIn means benitoTimeOut measures
+;	nothing, so the one test covers both ends.
+		LDA	flgRenPlay
+		AND	#$7F
+		BEQ	@notime
+
 		JSR	benitoTimeIn
+
+@notime:
 
 ;	Left over from bringing the player up.  The values behind these
 ;	are still live - the key loop edits them - it is only the display

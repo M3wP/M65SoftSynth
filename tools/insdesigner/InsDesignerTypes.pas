@@ -26,6 +26,20 @@ const
 
     VAL_DEV_NUMCHAN = 16;
     VAL_DEV_NUMNOTE = 128;
+
+{   The $50 chip global record - four bytes with one used, and EXACT.
+    _scottSet NAKs any other size, and Rene's walk over M65D has no
+    length to skip by, so a short one misaligns every record after it. }
+    VAL_DEV_GLBLEN  = 4;
+
+{   Its flag byte.  NOWSE reads backwards on purpose: waveform select is
+    normally ON and the flag exists only to turn it off deliberately, so
+    zero - which is what every bank without this record has - has to mean
+    the ordinary state. }
+    VAL_GLB_NOWSE   = $01;
+    VAL_GLB_NOTESEL = $02;
+    VAL_GLB_AMDEP   = $04;
+    VAL_GLB_VIBDEP  = $08;
     VAL_DEV_NUMSVCE = 12;
     VAL_DEV_NUMDVCE = 4;
 
@@ -36,6 +50,23 @@ const
     FrameInsDesignerVoice.lfm and FrameInsDesignerSample.lfm - so nothing is
     lost on a round trip through either file format. }
     VAL_META_LEN    = 8;
+
+{   The whole of an OPL patch's page 0, meta INCLUDED - eight of name
+    and sixteen of parameters.
+
+    A fixed size, and the one number in this unit that must not be got
+    wrong quietly.  benitoAcceptPBPage in src/benito.s compares the
+    arriving length against .sizeof(BEN_OPCH_CORE) and DROPS the record
+    on a mismatch, without a word - so a patch written one byte short
+    simply never sounds and nothing anywhere says why. }
+    VAL_FMV_CORELEN = 24;
+
+{   Thirty two OPL patches, because _benitoNotePatch masks the program
+    number with #$1F on its way into idxBenOPc0.  Voice patches are
+    masked $3F and samples $1F; the three are not interchangeable and
+    an editor that offers 64 here would be offering patches the engine
+    folds back onto the first 32. }
+    VAL_FMV_NUMPTCH = 32;
 
 {   How much sample data goes in one record.
 
@@ -169,6 +200,16 @@ type
         Channels: array[0..VAL_DEV_NUMCHAN - 1] of TChannelEntry;
         Drums: array of TDrumEntry;
 
+{       The $50 record, which shares the M65D chunk with the map above.
+
+        HasChip remembers that the file HAD one, separately from whether
+        anything in it is set - so a record that arrived holding nothing
+        is still written back, and a file that never had one does not
+        grow a record it does not need. }
+        ChipFlags: Byte;
+        ChipSpare: array[0..VAL_DEV_GLBLEN - 2] of Byte;
+        HasChip: Boolean;
+
         constructor Create;
 
         procedure Reset;
@@ -202,6 +243,83 @@ type
                 override;
     end;
 
+{   The OPL's six roles.  0 is melodic; 1 to 5 are the rhythm mode
+    percussion voices.
+
+    Numbered as the driver has them and deliberately NOT renumbered -
+    valHrbRBit, valHrbRChn and valHrbROp in src/herbie.s are three
+    six entry tables indexed by this byte directly, so the order here
+    is not a naming choice. }
+    TFMRole = (morMelodic, morBD, morSD, morTOM, morTC, morHH);
+
+{   One FM operator, as fields rather than as the five packed registers
+    the record carries.  Same reasoning as TChannelEntry above.
+
+    THREE OF THESE INVERT AGAINST THE SID, and every one of them still
+    assembles and still makes a sound when it is wrong, which is what
+    makes them worth a comment rather than a lookup:
+
+      Attack, Decay and Release are RATES, and 15 is FASTEST.  The SID's
+      nibbles are also 0..15 and there a higher number is LONGER.
+
+      Sustain is an ATTENUATION, and 0 is LOUDEST.  The SID's sustain is
+      a level with $F loudest.  It also shares its byte with Release.
+
+      Level is an attenuation too - 0 loudest, 63 silent, 0.75dB a step.
+
+    And two have no SID equivalent at all.  Sustaining clear means the
+    note keeps decaying to silence WHILE IT IS HELD; KSR shortens the
+    envelope higher up the keyboard. }
+    PFMOper = ^TFMOper;
+    TFMOper = record
+        Mult: Byte;             //  0..15   $20 bits 3-0, 0 means x0.5
+        KSR,                    //          $20 bit 4
+        Sustaining,             //          $20 bit 5, EG-type
+        Vibrato,                //          $20 bit 6
+        Tremolo: Boolean;       //          $20 bit 7, AM
+
+        KSL: Byte;              //  0..3    $40 bits 7-6
+        Level: Byte;            //  0..63   $40 bits 5-0, 0 loudest
+
+        Attack,                 //  0..15   $60 bits 7-4, 15 fastest
+        Decay,                  //  0..15   $60 bits 3-0
+        Sustain,                //  0..15   $80 bits 7-4, 0 loudest
+        Release: Byte;          //  0..15   $80 bits 3-0
+
+        Wave: Byte;             //  0..3    $E0 bits 1-0
+
+{       $E0 bits 7-2, carried back out exactly as they came in.
+        mkbank.py never sets them and this build has no use for them,
+        but sbiimport.py reads $E0 raw and OPL3 widens the field.  A
+        byte is a cheap price for opening somebody's bank not being a
+        way of altering it. }
+        WaveSpare: Byte;
+    end;
+
+    { TFMVocPatch }
+
+    TFMVocPatch = class(TPatch)
+    public
+        FixedNote: Byte;        //  +8,  $00 means play the key given
+        FineTune: ShortInt;     //  +9,  256ths of a semitone
+
+        Feedback: Byte;         //  0..7,  +10 bits 3-1
+        Additive: Boolean;      //         +10 bit 0, CNT
+
+        Role: TFMRole;          //  +21
+        Transpose: ShortInt;    //  +22, semitones
+        Reserved: Byte;         //  +23, carried through unchanged
+
+        Modulator,
+        Carrier: TFMOper;
+
+        constructor Create;
+
+        procedure AddRecords(const AList: TInsRecordList); override;
+        function  ReadRecord(const ARec: TInsRecord): Boolean;
+                override;
+    end;
+
 function  DeviceClassCode(const AClass: TDeviceClass): Byte;
 function  ChannelDevByte(const AEntry: TChannelEntry): Byte;
 function  ChannelVoiByte(const AEntry: TChannelEntry): Byte;
@@ -213,13 +331,20 @@ procedure WriteMeta(var AData: TBytes; const AOffset: Integer;
         const AMeta: string);
 function  ReadMeta(const AData: TBytes; const AOffset: Integer): string;
 
+procedure WriteOper(var AData: TBytes; const AOffset: Integer;
+        const AOp: TFMOper);
+procedure ReadOper(var AOp: TFMOper; const AData: TBytes;
+        const AOffset: Integer);
+
 
 implementation
 
 const
 	VAL_BENO_VTYP = $10;
     VAL_BENO_STYP = $20;
+    VAL_BENO_OTYP = $30;
     VAL_BENO_DTYP = $40;
+    VAL_BENO_GTYP = $50;
 
     LIT_NOTENAMES: array[0..11] of string =
             ('C ', 'C#', 'D ', 'D#', 'E ', 'F ',
@@ -465,6 +590,28 @@ procedure TDeviceMap.AddRecords(const AList: TInsRecordList);
     r: TInsRecord;
 
     begin
+{   The chip settings, ahead of the channel map.  The map is what brings
+    rhythm mode up, and although herbieGlobals is a read-modify-write on
+    the $BD shadow and does not actually care which order they arrive in,
+    somebody reading the file should not have to know that.
+
+    Written only when there is something to say - the file arrived with
+    one, or a setting has since been turned on.  A record appearing from
+    nowhere breaks open-and-save, which is the rule the drum page below
+    follows for the same reason. }
+    if  HasChip
+    or  (ChipFlags <> 0) then
+        begin
+        r:= TInsRecord.Create(VAL_BENO_GTYP, 0, 0, VAL_DEV_GLBLEN);
+
+        r.Data[0]:= ChipFlags;
+
+        for i:= 0 to High(ChipSpare) do
+            r.Data[i + 1]:= ChipSpare[i];
+
+        AList.Add(r);
+        end;
+
     r:= TInsRecord.Create(VAL_BENO_DTYP, 0, 0, VAL_DEV_NUMCHAN * 2);
 
     for i:= 0 to VAL_DEV_NUMCHAN - 1 do
@@ -512,6 +659,37 @@ function TDeviceMap.ReadRecord(const ARec: TInsRecord): Boolean;
 
     begin
     Result:= True;
+
+{   The settings record first, because it is the one that is told apart
+    by its TYPE rather than by its page.  Everything below is $40.
+
+    Exact size, and it raises rather than returning False: _scottSet NAKs
+    a record of any other length and Delia then sits NOT READY, so the
+    tool has to be the one that notices.  Returning False would be worse
+    than useless here - the record would be carried through as unknown
+    AND the fields would keep whatever they held. }
+    if  ARec.RType = VAL_BENO_GTYP then
+        begin
+        if  ARec.Page <> 0 then
+            begin
+            Result:= False;
+            Exit;
+            end;
+
+        if  Length(ARec.Data) <> VAL_DEV_GLBLEN then
+            raise EInsFormat.CreateFmt(
+                    'chip settings record is %d bytes and must be %d - '
+                    + 'the engine refuses any other size',
+                    [Length(ARec.Data), VAL_DEV_GLBLEN]);
+
+        ChipFlags:= ARec.Data[0];
+
+        for i:= 0 to High(ChipSpare) do
+            ChipSpare[i]:= ARec.Data[i + 1];
+
+        HasChip:= True;
+        Exit;
+        end;
 
     case ARec.Page of
         0:  begin
@@ -754,6 +932,210 @@ function TVoicePatch.ReadRecord(const ARec: TInsRecord): Boolean;
                 PulseTable[i].Left:= ARec.Data[i * 2];
                 PulseTable[i].Right:= ARec.Data[i * 2 + 1];
                 end;
+            end;
+
+        else
+            Result:= False;
+        end;
+    end;
+
+{ TFMVocPatch }
+
+{   An operator out to its five registers, in the $20 $40 $60 $80 $E0
+    order the record uses.
+
+    That is NOT the order an SBI stores them in - SBI interleaves the
+    two operators, and tools/sbiimport.py de-interleaves on the way in
+    so that nothing downstream ever sees the interleaved form.
+
+    Written next to ReadOper for the same reason ChannelDevByte sits
+    next to ReadChannel: a packing changed in one direction only is a
+    file that reads back as something else. }
+procedure WriteOper(var AData: TBytes; const AOffset: Integer;
+        const AOp: TFMOper);
+    var
+    b: Byte;
+
+    begin
+    b:= AOp.Mult and $0F;
+
+    if  AOp.KSR then
+        b:= b or $10;
+
+    if  AOp.Sustaining then
+        b:= b or $20;
+
+    if  AOp.Vibrato then
+        b:= b or $40;
+
+    if  AOp.Tremolo then
+        b:= b or $80;
+
+    AData[AOffset]:= b;
+
+    AData[AOffset + 1]:= ((AOp.KSL and $03) shl 6)
+            or (AOp.Level and $3F);
+    AData[AOffset + 2]:= ((AOp.Attack and $0F) shl 4)
+            or (AOp.Decay and $0F);
+    AData[AOffset + 3]:= ((AOp.Sustain and $0F) shl 4)
+            or (AOp.Release and $0F);
+
+{   The spare bits go back exactly as they arrived - see WaveSpare. }
+    AData[AOffset + 4]:= (AOp.WaveSpare and $FC) or (AOp.Wave and $03);
+    end;
+
+procedure ReadOper(var AOp: TFMOper; const AData: TBytes;
+        const AOffset: Integer);
+    var
+    b: Byte;
+
+    begin
+    b:= AData[AOffset];
+
+    AOp.Mult:= b and $0F;
+    AOp.KSR:= (b and $10) <> 0;
+    AOp.Sustaining:= (b and $20) <> 0;
+    AOp.Vibrato:= (b and $40) <> 0;
+    AOp.Tremolo:= (b and $80) <> 0;
+
+    b:= AData[AOffset + 1];
+    AOp.KSL:= (b shr 6) and $03;
+    AOp.Level:= b and $3F;
+
+    b:= AData[AOffset + 2];
+    AOp.Attack:= (b shr 4) and $0F;
+    AOp.Decay:= b and $0F;
+
+    b:= AData[AOffset + 3];
+    AOp.Sustain:= (b shr 4) and $0F;
+    AOp.Release:= b and $0F;
+
+    b:= AData[AOffset + 4];
+    AOp.Wave:= b and $03;
+    AOp.WaveSpare:= b and $FC;
+    end;
+
+{   A new patch, close to the defaults op() carries in tools/mkoplkit.py
+    so that one built by hand here is comparable with one built by
+    script there - mult 1, attack 15, decay 8, release 8, and the rest
+    clear.
+
+    Two deliberate departures, both because the alternative reads as a
+    broken tool rather than as a flat patch:
+
+      Sustaining is SET on both operators.  Clear means percussive, and
+      a percussive patch keeps decaying to silence while the key is
+      still down - so the first note anybody played would fade out
+      under their finger.
+
+      The modulator's Level is 24, about -18dB, rather than 0.  At 0
+      with Additive clear the modulation index is at maximum and a new
+      patch screams. }
+constructor TFMVocPatch.Create;
+    begin
+    Role:= morMelodic;
+
+    Modulator.Mult:= 1;
+    Modulator.Sustaining:= True;
+    Modulator.Level:= 24;
+    Modulator.Attack:= 15;
+    Modulator.Decay:= 8;
+    Modulator.Release:= 8;
+
+{   The carrier is the same envelope at full level.  Copied rather than
+    written out twice, so the two cannot drift apart as the defaults
+    are tuned. }
+    Carrier:= Modulator;
+    Carrier.Level:= 0;
+    end;
+
+{   One record, one page.  Unlike a voice patch there is no table to
+    follow it, and unlike a sample there is nothing large enough to
+    split.
+
+    The length comes from VAL_FMV_CORELEN and not from counting the
+    stores below - see the constant for what the engine does with a
+    record of the wrong size, which is to drop it without a word. }
+procedure TFMVocPatch.AddRecords(const AList: TInsRecordList);
+    var
+    r: TInsRecord;
+    b: Byte;
+
+    begin
+    r:= TInsRecord.Create(VAL_BENO_OTYP, Index, 0, VAL_FMV_CORELEN);
+
+    WriteMeta(r.Data, 0, Meta);
+
+    r.Data[8]:= FixedNote and $7F;
+    r.Data[9]:= Byte(FineTune);
+
+{   The LOW NIBBLE of $C0 and nothing else.  The high nibble is OPL3's
+    output enables, which this core ties off, and the driver ORs $F0
+    back on for itself - so writing anything there would be writing a
+    number nobody reads. }
+    b:= (Feedback and $07) shl 1;
+
+    if  Additive then
+        b:= b or $01;
+
+    r.Data[10]:= b;
+
+    WriteOper(r.Data, 11, Modulator);
+    WriteOper(r.Data, 16, Carrier);
+
+    r.Data[21]:= Ord(Role);
+    r.Data[22]:= Byte(Transpose);
+    r.Data[23]:= Reserved;
+
+    AList.Add(r);
+    end;
+
+function TFMVocPatch.ReadRecord(const ARec: TInsRecord): Boolean;
+    begin
+    Result:= True;
+
+    case ARec.Page of
+        0:  begin
+{           EXACTLY, and not at least.  benitoAcceptPBPage compares
+            against .sizeof(BEN_OPCH_CORE) and drops anything else in
+            silence, so a record one byte long or one byte over is a
+            patch that will never sound - and reading the first 24 of a
+            25 byte record would quietly rewrite the file as though it
+            had been right all along.
+
+            test/opl1.mma carries such a record on purpose; see
+            opl_fixture in tools/scottcheck.py. }
+            if  Length(ARec.Data) <> VAL_FMV_CORELEN then
+                raise EInsFormat.CreateFmt(
+                        'FM patch %d core is %d bytes and must be %d - '
+                        + 'the engine drops any other size',
+                        [ARec.Index + 1, Length(ARec.Data),
+                         VAL_FMV_CORELEN]);
+
+            Meta:= ReadMeta(ARec.Data, 0);
+
+            FixedNote:= ARec.Data[8] and $7F;
+            FineTune:= ShortInt(ARec.Data[9]);
+
+            Feedback:= (ARec.Data[10] shr 1) and $07;
+            Additive:= (ARec.Data[10] and $01) <> 0;
+
+            ReadOper(Modulator, ARec.Data, 11);
+            ReadOper(Carrier, ARec.Data, 16);
+
+{           A role above HH would index valHrbRBit and its two
+            companions off the end of a six entry table.  The engine
+            refuses it outright - CMP #$06 / BCS @drop - so a patch
+            carrying one is already silent on the machine, and this is
+            the only place anybody gets told about it. }
+            if  ARec.Data[21] > Ord(morHH) then
+                raise EInsFormat.CreateFmt(
+                        'FM patch %d has role %d and there are only %d',
+                        [Index + 1, ARec.Data[21], Ord(morHH) + 1]);
+
+            Role:= TFMRole(ARec.Data[21]);
+            Transpose:= ShortInt(ARec.Data[22]);
+            Reserved:= ARec.Data[23];
             end;
 
         else

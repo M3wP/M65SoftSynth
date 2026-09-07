@@ -56,6 +56,7 @@ LF_FILES = {
     'doc/FORTESTERS.md',
     'doc/HISTORY.md',
     'doc/OPL.md',
+    'doc/OPLDESIGNER.md',
     'doc/PLAN.md',
 }
 

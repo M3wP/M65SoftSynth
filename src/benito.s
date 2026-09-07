@@ -980,10 +980,23 @@ valBenRel0:
 	.endrepeat
 
 	.if	DEF_SYN_TIMES
-;The CIA timer as this interrupt entry began.  It counts DOWN, so
-;the difference at the end is what the entry cost.
+;The CIA chain as this interrupt entry began, all THIRTY TWO bits of
+;it.  It counts down, so the difference at the end is the cost.
+;
+;Both timers, and that is the whole point.  felicity puts the LOW
+;word of the period in Timer A and the high in Timer B, sets B to
+;count A's underflows, and takes the interrupt from B - so Timer A
+;free-runs and underflows many times between one interrupt and the
+;next.  Reading it alone gave a correct elapsed and a meaningless
+;late: a borrow said "A's low word wrapped while we were in here",
+;which depends on where in its own countdown the entry started and
+;not on whether the entry outlasted anything.
 valBenT0:
-	.word		$0000
+	.dword		$00000000
+
+;Where the chain stands right now.
+valBenTNow:
+	.dword		$00000000
 
 ;The worst entry seen, in CIA counts - which are about 1.015
 ;microseconds each whatever the CPU is doing, so the number reads as
@@ -1000,12 +1013,84 @@ valBenTPk:
 cntBenLate:
 	.word		$0000
 
+;The tick period in CIA counts, copied by reneSetTimer as it programs
+;the timers.  Only used when it fits in sixteen bits: that is exactly
+;the case where CIA#1 Timer B's latch is nought, so B never moves and
+;cannot say whether a tick went by.
+valBenTPer:
+	.dword		$00000000
+
+;Where the next entry's readings go, when DEF_SYN_TLOG is on.  Bank 5
+;at $5F000, sixteen bytes an entry, wrapping after 256 of them.
+;
+;NOT $50000.  Something already lives at the bottom of bank 5 - a BASIC
+;stub and program image were sitting there when this was checked on the
+;machine - and $5F000 upwards read as nothing at all.
+ptrBenTLog:
+	.dword		$0005F000
+
+;Set once an entry has been logged whose elapsed will not fit in
+;sixteen bits.  Logging stops there, so the ring keeps the 256 ticks
+;that led up to it instead of scrolling them away in the next second
+;and a half.
+flgBenTFrz:
+	.byte		$00
+
+;The reading benitoPollIn took, and the worst poll seen since.
+;
+;The main loop's side of the same question: the interrupt's numbers
+;say how long the handler took and how late the tick arrived, and
+;neither can say WHO made it late.  sandyPoll runs with interrupts
+;off, so if it is the one holding them the answer is here.
+valBenTPol0:
+	.dword		$00000000
+
+	.export	valBenTPolW
+valBenTPolW:
+	.word		$0000
+
+;The reading benitoTimeIn took LAST time, and whether there is one.
+valBenTLst:
+	.dword		$00000000
+flgBenTLHv:
+	.byte		$00
+
+;The worst gap between one tick's entry and the next, in CIA counts.
+;
+;A DIFFERENT QUESTION from valBenTPk, and the difference is the whole
+;point of having it.  The peak says how long the handler took; this
+;says how long the tick took to ARRIVE.  A tick can be badly late
+;while the handler is perfectly quick, because the handler never got
+;to run - sandyPoll holds interrupts off across a sample refill, and
+;a sample whose loop is shorter than a chunk makes that refill go
+;round once per loop.
+;
+;That is what put rene's border red at a beat where the peak did not
+;move and nothing counted late.  All three were right; they were
+;answering different questions and only two of them were being asked.
+;
+;Read against valBenTPer: equal is a tick on time, more is how much
+;it slipped.
+	.export	valBenTGap
+valBenTGap:
+	.word		$0000
+
+;Whether benitoTimeIn actually ran for THIS entry.
+;
+;It does not always.  Sandy's audio DMA alarm shares the interrupt
+;line, and rene's handler jumps straight to its exit when the CIA was
+;not the source - reaching benitoTimeOut without ever reaching
+;benitoTimeIn.  Every one of those used to measure from the last real
+;tick's reading and report the answer as if it meant something.
+flgBenTHav:
+	.byte		$00
+
 ;Scratch for the subtraction.  Its own bytes rather than valBenTmp0,
 ;because this runs at the very end of an entry and borrowing a
 ;scratch byte the engine also uses is how a timing facility comes to
 ;cause the fault it is measuring.
 valBenTDt:
-	.word		$0000
+	.dword		$00000000
 	.endif
 
 ;Set when any channel in the map is OPL with PERKEY - which is a
@@ -1659,22 +1744,64 @@ benitoInit:
 ;-----------------------------------------------------------
 		JSR	_benitoCalcSIDFreq
 
-;	Before anything else - the device inits need to know which
-;	channel owns each voice
+;	The OPL FIRST, because herbieInit is what sets the port
+;	pointer - without it every register write goes through a
+;	null pointer into low memory and nothing is heard.  It also
+;	routes the FM into the mixer, and it needs doing whether or
+;	not a map ever points at the chip.
+;
+;	IT USED TO BE BELOW _benitoBindVoices, and that was wrong:
+;	bindVoices calls herbieRhythm, which writes registers.  It
+;	was harmless only by accident - benitoInit runs once, before
+;	any map is loaded, so flgBenRhy is always clear here and
+;	herbieRhythm was never actually reached.  An accident is not
+;	a reason, and bindVoices has an unconditional write in it
+;	now.
+;
+;	Nothing in herbieInit needs the binding.  The SID and DAC
+;	inits do, and they are still below it.
+		JSR	herbieInit
+
+;	Before the device inits - they need to know which channel
+;	owns each voice
 		JSR	_benitoBindVoices
 
 		JSR	_benitoInitSIDs
 
 		JSR	_benitoInitDACs
 
-;	The OPL, which needs bringing up whether or not a map ever
-;	points at it - herbieInit is what sets the port pointer and
-;	routes the FM into the mixer, and without it every register
-;	write goes through a null pointer into low memory and nothing
-;	is heard.  It was only ever called from the test keys, which
-;	is exactly the kind of gap a driver grown out of a test rig
-;	leaves behind.
-		JSR	herbieInit
+	.if	DEF_SYN_TIMES
+;	CIA#2's own pair, chained, for the interrupt timing and
+;	nothing else - neither program uses this chip's timers.
+;
+;	BOTH LATCHES $FFFF, Timer B counting Timer A's underflows.
+;	That makes the composite a true 32 bit down counter rather
+;	than a divider - see _benitoTimeRd - with about 71 minutes of
+;	range, so no interrupt entry can outrun it.
+;
+;	Sixteen bits was not enough and that is not a margin thing.
+;	One Timer A alone wraps in 66ms, and at low PPQN a TICK is
+;	longer than that - 125ms at 4 PPQN and 120bpm - so the very
+;	entries worth measuring, the ones that outlast a tick, were
+;	the ones it wrapped on and reported small.
+;
+;	NEITHER INTERRUPT IS ENABLED and $DD0D is not touched.  CIA#2
+;	is the NMI source and an NMI cannot be masked at the CPU;
+;	delia masks it at the chip and that mask is left exactly as
+;	it is.  A timer running with its interrupt masked raises
+;	nothing.
+		LDA	#$FF
+		STA	$DD04
+		STA	$DD05
+		STA	$DD06
+		STA	$DD07
+
+		LDA	#%01010001
+		STA	$DD0F
+
+		LDA	#%00010001
+		STA	$DD0E
+	.endif
 
 		JSR	_benitoInitCtrl
 
@@ -1689,6 +1816,14 @@ benitoStop:
 		JSR	_benitoInitSIDs
 
 		JSR	_benitoInitCtrl
+
+	.if	DEF_SYN_TIMES
+;	Forget the last tick's reading.  A stop and the start that
+;	follows it are not one tick apart, and measuring across the
+;	pause would report it as the worst the player ever managed.
+		LDA	#$00
+		STA	flgBenTLHv
+	.endif
 
 ;	Silence the four audio DMA channels as well
 		LDA	#$00
@@ -1878,19 +2013,233 @@ benitoPulse:
 
 
 ;-----------------------------------------------------------
+_benitoTimeRd:
+;-----------------------------------------------------------
+;	CIA#2's chained pair into valBenTNow, all thirty-two bits.
+;
+;	BOTH LATCHES ARE $FFFF, and that is the whole trick.  A CIA
+;	pair is a divider - Timer A reloads from its own latch at
+;	every underflow and Timer B counts those underflows - so read
+;	as one number the composite normally jumps DOWN by 65536
+;	minus the latch at each reload, and is not linear.  With the
+;	latch at $FFFF that jump is one, which is what it would have
+;	decremented anyway, so this composite counts down by exactly
+;	one per cycle and can simply be subtracted.
+;
+;	CIA#1's pair cannot be read this way and never could: its
+;	Timer A latch is the tempo.
+;
+;	HIGH BYTE FIRST, then low, then high again, on both timers,
+;	and round again if anything moved.
+;
+;	This is not belt and braces, it is the correctness of the
+;	reading.  A counter cannot be read atomically: take the low
+;	byte first, and if the counter crosses a byte boundary before
+;	the high byte is read, the two belong to different values.
+;
+;	That is not hypothetical.  Reading low then high recorded
+;	$3400 for a Timer A that was at $3500 - two hundred and fifty
+;	six counts LOW - about one entry in two hundred, which is
+;	how often its low byte is near zero.  A too-low reading at
+;	TimeIn makes the elapsed come out NEGATIVE, which pegs the
+;	peak and counts a false late off one arithmetic accident.
+;
+;	Reading high first inverts the exposure: a rollover between
+;	the two reads must decrement the high byte, so re-reading it
+;	catches exactly the case that was being missed.  Timer A
+;	underflowing into Timer B is caught by the same checks -
+;	which is what the previous version guarded, and all it
+;	guarded.
+
+	.if	DEF_SYN_TIMES
+@retry:
+		LDA	$DD07
+		STA	valBenTNow + 3
+		LDA	$DD06
+		STA	valBenTNow + 2
+
+		LDA	$DD05
+		STA	valBenTNow + 1
+		LDA	$DD04
+		STA	valBenTNow
+
+		LDA	$DD05
+		CMP	valBenTNow + 1
+		BNE	@retry
+
+		LDA	$DD06
+		CMP	valBenTNow + 2
+		BNE	@retry
+
+		LDA	$DD07
+		CMP	valBenTNow + 3
+		BNE	@retry
+	.endif
+
+		RTS
+
+
+;-----------------------------------------------------------
+benitoPollIn:
+;-----------------------------------------------------------
+;	Note where the clock stands as a poll begins.
+;
+;	Only .A and .X, because the caller is between its own PHZ and
+;	PLZ and has nothing else to spare.
+
+	.if	DEF_SYN_TIMES
+		JSR	_benitoTimeRd
+
+		LDX	#$03
+@copy0:
+		LDA	valBenTNow, X
+		STA	valBenTPol0, X
+		DEX
+		BPL	@copy0
+	.endif
+
+		RTS
+
+
+;-----------------------------------------------------------
+benitoPollOut:
+;-----------------------------------------------------------
+;	What that poll cost, into the worst seen.
+;
+;	valBenTNow and valBenTDt are the interrupt's scratch and are
+;	borrowed here on purpose: interrupts are OFF inside the poll,
+;	so the two cannot be in the middle of each other.
+
+	.if	DEF_SYN_TIMES
+		JSR	_benitoTimeRd
+
+		SEC
+		LDA	valBenTPol0
+		SBC	valBenTNow
+		STA	valBenTDt
+		LDA	valBenTPol0 + 1
+		SBC	valBenTNow + 1
+		STA	valBenTDt + 1
+		LDA	valBenTPol0 + 2
+		SBC	valBenTNow + 2
+		STA	valBenTDt + 2
+		LDA	valBenTPol0 + 3
+		SBC	valBenTNow + 3
+		STA	valBenTDt + 3
+
+		LDA	valBenTDt + 2
+		ORA	valBenTDt + 3
+		BNE	@peg0
+
+		LDA	valBenTDt + 1
+		CMP	valBenTPolW + 1
+		BCC	@out0
+		BNE	@keep0
+
+		LDA	valBenTDt
+		CMP	valBenTPolW
+		BCC	@out0
+
+@keep0:
+		LDA	valBenTDt
+		STA	valBenTPolW
+		LDA	valBenTDt + 1
+		STA	valBenTPolW + 1
+
+		BRA	@out0
+
+@peg0:
+		LDA	#$FF
+		STA	valBenTPolW
+		STA	valBenTPolW + 1
+
+@out0:
+	.endif
+
+		RTS
+
+
+;-----------------------------------------------------------
 benitoTimeIn:
 ;-----------------------------------------------------------
-;	Note where the tick timer stands as this entry begins.
+;	Note where the tick chain stands as this entry begins.
 ;
 ;	Called by each program from its own interrupt, the same way
 ;	benitoModulate is - and for the same reason, that the two
 ;	programs do not share one.
 
 	.if	DEF_SYN_TIMES
-		LDA	$DC04
-		STA	valBenT0
-		LDA	$DC05
-		STA	valBenT0 + 1
+		JSR	_benitoTimeRd
+
+		LDX	#$03
+@copy0:
+		LDA	valBenTNow, X
+		STA	valBenT0, X
+		DEX
+		BPL	@copy0
+
+;	And say that this entry has a reading to be measured
+;	against - see flgBenTHav.
+		LDA	#$FF
+		STA	flgBenTHav
+
+;	And the gap since the last tick's entry, which is the tick's
+;	own timekeeping rather than the handler's.  valBenTDt is
+;	scratch here - benitoTimeOut rebuilds it from its own reading
+;	before using it.
+		LDA	flgBenTLHv
+		BEQ	@keep1
+
+		SEC
+		LDA	valBenTLst
+		SBC	valBenTNow
+		STA	valBenTDt
+		LDA	valBenTLst + 1
+		SBC	valBenTNow + 1
+		STA	valBenTDt + 1
+		LDA	valBenTLst + 2
+		SBC	valBenTNow + 2
+		STA	valBenTDt + 2
+		LDA	valBenTLst + 3
+		SBC	valBenTNow + 3
+		STA	valBenTDt + 3
+
+		LDA	valBenTDt + 2
+		ORA	valBenTDt + 3
+		BNE	@peg1
+
+		LDA	valBenTDt + 1
+		CMP	valBenTGap + 1
+		BCC	@keep1
+		BNE	@set1
+
+		LDA	valBenTDt
+		CMP	valBenTGap
+		BCC	@keep1
+
+@set1:
+		LDA	valBenTDt
+		STA	valBenTGap
+		LDA	valBenTDt + 1
+		STA	valBenTGap + 1
+
+		BRA	@keep1
+
+@peg1:
+		LDA	#$FF
+		STA	valBenTGap
+		STA	valBenTGap + 1
+
+@keep1:
+		LDX	#$03
+@copy1:
+		LDA	valBenTNow, X
+		STA	valBenTLst, X
+		DEX
+		BPL	@copy1
+
+		LDA	#$FF
+		STA	flgBenTLHv
 	.endif
 
 		RTS
@@ -1902,31 +2251,181 @@ benitoTimeOut:
 ;	What this entry cost, into the peak - and count it if it
 ;	outlasted a whole tick.
 ;
-;	Clobbers .A and the flags, so it belongs after the engine has
-;	finished and before the registers are pulled.
+;	Clobbers .A, .X, .Y AND .Z, because the subtraction is a Q
+;	one and Q is all four of them.  So this belongs after the
+;	engine has finished and before the registers are pulled,
+;	which is where both callers already put it - delia pulls Z,
+;	Y, X, A and P within five instructions of the return.
+;
+;	It used to say ".A and the flags", which was true of the
+;	sixteen bit version it describes no longer.
 
 	.if	DEF_SYN_TIMES
+;	An entry benitoTimeIn never saw measures nothing.  Rene
+;	reaches here from its non-CIA path as well, and sandy's audio
+;	DMA alarm shares the line, so this is the common case rather
+;	than a guard against the impossible.
+		LDA	flgBenTHav
+		LBEQ	@exit0
+
+		LDA	#$00
+		STA	flgBenTHav
+
+		JSR	_benitoTimeRd
+
+;	The elapsed.  Thirty-two bits, and correct without any
+;	borrow case at all, because CIA#2's composite is linear -
+;	see _benitoTimeRd for why that is true here and was not on
+;	CIA#1.
+;
+;	WRITTEN OUT, not looped and not Q.  A loop wants a counter,
+;	and CPX SETS THE CARRY - the borrow does not survive to the
+;	next byte, which is how the first version of this was wrong
+;	while assembling and running perfectly.  DEY would do, but
+;	four subtractions written out cannot be subtle at all, and
+;	this runs once a tick.
 		SEC
 		LDA	valBenT0
-		SBC	$DC04
+		SBC	valBenTNow
 		STA	valBenTDt
 		LDA	valBenT0 + 1
-		SBC	$DC05
+		SBC	valBenTNow + 1
 		STA	valBenTDt + 1
+		LDA	valBenT0 + 2
+		SBC	valBenTNow + 2
+		STA	valBenTDt + 2
+		LDA	valBenT0 + 3
+		SBC	valBenTNow + 3
+		STA	valBenTDt + 3
 
-;	A BORROW means the timer reloaded part way through, so this
-;	entry outlasted a tick.  The elapsed value is meaningless in
-;	that case - it has wrapped - so it is counted and not
-;	measured.
-		BCS	@peak0
+	.if	DEF_SYN_TLOG
+;	Frozen once the first unaccountable entry has been recorded -
+;	see flgBenTFrz.
+		LDA	flgBenTFrz
+		BNE	@logend
+
+;	Everything the sum was made of, sixteen bytes, one monitor
+;	line an entry:
+;
+;		+0	valBenT0	what benitoTimeIn read
+;		+4	valBenTNow	what this call read
+;		+8	valBenTPer	the period reneSetTimer copied
+;		+C	valBenTDt	what the subtraction made of it
+;
+;	Recorded rather than reasoned about, because three designs
+;	have now been argued into place from the source and all
+;	three were wrong on the machine.
+		LDA	ptrBenTLog
+		STA	ptrBenitoA32
+		LDA	ptrBenTLog + 1
+		STA	ptrBenitoA32 + 1
+		LDA	ptrBenTLog + 2
+		STA	ptrBenitoA32 + 2
+		LDA	ptrBenTLog + 3
+		STA	ptrBenitoA32 + 3
+
+		LDZ	#$00
+
+		LDX	#$00
+@log0:
+		LDA	valBenT0, X
+		NOP
+		STA	(ptrBenitoA32), Z
+		INZ
+		INX
+		CPX	#$04
+		BNE	@log0
+
+		LDX	#$00
+@log1:
+		LDA	valBenTNow, X
+		NOP
+		STA	(ptrBenitoA32), Z
+		INZ
+		INX
+		CPX	#$04
+		BNE	@log1
+
+		LDX	#$00
+@log2:
+		LDA	valBenTPer, X
+		NOP
+		STA	(ptrBenitoA32), Z
+		INZ
+		INX
+		CPX	#$04
+		BNE	@log2
+
+		LDX	#$00
+@log3:
+		LDA	valBenTDt, X
+		NOP
+		STA	(ptrBenitoA32), Z
+		INZ
+		INX
+		CPX	#$04
+		BNE	@log3
+
+;	And stop here if this was the entry we cannot account for.
+;	The test is the same one that pegs the peak: an elapsed that
+;	will not fit in sixteen bits.
+		LDA	valBenTDt + 2
+		ORA	valBenTDt + 3
+		BEQ	@lgnext
+
+		LDA	#$FF
+		STA	flgBenTFrz
+
+@lgnext:
+;	On to the next slot, and round again after 256 of them - the
+;	low byte of the high half is masked rather than compared, so
+;	the buffer is exactly $5F000 to $5FFFF and cannot run away
+;	into whatever is above it.
+		CLC
+		LDA	ptrBenTLog
+		ADC	#$10
+		STA	ptrBenTLog
+		LDA	ptrBenTLog + 1
+		ADC	#$00
+		ORA	#$F0
+		STA	ptrBenTLog + 1
+
+@logend:
+	.endif
+
+;	LATE IS NOT INFERRED FROM TIMER GEOMETRY ANY MORE.  It is
+;	simply whether this entry lasted a whole tick, which is a
+;	compare against the period reneSetTimer keeps.
+;
+;	The test it replaces looked for CIA#1 Timer B to borrow, and
+;	that evidence is never there: Timer B has just RELOADED when
+;	a tick begins - the reload is the tick - so a whole period
+;	later it is back near the same value and the subtraction does
+;	not borrow.  It could report nothing and did.
+		SEC
+		LDA	valBenTDt
+		SBC	valBenTPer
+		LDA	valBenTDt + 1
+		SBC	valBenTPer + 1
+		LDA	valBenTDt + 2
+		SBC	valBenTPer + 2
+		LDA	valBenTDt + 3
+		SBC	valBenTPer + 3
+
+		BCC	@peak0
 
 		INC	cntBenLate
-		BNE	@exit0
+		BNE	@peak0
 		INC	cntBenLate + 1
 
-		RTS
-
 @peak0:
+;	The peak is sixteen bits and 65535 counts is 66ms.  An entry
+;	past that is pegged rather than wrapped - it is still a real
+;	measurement, it is simply larger than the field.
+		LDA	valBenTDt + 2
+		ORA	valBenTDt + 3
+		BNE	@peg0
+
 		LDA	valBenTDt + 1
 		CMP	valBenTPk + 1
 		BCC	@exit0
@@ -1940,6 +2439,13 @@ benitoTimeOut:
 		LDA	valBenTDt
 		STA	valBenTPk
 		LDA	valBenTDt + 1
+		STA	valBenTPk + 1
+
+		BRA	@exit0
+
+@peg0:
+		LDA	#$FF
+		STA	valBenTPk
 		STA	valBenTPk + 1
 
 @exit0:
@@ -7662,12 +8168,25 @@ _benitoBindVoices:
 ;	before the spread had been stopped would silence a voice that
 ;	was about to be given away again.
 		LDA	flgBenRhy
-		BEQ	@norhy
+		BNE	@rhy0
 
-		JSR	herbieRhythm
+;	OFF is not the same as LEAVE IT ALONE, and there was no off
+;	path here at all.  Rhythm mode is chip global and survives a
+;	map change: herbieSilence deliberately clears the five
+;	triggers and leaves the enable standing, so a drum song
+;	followed by one without drums left OPL voices 6, 7 and 8
+;	stolen by a kit that was no longer in the file.
+;
+;	Through the SHADOW, because $BD also carries both LFO depths
+;	and the triggers.
+		LDA	valHrbBD
+		AND	#(255 - $20)
+		STA	valHrbBD
 
-@norhy:
-		RTS
+		JMP	_herbieBDWr
+
+@rhy0:
+		JMP	herbieRhythm
 
 
 ;-----------------------------------------------------------

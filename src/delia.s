@@ -418,6 +418,8 @@ strDelDevSID:
 	.defPStr	"SID"
 strDelDevDAC:
 	.defPStr	"DAC"
+strDelDevOPL:
+	.defPStr	"OPL"
 strDelDevOff:
 	.defPStr	"---"
 
@@ -1044,6 +1046,58 @@ _deliaChanRefresh:
 		CPX	#VAL_SND_NUMCHAN
 		BNE	@gate3
 
+;	And the OPL, which had no pass here at all - an FM channel
+;	looked silent however hard it was playing.
+;
+;	From the KEY and not from a gate flag, because the chip has
+;	no such flag and neither does the driver: herbieVoiceOff
+;	writes $FF into valHrbKey0 and that is the only "nothing is
+;	sounding here" this device has.
+		LDX	#$00
+
+@gate5:
+		LDA	valHrbKey0, X
+		CMP	#$FF
+		BEQ	@gate6
+
+		LDY	valHrbChn0, X
+		CPY	#VAL_BEN_NUMMCHN
+		BCS	@gate6
+
+		LDA	#$A0
+		STA	valDelGate0, Y
+
+@gate6:
+		INX
+		CPX	#VAL_BEN_NUMOVCE
+		BNE	@gate5
+
+;	The five drums as well, and they are NOT on the voices above
+;	- a percussion voice is its own hardware and keeps its own
+;	key.  The channel is reached through the melodic channel the
+;	role borrows, which is what rhythm mode claimed for the kit
+;	in the first pass of _benitoBindVoices.
+		LDX	#$01
+
+@gate7:
+		LDA	valHrbDKey0, X
+		CMP	#$FF
+		BEQ	@gate8
+
+		LDY	valHrbRChn, X
+		LDA	valHrbChn0, Y
+		CMP	#VAL_BEN_NUMMCHN
+		BCS	@gate8
+
+		TAY
+		LDA	#$A0
+		STA	valDelGate0, Y
+
+@gate8:
+		INX
+		CPX	#$06
+		BNE	@gate7
+
 		LDX	#$00
 
 @chan0:
@@ -1055,9 +1109,16 @@ _deliaChanRefresh:
 		BEQ	@sid0
 		CMP	#VAL_BEN_DEV_DAC
 		BEQ	@dac0
+		CMP	#VAL_BEN_DEV_OPL
+		BEQ	@opl0
 
 		LDA	#<strDelDevOff
 		LDY	#>strDelDevOff
+		BRA	@dev0
+
+@opl0:
+		LDA	#<strDelDevOPL
+		LDY	#>strDelDevOPL
 		BRA	@dev0
 
 @sid0:

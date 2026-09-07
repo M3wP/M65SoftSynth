@@ -148,6 +148,12 @@ ADDR_SCREEN			=	$E000
 ;destroy the tick it is measuring.
 	.define		DEF_SYN_TIMES		1
 
+;Dump every entry's raw timer readings into bank 5 - see
+;benitoTimeOut.  Sixteen bytes a tick, 256 ticks, wrapping, so the
+;buffer always holds the last few seconds.  For finding out what the
+;timers are actually doing rather than what they ought to be.
+	.define		DEF_SYN_TLOG		0
+
 ;Quincy measures the OPL's sample rate as well as the CIA and the
 ;SID.  It matters because the FM's F-number table scales with it
 ;and nothing establishes what the core clocks the OPL from - see
@@ -382,6 +388,55 @@ VAL_SYN_RASTXFER	=	$0D
 		LDA	mem
 		ROR
 		STA	mem
+	.endmacro
+
+;The 45GS02's Q register is .A, .X, .Y and .Z taken together as one
+;32 bit accumulator, and every Q instruction is the corresponding A
+;instruction with a NEG NEG prefix in front of it.
+;
+;ca65 will not assemble LDQ by name.  This build rejects .setcpu
+;"45GS02" outright and the sources ask for "4510", which knows
+;nothing of Q - the mnemonics simply parse as labels.  It does know
+;NEG though, and emits $42 for it, so the prefix is written as
+;itself here rather than as a pair of .byte directives nobody can
+;read.
+;
+;NOT PROVEN ON HARDWARE.  The bytes are certain - ca65 emits
+;42 42 AD for NEG NEG LDA and that was checked - but the bytes are
+;not the behaviour, and "the prefix promotes the A form to the Q
+;form" is documentation and recollection, not something this project
+;has measured.  If it is wrong, 42 42 AD simply runs as two negates
+;and an eight bit load, and the top three bytes of whatever was
+;being moved keep their old values - which looks like arithmetic
+;going wrong somewhere else entirely.
+;
+;Nothing uses them for that reason.  benitoTimeOut did, and while it
+;did there was no way to tell a fault in the timing from a fault in
+;the prefix.  Prove them on something with an obvious answer before
+;putting them anywhere that matters.
+;
+;EVERY ONE OF THESE CLOBBERS ALL FOUR REGISTERS.  That is what Q
+;IS, and it is the reason they are not used everywhere a 32 bit
+;value is handled: __REN_MOV_MEM32_MEM32 below costs three times
+;the bytes and touches only .A, which is what most of its call
+;sites need.  Reach for these only where .X, .Y and .Z are provably
+;dead.
+	.macro	__SYN_LDQ	mem
+		NEG
+		NEG
+		LDA	mem
+	.endmacro
+
+	.macro	__SYN_STQ	mem
+		NEG
+		NEG
+		STA	mem
+	.endmacro
+
+	.macro	__SYN_SBCQ	mem
+		NEG
+		NEG
+		SBC	mem
 	.endmacro
 
 	.macro	__REN_MOV_MEM32_MEM32	mem0, mem1

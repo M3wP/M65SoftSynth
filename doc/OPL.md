@@ -152,6 +152,21 @@ Two things have no SID equivalent at all:
   every instrument sounds wrong across the range in a way that reads as a
   broken driver rather than a flat patch.
 
+  **`KSL` is not stored in order of magnitude.** One and two are swapped:
+
+  | value | attenuation |
+  |---|---|
+  | 0 | none |
+  | 1 | 3 dB per octave |
+  | 2 | **1.5** dB per octave |
+  | 3 | 6 dB per octave |
+
+  Worth stating because anything that presents `KSL` as a slider, or sorts
+  it, or interpolates it, is wrong by a factor of two in the middle of its
+  travel and still produces a sound. InsDesigner's Scale trackbar carries
+  the musical order and swaps on the way to the record; see `VAL_KSLSWAP`
+  in `FrameInsDesignerFMVoc.pas`.
+
 ## Waveforms
 
 Four fixed shapes per operator, two bits each: sine, half-sine, abs-sine,
@@ -360,6 +375,12 @@ for it - CC 10 does nothing on an OPL channel.
 
 ## The `$50` chip-global record
 
+**Built on 2026-09-07.** `herbieSetGlob` takes one and `herbieGlobals`
+applies it; `_scottSet` accepts it over SysEx and `loadDeviceMap` reads it
+out of the file. It lives in the **M65D** chunk beside the channel map,
+which is read before the bank, so the chip is configured before a single
+instrument lands on it.
+
 Four bytes, one used:
 
     +0  flags   bit 0   FORCE WSE OFF                  -> $01 bit 5
@@ -373,12 +394,43 @@ this only exists to turn it off deliberately, and zero - the value every
 existing and absent record has - means "derive it", which is what a bank
 that has never heard of this bit should get.
 
-**Rhythm mode and WSE are deliberately not in it. Both are DERIVED.**
-Rhythm mode by OR-ing the role byte of every instrument in the bank;
-WSE by asking whether any operator anywhere in it has a non-sine waveform.
-`benitoPrepare` in the old driver already derives rhythm, and the instinct is
-right - a stored flag can disagree with the patches it is supposed to describe,
-and a derived one cannot.
+The same argument gives the record its default: **an all-zero record and
+no record at all configure the chip identically**, and both give exactly
+the three literal writes `herbieInit` used to make. So a file gains one
+only when a setting is actually turned on, and a file that arrived with
+one keeps it.
+
+`$BD` is the awkward register. The same byte carries the two depths,
+rhythm mode's enable and the five percussion triggers, so `herbieGlobals`
+reads-modifies-writes `valHrbBD` rather than writing it whole - otherwise
+applying a setting would silence a kit that was sounding. `herbieInit`
+used to write `$BD` raw and leave the shadow holding whatever the last run
+had put there; it clears the shadow first now, so the two agree from the
+start.
+
+**Rhythm mode and WSE are deliberately not in it. Both are DERIVED.** A
+stored flag can disagree with the patches it is supposed to describe, and a
+derived one cannot.
+
+**Rhythm mode is derived from the DEVICE MAP, not from the patches.** This
+paragraph used to say it was derived by OR-ing the role byte of every
+instrument in the bank. That is not what the engine does and never was:
+`_benitoBindVoices` sets `flgBenRhy` when **any channel in the map is OPL
+with PERKEY**, and does not read a role byte at all. A bank full of role
+1-5 patches sitting on a melodic channel leaves rhythm mode off.
+
+The difference is not academic - it decides what a tool may display. An
+indicator built from the roles would have told an author rhythm mode was on
+while the machine had it off. InsDesigner's Chip Settings dialog reports the
+map, and names the channel responsible.
+
+WSE is derived by asking whether any operator anywhere has a non-sine
+waveform. That derivation is still not built: `herbieGlobals` turns WSE on
+unless bit 0 says otherwise, which is what `herbieInit` did literally
+before. What InsDesigner shows instead is the **count of FM patches using a
+non-sine wave**, which is the useful half - it says whether forcing select
+off would change anything at all, where reporting WSE itself would only
+restate the checkbox above it.
 
 **Neither belongs in the patch record either, and for the same reason.** Each is
 ONE BIT FOR THE WHOLE CHIP. Two patches that disagreed would be resolved by

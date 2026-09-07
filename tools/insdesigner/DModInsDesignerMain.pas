@@ -16,6 +16,7 @@ type
         ActEditVoiceNew: TAction;
         ActFileAttchMID: TAction;
         ActEditSampleNew: TAction;
+        ActEditFMVocNew: TAction;
         ActFileNew: TAction;
         ActFileOpen: TAction;
         ActFileSave: TAction;
@@ -45,6 +46,7 @@ type
         OpenDialog2: TOpenDialog;
         OpenDialog3: TOpenDialog;
         SaveDialog1: TSaveDialog;
+        procedure ActEditFMVocNewExecute(Sender: TObject);
         procedure ActEditSampleNewExecute(Sender: TObject);
         procedure ActEditVoiceNewExecute(Sender: TObject);
         procedure ActFileAttchMIDExecute(Sender: TObject);
@@ -61,16 +63,20 @@ type
     private
     	FVoiceBank: TPatchBank;
     	FSampleBank: TPatchBank;
+        FFMVocBank: TPatchBank;
         FDeviceMap: TDeviceMap;
         FActiveFrame: TInsDesignerPatchFrame;
         FActivePatch: TPatch;
 
         FFileName: string;
 
-{       Records this build does not understand - a reserved $30 OPL patch,
-        or a page a later version added.  Kept verbatim from the file that
-        was opened and written back out, so that opening and saving is
-        never a way of losing somebody's data. }
+{       Records this build does not understand - a reserved $50 chip
+        global, or a page a later version added.  Kept verbatim from the
+        file that was opened and written back out, so that opening and
+        saving is never a way of losing somebody's data.
+
+        $30 used to be the example here and no longer is; FM patches
+        have a bank of their own above. }
         FUnknown: TInsRecordList;
 
     protected
@@ -79,6 +85,7 @@ type
 
         procedure CreateNewVoicePatch;
         procedure CreateNewSamplePatch;
+        procedure CreateNewFMVocPatch;
 
         procedure BuildRecords(const AList: TInsRecordList);
         procedure FreeBanks;
@@ -100,6 +107,7 @@ type
         property  DeviceMap: TDeviceMap read FDeviceMap;
         property  VoiceBank: TPatchBank read FVoiceBank;
         property  SampleBank: TPatchBank read FSampleBank;
+        property  FMVocBank: TPatchBank read FFMVocBank;
 
     end;
 
@@ -112,7 +120,7 @@ implementation
 
 uses
    	Forms, FrameInsDesignerVoice, FrameInsDesignerSample,
-    FrameInsDesignerDevice, FormInsDesignerMain;
+    FrameInsDesignerDevice, FrameInsDesignerFMVoc, FormInsDesignerMain;
 
 
 { TInsDesignerMainDMod }
@@ -121,6 +129,7 @@ procedure TInsDesignerMainDMod.DataModuleCreate(Sender: TObject);
 	begin
     FVoiceBank:= TPatchBank.Create;
     FSampleBank:= TPatchBank.Create;
+    FFMVocBank:= TPatchBank.Create;
 
 {   There is exactly one device map per file, so it exists from the start
     rather than being created on demand.  The data module is built before
@@ -137,13 +146,14 @@ procedure TInsDesignerMainDMod.DataModuleDestroy(Sender: TObject);
 
     FUnknown.Free;
     FDeviceMap.Free;
+    FFMVocBank.Free;
     FSampleBank.Free;
     FVoiceBank.Free;
 	end;
 
 {	Everything the editor holds, as one record list, in the order both
     file formats want it: the device map first, then the voices, then the
-    samples.
+    samples, then the FM patches.
 
     The order is not cosmetic.  M65D must precede M65B because loadPatches
     in src/rene.s reads records until the FILE runs out rather than until
@@ -164,6 +174,9 @@ procedure TInsDesignerMainDMod.BuildRecords(const AList: TInsRecordList);
     for i:= 0 to FSampleBank.Count - 1 do
         FSampleBank[i].AddRecords(AList);
 
+    for i:= 0 to FFMVocBank.Count - 1 do
+        FFMVocBank[i].AddRecords(AList);
+
 {   Last, and untouched.  Cloned because the list being built owns what goes
     into it and these have to survive being saved more than once. }
     for i:= 0 to FUnknown.Count - 1 do
@@ -183,14 +196,19 @@ procedure TInsDesignerMainDMod.FreeBanks;
     for i:= 0 to FSampleBank.Count - 1 do
         FSampleBank[i].Free;
 
+    for i:= 0 to FFMVocBank.Count - 1 do
+        FFMVocBank[i].Free;
+
     FVoiceBank.Clear;
     FSampleBank.Clear;
+    FFMVocBank.Clear;
     end;
 
 procedure TInsDesignerMainDMod.Rebuild;
 	begin
     InsDesignerMainForm.InitialiseVoiceBank(FVoiceBank);
     InsDesignerMainForm.InitialiseSampleBank(FSampleBank);
+    InsDesignerMainForm.InitialiseFMVocBank(FFMVocBank);
     InsDesignerMainForm.RefreshCaptions;
     InsDesignerMainForm.UpdateTitle;
 	end;
@@ -214,6 +232,10 @@ function TInsDesignerMainDMod.Modified: Boolean;
 
     for i:= 0 to FSampleBank.Count - 1 do
         if  FSampleBank[i].Dirty then
+            Exit;
+
+    for i:= 0 to FFMVocBank.Count - 1 do
+        if  FFMVocBank[i].Dirty then
             Exit;
 
     Result:= False;
@@ -272,7 +294,7 @@ procedure TInsDesignerMainDMod.LoadDevice(const AFileName: string);
             FUnknown.Clear;
 
             ApplyRecords(recs, FDeviceMap, FVoiceBank, FSampleBank,
-                    FUnknown);
+                    FFMVocBank, FUnknown);
 
 {   Freshly read is not changed. }
             FDeviceMap.Dirty:= False;
@@ -327,6 +349,9 @@ procedure TInsDesignerMainDMod.SaveDevice(const AFileName: string);
     for i:= 0 to FSampleBank.Count - 1 do
         FSampleBank[i].Dirty:= False;
 
+    for i:= 0 to FFMVocBank.Count - 1 do
+        FFMVocBank[i].Dirty:= False;
+
     InsDesignerMainForm.RefreshCaptions;
     InsDesignerMainForm.UpdateTitle;
     end;
@@ -360,6 +385,8 @@ procedure TInsDesignerMainDMod.OpenPatch(const APatch: TPatch);
     	Application.CreateForm(TInsDesignerVoiceFrame, FActiveFrame)
     else if APatch is TSamplePatch then
     	Application.CreateForm(TInsDesignerSampleFrame, FActiveFrame)
+    else if APatch is TFMVocPatch then
+    	Application.CreateForm(TInsDesignerFMVocFrame, FActiveFrame)
     else if APatch is TDeviceMap then
     	Application.CreateForm(TInsDesignerDeviceFrame, FActiveFrame)
     else
@@ -413,6 +440,44 @@ procedure TInsDesignerMainDMod.CreateNewSamplePatch;
     InsDesignerMainForm.AddSamplePatch(sp);
     InsDesignerMainForm.SelectPatch(sp);
 	end;
+
+{   A new FM patch.  Thirty two is the ceiling and not a guess -
+    _benitoNotePatch masks the program number with #$1F, so a thirty
+    third patch would be loaded and then indexed as the first.
+
+    The bank is refused rather than silently wrapped, because a patch
+    that overwrites another one is far harder to notice than a patch
+    that was never created. }
+procedure TInsDesignerMainDMod.CreateNewFMVocPatch;
+    var
+    fp: TFMVocPatch;
+
+    begin
+    if  FFMVocBank.Count >= VAL_FMV_NUMPTCH then
+        begin
+        MessageDlg('No room for another FM patch',
+                'The OPL takes ' + IntToStr(VAL_FMV_NUMPTCH)
+                + ' patches, and this device already has them all.',
+                mtInformation, [mbOK], 0);
+
+        Exit;
+        end;
+
+    fp:= TFMVocPatch.Create;
+    fp.Index:= FFMVocBank.Count;
+    fp.Meta:= 'Patch ' + IntToStr(FFMVocBank.Count + 1);
+    fp.Dirty:= True;
+
+    FFMVocBank.Add(fp);
+
+    InsDesignerMainForm.AddFMVocPatch(fp);
+    InsDesignerMainForm.SelectPatch(fp);
+    end;
+
+procedure TInsDesignerMainDMod.ActEditFMVocNewExecute(Sender: TObject);
+    begin
+    CreateNewFMVocPatch;
+    end;
 
 procedure TInsDesignerMainDMod.ActEditVoiceNewExecute(Sender: TObject);
 	begin

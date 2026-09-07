@@ -1119,38 +1119,34 @@ _scottClose:
 		CMP	#SCO_TYP_OPL
 		BEQ	@patch0
 		CMP	#SCO_TYP_SET
-		BEQ	@later0
+		BEQ	@set0
 
 		LDA	#SCO_NAK_TYPE
 		JMP	_scottNAK
 
-@later0:
-;	Reserved.  The record has arrived in full and has been
-;	verified against its own checksum - the ONLY thing missing
-;	is a driver to hand it to.
+;	There is no reserved branch here any more.
 ;
-;	$30 used to be here and is not any more.  It cost exactly
-;	what this comment said it would: one branch target, with
-;	_scottAccept needing no change at all because it was
-;	already generic over the record type.  Nothing in the
-;	protocol, the tool or the file format moved.
+;	$30 went first and cost what its note said it would: one
+;	branch target, with _scottAccept needing no change at all
+;	because it was already generic over the record type.
 ;
-;	$50 stays.  Its contents are designed - see doc/OPL.md - but
-;	nothing reads them yet, and accepting a record the engine
-;	ignores would report READY for a device that is not
-;	configured.
+;	$50 followed it.  Its note said that accepting a record
+;	the engine ignores would report READY for a device that is
+;	not configured, and that a reserved record not counting
+;	towards DEVICE END was the honest answer while nothing read
+;	one.  herbieSetGlob reads one now, so it is no longer
+;	ignored and it counts.
 ;
-;	A reserved record does not count towards DEVICE END, so a
-;	stream carrying one leaves the synth NOT READY.  That is the
-;	honest answer: it cannot play what it was sent.
-		LDA	#SCO_NAK_TYPE
-		JMP	_scottNAK
+;	An unknown type still lands on the NAK above.
 
 @patch0:
 		JMP	_scottAccept
 
 @map0:
 		JMP	_scottMap
+
+@set0:
+		JMP	_scottSet
 
 @quiet0:
 		RTS
@@ -1264,6 +1260,49 @@ _scottMap:
 		BNE	@loop1
 
 		JMP	_scottKept
+
+@size0:
+		LDA	#SCO_NAK_SIZE
+		JMP	_scottNAK
+
+
+;-----------------------------------------------------------
+_scottSet:
+;-----------------------------------------------------------
+;	The $50 chip global record.  Four bytes, one of them used.
+;
+;	Follows _scottMap and not _scottAccept: it is not a patch
+;	and does not go in the bank, so the cursor does not move
+;	and the next record is welcome to the same bytes.
+;
+;	One page only.  A settings record has nothing to continue
+;	into, and taking a second page quietly would let a
+;	malformed stream configure the chip twice.
+
+		LDA	valScoPage
+		BNE	@page0
+
+		LDA	valScoSize + 1
+		BNE	@size0
+		LDA	valScoSize
+		CMP	#VAL_HRB_GLBLEN
+		BNE	@size0
+
+		__REN_MOV_MEM32_MEM32	ptrScoDat, valScoBase
+
+		LDZ	#$00
+		NOP
+		LDA	(ptrScoDat), Z
+
+		SEI
+		JSR	herbieSetGlob
+		CLI
+
+		JMP	_scottKept
+
+@page0:
+		LDA	#SCO_NAK_TYPE
+		JMP	_scottNAK
 
 @size0:
 		LDA	#SCO_NAK_SIZE

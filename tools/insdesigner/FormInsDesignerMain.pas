@@ -10,13 +10,14 @@ uses
     ComCtrls, Menus, ExtCtrls;
 
 const
-{   The three tree roots, built in FormCreate rather than carried in the
+{   The four tree roots, built in FormCreate rather than carried in the
     .lfm's Items.Data blob.  Named because TopLvlItems[1] meaning "the
     sample root" is exactly the kind of positional assumption that put
     sample patches under a voice patch the first time round. }
     IDX_ROOT_VOICES  = 0;
     IDX_ROOT_SAMPLES = 1;
-    IDX_ROOT_DEVICES = 2;
+    IDX_ROOT_FM      = 2;
+    IDX_ROOT_DEVICES = 3;
 
 type
 
@@ -40,6 +41,9 @@ type
 
         procedure InitialiseSampleBank(const ABank: TPatchBank);
         procedure AddSamplePatch(const APatch: TPatch);
+
+        procedure InitialiseFMVocBank(const ABank: TPatchBank);
+        procedure AddFMVocPatch(const APatch: TPatch);
 
         procedure AddDeviceMap(const APatch: TPatch);
 
@@ -96,6 +100,7 @@ procedure TInsDesignerMainForm.FormCreate(Sender: TObject);
 
     TreeView1.Items.Add(nil, 'Voices');
     TreeView1.Items.Add(nil, 'Samples');
+    TreeView1.Items.Add(nil, 'FM');
     TreeView1.Items.Add(nil, 'Devices');
 
     AddDeviceMap(InsDesignerMainDMod.DeviceMap);
@@ -205,6 +210,44 @@ procedure TInsDesignerMainForm.AddSamplePatch(const APatch: TPatch);
 
     TreeView1.Items.TopLvlItems[IDX_ROOT_SAMPLES].Expand(True);
 	end;
+
+procedure TInsDesignerMainForm.InitialiseFMVocBank(
+        const ABank: TPatchBank);
+    var
+    i: Integer;
+
+    begin
+    TreeView1.BeginUpdate;
+    try
+        TreeView1.Items.TopLvlItems[IDX_ROOT_FM].DeleteChildren;
+
+        for i:= 0 to ABank.Count - 1 do
+            AddFMVocPatch(ABank[i]);
+
+        finally
+        TreeView1.EndUpdate;
+        end;
+    end;
+
+{   The voice icon for now.  M3wP has an FM one prepared and it is not
+    in res/ yet; when it arrives this is the one number to change, and
+    2 is deliberately not left looking like a considered choice. }
+procedure TInsDesignerMainForm.AddFMVocPatch(const APatch: TPatch);
+    var
+    tn: TTreeNode;
+    s: string;
+
+    begin
+    s:= PatchCaption(APatch);
+
+    tn:= TreeView1.Items.AddChild(
+            TreeView1.Items.TopLvlItems[IDX_ROOT_FM], s);
+    tn.ImageIndex:= 2;
+    tn.SelectedIndex:= 2;
+    tn.Data:= APatch;
+
+    TreeView1.Items.TopLvlItems[IDX_ROOT_FM].Expand(True);
+    end;
 
 {	Selecting a patch in the tree is what opens it for editing.  The
     root nodes carry no patch, so they simply do nothing. }

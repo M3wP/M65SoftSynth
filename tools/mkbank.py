@@ -561,6 +561,16 @@ def voices_from_args(a):
 DEV_NONE, DEV_SID, DEV_DAC, DEV_OPL = 0x00, 0x10, 0x20, 0x30
 FLG_POLY, FLG_PKEY, FLG_WIDE = 0x80, 0x40, 0x20
 
+# The $50 chip global record's flag byte.  See herbieGlobals.
+#
+# NOWSE reads backwards on purpose: waveform select is normally ON and
+# the flag exists only to turn it off deliberately, so zero - what every
+# bank without this record has - has to mean the ordinary state.
+GLB_NOWSE, GLB_NOTESEL, GLB_AMDEP, GLB_VIBDEP = 0x01, 0x02, 0x04, 0x08
+
+GLOBALS = {'NOWSE': GLB_NOWSE, 'NOTESEL': GLB_NOTESEL,
+           'AMDEP': GLB_AMDEP, 'VIBDEP': GLB_VIBDEP}
+
 
 def default_map():
     """The mapping the synth has when no chunk says otherwise.
@@ -586,12 +596,30 @@ def drum_map(entries):
     return bytes(m)
 
 
-def devmap_chunk(chan, drums=None):
+def globals_record(flags):
+    """The $50 chip global record.  Four bytes, one of them used.
+
+    The other three are reserved for OPL3 and are sent as zero.  They
+    are not optional: the engine takes the record only at exactly four
+    bytes, and Rene's walk over M65D has no length to skip by, so a
+    short one would leave the next record header misaligned.
+    """
+    return rec(0x50, 0, 0, bytes([flags & 0xFF, 0, 0, 0]))
+
+
+def devmap_chunk(chan, drums=None, glob=None):
     body = bytearray()
     for dev, voi in chan:
         body += bytes([dev, voi])
     assert len(body) == 32, len(body)
-    out = rec(0x40, 0, 0, bytes(body))
+    out = b''
+    # Settings first, so the chip is configured before the map that
+    # brings rhythm mode up.  herbieGlobals is a read-modify-write on
+    # the $BD shadow and does not actually care, but a reader of the
+    # file should not have to know that.
+    if glob:
+        out += globals_record(glob)
+    out += rec(0x40, 0, 0, bytes(body))
     if drums is not None:
         out += rec(0x40, 0, 1, drums)
     return chunk(b'M65D', out)
@@ -743,15 +771,44 @@ def drums_from_args(a):
     return drum_map(entries), entries
 
 
+def globals_from_args(a):
+    """The chip global flags named on the command line, as one byte.
+
+    None when nothing was named, which is not the same as zero: zero
+    writes a record saying "all of these are off" and None writes no
+    record at all.  They configure the chip identically - that is the
+    whole point of the default being zero - but only one of them costs
+    a record, and a bank should not carry one it does not need.
+    """
+    if not getattr(a, 'chip', None):
+        return None
+
+    flags = 0
+    for name in a.chip:
+        key = name.strip().upper()
+        if key not in GLOBALS:
+            raise SystemExit('unknown chip setting %r - one of %s'
+                             % (name, ', '.join(sorted(GLOBALS))))
+        flags |= GLOBALS[key]
+
+    return flags
+
+
 def cmd_devmap(a):
     """Write an M65D channel map, keeping the M65B already on the file."""
     chan = map_from_args(a)
     drums, entries = drums_from_args(a)
+    glob = globals_from_args(a)
 
-    dev = devmap_chunk(chan, drums)
+    dev = devmap_chunk(chan, drums, glob)
     sid, dac = bind(chan)
 
     print('M65D chunk: %d bytes' % len(dev))
+
+    if glob is not None:
+        print('  chip globals: $%.2x  %s'
+              % (glob, ', '.join(sorted(k for k, v in GLOBALS.items()
+                                        if glob & v)) or 'all off'))
     report(chan, sid, dac)
 
     free = [v for v, o in enumerate(sid) if o is None]
@@ -846,9 +903,11 @@ TYPE_NAMES = {0x10: 'voice', 0x20: 'sample', 0x30: 'OPL',
 #   printing "Delia will refuse this" against every OPL patch in a
 #   bank Delia takes perfectly well.
 #
-#   $50 stays, correctly.  The chip-global record is designed and not
-#   built, and DEVICE END really will fail its count.
-TYPE_RESERVED = (0x50,)
+#   $50 came off it on 2026-09-07, when herbieSetGlob landed and
+#   _scottSet stopped NAKing one.  The list is empty and is kept for
+#   the next type rather than deleted - the machinery below is the
+#   part that was worth building.
+TYPE_RESERVED = ()
 
 
 def vlq(n):
@@ -1301,6 +1360,10 @@ def main():
     ap.add_argument('--chan', action='append', metavar='CH=DEV[:V][,FLAG]',
                     help='map one channel, repeatable.  '
                          'e.g. 0=SID0:0,POLY  1=SID2:0  9=DAC:1,PKEY')
+    ap.add_argument('--chip', action='append', metavar='SETTING',
+                    help='devmap: a chip global - NOWSE, NOTESEL, '
+                         'AMDEP or VIBDEP.  Repeatable.  Writes a $50 '
+                         'record; omit it entirely and none is written')
     ap.add_argument('--drum', action='append', metavar='NOTE=PATCH',
                     help='one drum map entry, repeatable.  In devmap '
                          'mode, no --drum means no drum map at all; in '

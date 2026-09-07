@@ -9,7 +9,7 @@ inherited InsDesignerDeviceFrame: TInsDesignerDeviceFrame
     Left = 8
     Height = 20
     Top = 8
-    Width = 331
+    Width = 402
     Caption = 'MIDI channel to hardware voice, as the M65D chunk carries it'
     ParentColor = False
   end
@@ -21,12 +21,12 @@ inherited InsDesignerDeviceFrame: TInsDesignerDeviceFrame
     Anchors = [akTop, akLeft, akRight, akBottom]
     AutoFillColumns = True
     ColCount = 7
-    Columns = <
+    Columns = <    
       item
         ReadOnly = True
         Title.Caption = 'Ch'
-        Width = 40
-      end
+        Width = 82
+      end    
       item
         ButtonStyle = cbsPickList
         PickList.Strings = (
@@ -36,10 +36,11 @@ inherited InsDesignerDeviceFrame: TInsDesignerDeviceFrame
           'SID 3'
           'SID 4'
           'DAC'
+          'OPL'
         )
         Title.Caption = 'Device'
-        Width = 80
-      end
+        Width = 82
+      end    
       item
         ButtonStyle = cbsPickList
         PickList.Strings = (
@@ -61,37 +62,46 @@ inherited InsDesignerDeviceFrame: TInsDesignerDeviceFrame
           '16'
         )
         Title.Caption = 'Voice'
-        Width = 60
-      end
+        Width = 82
+      end    
       item
         ButtonStyle = cbsCheckboxColumn
         Title.Caption = 'POLY'
-        Width = 56
-      end
+        Width = 82
+      end    
       item
         ButtonStyle = cbsCheckboxColumn
         Title.Caption = 'WIDE'
-        Width = 56
-      end
+        Width = 82
+      end    
       item
         ButtonStyle = cbsCheckboxColumn
         Title.Caption = 'PKEY'
-        Width = 56
-      end
+        Width = 82
+      end    
       item
         ReadOnly = True
         Title.Caption = 'Voices'
-        Width = 240
+        Width = 81
       end>
     FixedCols = 0
+    Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goEditing, goAlwaysShowEditor, goSmoothScroll, goCellHints]
+    ParentShowHint = False
     RowCount = 17
+    ShowHint = True
     TabOrder = 0
     OnCheckboxToggled = StringGrid1CheckboxToggled
     OnEditingDone = StringGrid1EditingDone
-    Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goEditing, goAlwaysShowEditor, goSmoothScroll, goCellHints]
-    ParentShowHint = False
-    ShowHint = True
     OnGetCellHint = StringGrid1GetCellHint
+    ColWidths = (
+      82
+      82
+      82
+      82
+      82
+      82
+      81
+    )
   end
   object Button1: TButton[2]
     Left = 8
@@ -100,8 +110,8 @@ inherited InsDesignerDeviceFrame: TInsDesignerDeviceFrame
     Width = 130
     Anchors = [akLeft, akBottom]
     Caption = 'Drum Map...'
-    OnClick = Button1Click
     TabOrder = 1
+    OnClick = Button1Click
   end
   object Button2: TButton[3]
     Left = 476
@@ -110,14 +120,24 @@ inherited InsDesignerDeviceFrame: TInsDesignerDeviceFrame
     Width = 130
     Anchors = [akRight, akBottom]
     Caption = 'Reset to default'
-    OnClick = Button2Click
     TabOrder = 2
+    OnClick = Button2Click
+  end
+  object Button3: TButton[4]
+    Left = 146
+    Height = 31
+    Top = 424
+    Width = 150
+    Anchors = [akLeft, akBottom]
+    Caption = 'Chip Settings...'
+    TabOrder = 3
+    OnClick = Button3Click
   end
   object Label2: TLabel[4]
     Left = 152
     Height = 20
     Top = 428
-    Width = 310
+    Width = 451
     Anchors = [akLeft, akBottom]
     Caption = 'A POLY channel spreads from its voice to the end of its own SID chip'
     ParentColor = False

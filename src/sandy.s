@@ -171,6 +171,15 @@ flgSndPrime0:
 ;So sandyStart now raises this and returns, and sandyPoll does
 ;the work on the main loop.  The note begins one poll later,
 ;which is nothing beside a tick that misses its deadline.
+;Which channel the next poll will serve.
+;
+;ONE CHANNEL A PASS, because the poll holds interrupts off and four
+;channels' worth of refill in one window is long enough to make the
+;tick late - measured at 3.3ms against a tick of 4.7ms, which is
+;what put rene's border red without the handler ever slowing down.
+valSndPolC:
+	.byte		$00
+
 flgSndPend0:
 	.res	VAL_SND_NUMCHAN, $00
 
@@ -854,10 +863,17 @@ sandyPoll:
 ;	Refill whatever needs refilling.  Called from the main
 ;	loop beside nigelPoll and scottPoll.
 ;
-;	Every active channel is looked at, whether or not its
-;	alarm has fired.  The play pointer cannot lie and the
-;	alarm might, and four sixteen bit compares is a trivial
-;	price for not depending on it.
+;	ONE channel a pass, taken in turn - see valSndPolC.  It used
+;	to do all four in one go, and that is a long time to hold
+;	interrupts off: measured at 3.3ms against a 4.7ms tick, which
+;	made the tick arrive too late for the handler to finish
+;	before the next one was due.  The handler was never slow; it
+;	never got to run.
+;
+;	The channel served is looked at whether or not its alarm has
+;	fired.  The play pointer cannot lie and the alarm might, and
+;	a pair of sixteen bit compares is a trivial price for not
+;	depending on it.
 ;
 ;	INTERRUPTS OFF across the whole of it, and not for the
 ;	usual reason.
@@ -872,10 +888,19 @@ sandyPoll:
 ;	else's source or length.
 ;
 ;	A refill is one 4K DMA in the normal case, a few hundred
-;	microseconds, well inside a tick.  A sample whose loop is
-;	far shorter than a chunk is the bad case, because the fill
-;	goes round once per loop, and that wants a staging buffer
-;	rather than a longer mask - see the note in _sandyFill.
+;	microseconds, well inside a tick.
+;
+;	This used to warn that a sample whose loop is far shorter
+;	than a chunk was the bad case, and wanted a staging buffer.
+;	It does not any more: _sandyDouble fills a half by copying
+;	what is already in it, so a sixteen byte loop in a 4K chunk
+;	costs about nine DMAs rather than two hundred and fifty six.
+;
+;	The case _sandyDouble does NOT cover is a loop length that
+;	does not divide the chunk: replication needs the half to
+;	begin exactly on a loop boundary, and a loop that does not
+;	divide never comes back to one, so every refill walks the
+;	linear path.  That is where to look if a poll is still long.
 ;
 ;	PHP/PLP rather than SEI/CLI: a caller who already had them
 ;	off gets them back off.
@@ -887,9 +912,21 @@ sandyPoll:
 		PHY
 		PHZ
 
-		LDX	#$00
+		JSR	benitoPollIn
 
-@loop0:
+;	Whose turn it is.  .X serves this pass; the counter moves on
+;	for the next one.
+		LDX	valSndPolC
+
+		INC	valSndPolC
+		LDA	valSndPolC
+		CMP	#VAL_SND_NUMCHAN
+		BNE	@turn0
+
+		LDA	#$00
+		STA	valSndPolC
+
+@turn0:
 ;	A start that the tick asked for and did not do.  This is the
 ;	DMA that used to sit inside the interrupt.
 		LDA	flgSndPend0, X
@@ -909,9 +946,7 @@ sandyPoll:
 		JSR	_sandyChan
 
 @next0:
-		INX
-		CPX	#VAL_SND_NUMCHAN
-		LBNE	@loop0
+		JSR	benitoPollOut
 
 		PLZ
 		PLY

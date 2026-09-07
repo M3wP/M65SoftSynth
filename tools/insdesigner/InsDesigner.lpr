@@ -10,7 +10,8 @@ uses
     Forms, FormInsDesignerMain, DModInsDesignerMain, FormInsDesignerWave,
     FormInsDesignerAbsNote, FormInsDesignerRelNote, FrameInsDesignerPatch,
     FrameInsDesignerSample, InsDesignerTypes, FrameInsDesignerVoice,
-    FrameInsDesignerDevice, FormInsDesignerDrums, FormInsDesignerPulse;
+    FrameInsDesignerDevice, FormInsDesignerDrums, FormInsDesignerPulse,
+    FrameInsDesignerFMVoc, FormInsDesignerChip;
 
 {$R *.res}
 

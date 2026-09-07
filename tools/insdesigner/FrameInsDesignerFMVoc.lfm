@@ -1,0 +1,723 @@
+inherited InsDesignerFMVocFrame: TInsDesignerFMVocFrame
+  Height = 474
+  Width = 614
+  ClientHeight = 474
+  ClientWidth = 614
+  DesignLeft = 989
+  DesignTop = 239
+  object LabelMeta: TLabel[0]
+    Left = 8
+    Height = 20
+    Top = 12
+    Width = 37
+    Caption = 'Meta:'
+    ParentColor = False
+  end
+  object EditMeta: TEdit[1]
+    Left = 88
+    Height = 28
+    Top = 8
+    Width = 200
+    MaxLength = 8
+    OnChange = EditMetaChange
+    TabOrder = 0
+  end
+  object LabelIndex: TLabel[2]
+    Left = 404
+    Height = 20
+    Top = 12
+    Width = 39
+    Caption = 'Index:'
+    ParentColor = False
+  end
+  object SpinIndex: TSpinEdit[3]
+    Left = 474
+    Height = 28
+    Top = 8
+    Width = 86
+    MaxValue = 32
+    MinValue = 1
+    OnChange = SpinIndexChange
+    TabOrder = 1
+    Value = 1
+  end
+  object GroupPatch: TGroupBox[4]
+    Left = 8
+    Height = 134
+    Top = 44
+    Width = 598
+    Caption = 'Patch'
+    ClientHeight = 111
+    ClientWidth = 594
+    TabOrder = 2
+    object LabelRole: TLabel
+      Left = 12
+      Height = 20
+      Top = 4
+      Width = 32
+      Caption = 'Role:'
+      ParentColor = False
+    end
+    object ComboRole: TComboBox
+      Left = 12
+      Height = 28
+      Top = 24
+      Width = 150
+      ItemHeight = 20
+      ItemIndex = 0
+      Items.Strings = (
+        'Melodic'
+        'Bass drum'
+        'Snare'
+        'Tom'
+        'Cymbal'
+        'Hi-hat'
+      )
+      OnChange = ComboRoleChange
+      Style = csDropDownList
+      TabOrder = 0
+      Text = 'Melodic'
+    end
+    object LabelOps: TLabel
+      Left = 12
+      Height = 20
+      Top = 60
+      Width = 170
+      Caption = 'Two operators'
+      ParentColor = False
+    end
+    object LabelRoleHint: TLabel
+      Left = 12
+      Height = 20
+      Top = 82
+      Width = 170
+      Caption = 'modulator into carrier'
+      ParentColor = False
+    end
+    object LabelFixed: TLabel
+      Left = 190
+      Height = 20
+      Top = 4
+      Width = 74
+      Caption = 'Fixed note:'
+      ParentColor = False
+    end
+    object SpinFixed: TSpinEdit
+      Left = 190
+      Height = 28
+      Top = 24
+      Width = 66
+      MaxValue = 127
+      OnChange = SpinFixedChange
+      TabOrder = 1
+    end
+    object LabelFixedTx: TLabel
+      Left = 262
+      Height = 20
+      Top = 28
+      Width = 60
+      Caption = '(the key)'
+      ParentColor = False
+    end
+    object LabelTrans: TLabel
+      Left = 190
+      Height = 20
+      Top = 60
+      Width = 70
+      Caption = 'Transpose:'
+      ParentColor = False
+    end
+    object SpinTrans: TSpinEdit
+      Left = 190
+      Height = 28
+      Top = 80
+      Width = 66
+      MaxValue = 63
+      MinValue = -64
+      OnChange = SpinTransChange
+      TabOrder = 2
+    end
+    object LabelTransTx: TLabel
+      Left = 262
+      Height = 20
+      Top = 84
+      Width = 74
+      Caption = 'semitones'
+      ParentColor = False
+    end
+    object LabelFine: TLabel
+      Left = 340
+      Height = 20
+      Top = 4
+      Width = 30
+      Caption = 'Fine:'
+      ParentColor = False
+    end
+    object SpinFine: TSpinEdit
+      Left = 340
+      Height = 28
+      Top = 24
+      Width = 66
+      MaxValue = 127
+      MinValue = -128
+      OnChange = SpinFineChange
+      TabOrder = 3
+    end
+    object LabelFineTx: TLabel
+      Left = 412
+      Height = 20
+      Top = 28
+      Width = 54
+      Caption = '(0 cents)'
+      ParentColor = False
+    end
+    object LabelFeedback: TLabel
+      Left = 340
+      Height = 20
+      Top = 60
+      Width = 64
+      Caption = 'Feedback:'
+      ParentColor = False
+    end
+    object ComboFeedback: TComboBox
+      Left = 340
+      Height = 28
+      Top = 80
+      Width = 66
+      ItemHeight = 20
+      ItemIndex = 0
+      Items.Strings = (
+        '0'
+        '1'
+        '2'
+        '3'
+        '4'
+        '5'
+        '6'
+        '7'
+      )
+      OnChange = ComboFeedbackChange
+      Style = csDropDownList
+      TabOrder = 4
+      Text = '0'
+    end
+    object LabelConn: TLabel
+      Left = 466
+      Height = 20
+      Top = 4
+      Width = 76
+      Caption = 'Connection:'
+      ParentColor = False
+    end
+    object RadioFM: TRadioButton
+      Left = 466
+      Height = 24
+      Top = 24
+      Width = 124
+      Caption = 'FM (serial)'
+      Checked = True
+      OnChange = RadioConnChange
+      TabOrder = 5
+      TabStop = True
+    end
+    object RadioAdditive: TRadioButton
+      Left = 466
+      Height = 24
+      Top = 50
+      Width = 124
+      Caption = 'Additive'
+      OnChange = RadioConnChange
+      TabOrder = 6
+    end
+    object ButtonInvert: TButton
+      Left = 466
+      Height = 28
+      Top = 78
+      Width = 124
+      Caption = 'Invert'
+      Hint = 'Count the attack, decay, sustain, release and level the'
+        + ' other way round, as most OPL editors show them.  Press it'
+        + ' again to put them back.'
+      OnClick = ButtonInvertClick
+      ParentShowHint = False
+      ShowHint = True
+      TabOrder = 7
+    end
+  end
+  object GroupMod: TGroupBox[5]
+    Left = 8
+    Height = 280
+    Top = 186
+    Width = 295
+    Caption = 'Modulator - operator 1'
+    ClientHeight = 257
+    ClientWidth = 291
+    TabOrder = 3
+    object LabelModMult: TLabel
+      Left = 8
+      Height = 20
+      Top = 6
+      Width = 34
+      Caption = 'Mult:'
+      ParentColor = False
+    end
+    object ComboModMult: TComboBox
+      Left = 48
+      Height = 28
+      Top = 2
+      Width = 90
+      ItemHeight = 20
+      OnChange = ComboMultChange
+      Style = csDropDownList
+      TabOrder = 0
+    end
+    object LabelModWave: TLabel
+      Left = 146
+      Height = 20
+      Top = 6
+      Width = 40
+      Caption = 'Wave:'
+      ParentColor = False
+    end
+    object ComboModWave: TComboBox
+      Left = 192
+      Height = 28
+      Top = 2
+      Width = 88
+      ItemHeight = 20
+      OnChange = ComboWaveChange
+      Style = csDropDownList
+      TabOrder = 1
+    end
+    object LabelModLevel: TLabel
+      Left = 8
+      Height = 20
+      Top = 40
+      Width = 40
+      Caption = 'Level:'
+      ParentColor = False
+    end
+    object SpinModLevel: TSpinEdit
+      Left = 54
+      Height = 28
+      Top = 36
+      Width = 56
+      MaxValue = 63
+      OnChange = SpinLevelChange
+      TabOrder = 2
+    end
+    object LabelModLevelTx: TLabel
+      Left = 118
+      Height = 20
+      Top = 40
+      Width = 100
+      ParentColor = False
+    end
+    object LabelModScale: TLabel
+      Left = 8
+      Height = 20
+      Top = 74
+      Width = 40
+      Caption = 'Scale:'
+      ParentColor = False
+    end
+    object TrackModScale: TTrackBar
+      Left = 52
+      Height = 34
+      Top = 68
+      Width = 130
+      Max = 3
+      OnChange = TrackScaleChange
+      Position = 0
+      TickStyle = tsManual
+      TabOrder = 3
+    end
+    object LabelModScaleTx: TLabel
+      Left = 188
+      Height = 20
+      Top = 74
+      Width = 92
+      ParentColor = False
+    end
+    object LabelModAtk: TLabel
+      Left = 8
+      Height = 20
+      Top = 112
+      Width = 50
+      Caption = 'Attack:'
+      ParentColor = False
+    end
+    object ComboModAtk: TComboBox
+      Left = 66
+      Height = 28
+      Top = 108
+      Width = 52
+      ItemHeight = 20
+      OnChange = ComboAtkChange
+      Style = csDropDownList
+      TabOrder = 4
+    end
+    object LabelModAtkTx: TLabel
+      Left = 126
+      Height = 20
+      Top = 112
+      Width = 100
+      ParentColor = False
+    end
+    object LabelModDcy: TLabel
+      Left = 8
+      Height = 20
+      Top = 144
+      Width = 50
+      Caption = 'Decay:'
+      ParentColor = False
+    end
+    object ComboModDcy: TComboBox
+      Left = 66
+      Height = 28
+      Top = 140
+      Width = 52
+      ItemHeight = 20
+      OnChange = ComboDcyChange
+      Style = csDropDownList
+      TabOrder = 5
+    end
+    object LabelModDcyTx: TLabel
+      Left = 126
+      Height = 20
+      Top = 144
+      Width = 100
+      ParentColor = False
+    end
+    object LabelModSus: TLabel
+      Left = 8
+      Height = 20
+      Top = 176
+      Width = 56
+      Caption = 'Sustain:'
+      ParentColor = False
+    end
+    object ComboModSus: TComboBox
+      Left = 66
+      Height = 28
+      Top = 172
+      Width = 52
+      ItemHeight = 20
+      OnChange = ComboSusChange
+      Style = csDropDownList
+      TabOrder = 6
+    end
+    object LabelModSusTx: TLabel
+      Left = 126
+      Height = 20
+      Top = 176
+      Width = 100
+      ParentColor = False
+    end
+    object LabelModRel: TLabel
+      Left = 8
+      Height = 20
+      Top = 208
+      Width = 56
+      Caption = 'Release:'
+      ParentColor = False
+    end
+    object ComboModRel: TComboBox
+      Left = 66
+      Height = 28
+      Top = 204
+      Width = 52
+      ItemHeight = 20
+      OnChange = ComboRelChange
+      Style = csDropDownList
+      TabOrder = 7
+    end
+    object LabelModRelTx: TLabel
+      Left = 126
+      Height = 20
+      Top = 208
+      Width = 100
+      ParentColor = False
+    end
+    object CheckModSust: TCheckBox
+      Left = 8
+      Height = 22
+      Top = 232
+      Width = 90
+      Caption = 'Sustaining'
+      OnChange = CheckSustChange
+      TabOrder = 8
+    end
+    object CheckModKSR: TCheckBox
+      Left = 102
+      Height = 22
+      Top = 232
+      Width = 52
+      Caption = 'KSR'
+      OnChange = CheckKSRChange
+      TabOrder = 9
+    end
+    object CheckModAM: TCheckBox
+      Left = 158
+      Height = 22
+      Top = 232
+      Width = 50
+      Caption = 'AM'
+      OnChange = CheckAMChange
+      TabOrder = 10
+    end
+    object CheckModVib: TCheckBox
+      Left = 212
+      Height = 22
+      Top = 232
+      Width = 56
+      Caption = 'Vib'
+      OnChange = CheckVibChange
+      TabOrder = 11
+    end
+  end
+  object GroupCar: TGroupBox[6]
+    Left = 311
+    Height = 280
+    Top = 186
+    Width = 295
+    Caption = 'Carrier - operator 2'
+    ClientHeight = 257
+    ClientWidth = 291
+    TabOrder = 4
+    object LabelCarMult: TLabel
+      Left = 8
+      Height = 20
+      Top = 6
+      Width = 34
+      Caption = 'Mult:'
+      ParentColor = False
+    end
+    object ComboCarMult: TComboBox
+      Left = 48
+      Height = 28
+      Top = 2
+      Width = 90
+      ItemHeight = 20
+      OnChange = ComboMultChange
+      Style = csDropDownList
+      Tag = 1
+      TabOrder = 0
+    end
+    object LabelCarWave: TLabel
+      Left = 146
+      Height = 20
+      Top = 6
+      Width = 40
+      Caption = 'Wave:'
+      ParentColor = False
+    end
+    object ComboCarWave: TComboBox
+      Left = 192
+      Height = 28
+      Top = 2
+      Width = 88
+      ItemHeight = 20
+      OnChange = ComboWaveChange
+      Style = csDropDownList
+      Tag = 1
+      TabOrder = 1
+    end
+    object LabelCarLevel: TLabel
+      Left = 8
+      Height = 20
+      Top = 40
+      Width = 40
+      Caption = 'Level:'
+      ParentColor = False
+    end
+    object SpinCarLevel: TSpinEdit
+      Left = 54
+      Height = 28
+      Top = 36
+      Width = 56
+      MaxValue = 63
+      OnChange = SpinLevelChange
+      Tag = 1
+      TabOrder = 2
+    end
+    object LabelCarLevelTx: TLabel
+      Left = 118
+      Height = 20
+      Top = 40
+      Width = 100
+      ParentColor = False
+    end
+    object LabelCarScale: TLabel
+      Left = 8
+      Height = 20
+      Top = 74
+      Width = 40
+      Caption = 'Scale:'
+      ParentColor = False
+    end
+    object TrackCarScale: TTrackBar
+      Left = 52
+      Height = 34
+      Top = 68
+      Width = 130
+      Max = 3
+      OnChange = TrackScaleChange
+      Position = 0
+      TickStyle = tsManual
+      Tag = 1
+      TabOrder = 3
+    end
+    object LabelCarScaleTx: TLabel
+      Left = 188
+      Height = 20
+      Top = 74
+      Width = 92
+      ParentColor = False
+    end
+    object LabelCarAtk: TLabel
+      Left = 8
+      Height = 20
+      Top = 112
+      Width = 50
+      Caption = 'Attack:'
+      ParentColor = False
+    end
+    object ComboCarAtk: TComboBox
+      Left = 66
+      Height = 28
+      Top = 108
+      Width = 52
+      ItemHeight = 20
+      OnChange = ComboAtkChange
+      Style = csDropDownList
+      Tag = 1
+      TabOrder = 4
+    end
+    object LabelCarAtkTx: TLabel
+      Left = 126
+      Height = 20
+      Top = 112
+      Width = 100
+      ParentColor = False
+    end
+    object LabelCarDcy: TLabel
+      Left = 8
+      Height = 20
+      Top = 144
+      Width = 50
+      Caption = 'Decay:'
+      ParentColor = False
+    end
+    object ComboCarDcy: TComboBox
+      Left = 66
+      Height = 28
+      Top = 140
+      Width = 52
+      ItemHeight = 20
+      OnChange = ComboDcyChange
+      Style = csDropDownList
+      Tag = 1
+      TabOrder = 5
+    end
+    object LabelCarDcyTx: TLabel
+      Left = 126
+      Height = 20
+      Top = 144
+      Width = 100
+      ParentColor = False
+    end
+    object LabelCarSus: TLabel
+      Left = 8
+      Height = 20
+      Top = 176
+      Width = 56
+      Caption = 'Sustain:'
+      ParentColor = False
+    end
+    object ComboCarSus: TComboBox
+      Left = 66
+      Height = 28
+      Top = 172
+      Width = 52
+      ItemHeight = 20
+      OnChange = ComboSusChange
+      Style = csDropDownList
+      Tag = 1
+      TabOrder = 6
+    end
+    object LabelCarSusTx: TLabel
+      Left = 126
+      Height = 20
+      Top = 176
+      Width = 100
+      ParentColor = False
+    end
+    object LabelCarRel: TLabel
+      Left = 8
+      Height = 20
+      Top = 208
+      Width = 56
+      Caption = 'Release:'
+      ParentColor = False
+    end
+    object ComboCarRel: TComboBox
+      Left = 66
+      Height = 28
+      Top = 204
+      Width = 52
+      ItemHeight = 20
+      OnChange = ComboRelChange
+      Style = csDropDownList
+      Tag = 1
+      TabOrder = 7
+    end
+    object LabelCarRelTx: TLabel
+      Left = 126
+      Height = 20
+      Top = 208
+      Width = 100
+      ParentColor = False
+    end
+    object CheckCarSust: TCheckBox
+      Left = 8
+      Height = 22
+      Top = 232
+      Width = 90
+      Caption = 'Sustaining'
+      OnChange = CheckSustChange
+      Tag = 1
+      TabOrder = 8
+    end
+    object CheckCarKSR: TCheckBox
+      Left = 102
+      Height = 22
+      Top = 232
+      Width = 52
+      Caption = 'KSR'
+      OnChange = CheckKSRChange
+      Tag = 1
+      TabOrder = 9
+    end
+    object CheckCarAM: TCheckBox
+      Left = 158
+      Height = 22
+      Top = 232
+      Width = 50
+      Caption = 'AM'
+      OnChange = CheckAMChange
+      Tag = 1
+      TabOrder = 10
+    end
+    object CheckCarVib: TCheckBox
+      Left = 212
+      Height = 22
+      Top = 232
+      Width = 56
+      Caption = 'Vib'
+      OnChange = CheckVibChange
+      Tag = 1
+      TabOrder = 11
+    end
+  end
+end
