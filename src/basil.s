@@ -265,4 +265,21 @@ numConvT10H:
 	.byte		>10000
 
 
+;The version, and the ONLY place it appears in either program.
+;Bump it here and nowhere else.
+;
+;It lives in basil because basil is where displayPString is and
+;because both programs include it.  Delia used to carry its own
+;copy and Rene carried none at all - and a second copy is how
+;this number drifts, which it has already done once: Delia and
+;InsDesigner reached 0.01.92B and 0.00.76B by each being bumped
+;whenever its own half moved.
+;
+;LIT_INS_VERSION in InsDesignerTypes.pas is the one copy that
+;cannot be shared, being another language and a separate build.
+;It tracks this by hand.
+strSynVersion:
+	.defPStr	"V0.01.98B BETA"
+
+
 

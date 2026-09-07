@@ -229,6 +229,31 @@ init:
 ;	a non event - the clock moved 3% between two cores here.
 		JSR	quincyAutoCal
 
+;	And say which build this is, top left.  A report that begins
+;	"it went red" could not say what it went red ON: Delia drew
+;	its version and Rene, which is the program a tester actually
+;	holds, drew nothing.
+;
+;	Row 0, columns 0 to 13.  showTimes owns that row from column
+;	50, so nothing has to move.
+;
+;	AFTER quincyAutoCal deliberately - the calibration paints the
+;	whole screen on its way past and would take this with it.
+;	quincyCalibrate and quincyDMABench do the same when a tester
+;	asks for them, and say so; their reports are meant to stand,
+;	and this goes until the next repaint like everything else.
+		LDA	#<ADDR_SCREEN
+		STA	ptrScreen
+		LDA	#>ADDR_SCREEN
+		STA	ptrScreen + 1
+
+		LDA	#<strSynVersion
+		STA	ptrTemp0
+		LDA	#>strSynVersion
+		STA	ptrTemp0 + 1
+
+		JSR	displayPString
+
 		JSR	benitoInit
 		JSR	sandyInit
 

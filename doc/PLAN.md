@@ -571,23 +571,6 @@ None of it is hard - it is `.if` around things that are already separate
 modules. The value is that it makes "use the engine in an application" a
 supported thing rather than a fork.
 
-## Rene cannot name itself
-
-Delia draws `strDelBanner` with `strDelVersion` beside it. Rene draws neither,
-so the program a tester actually holds has no version anywhere on screen and
-no name either. A report that begins "it went red" cannot say which build it
-went red on.
-
-Left as a decision rather than done in passing: a banner costs bytes in the
-program with the most spare (13,594) but also a screen row in the program with
-the most on screen. The cheapest version is the version string alone, tucked
-beside an existing field rather than given a line of its own, and shared with
-`strDelVersion` so there is still exactly one place to bump.
-
-`LIT_INS_VERSION` in `InsDesignerTypes.pas` is the third copy of that number
-and cannot share, being a different language and a separate build. It tracks by
-hand; both are at **0.01.98B**.
-
 ## A mixer section in the device settings
 
 The mixer is the one part of the audio path with no controller and no chunk

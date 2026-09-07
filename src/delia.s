@@ -368,18 +368,6 @@ valDelMath:
 strDelBanner:
 	.defPStr	"DELIA - MEGA65 NETWORK MIDI SYNTHESIZER"
 
-;The version, drawn beside the banner rather than inside it so this is
-;the only place the number appears in this program.  Bump it here and
-;nowhere else.
-;
-;It tracks LIT_INS_VERSION in InsDesignerTypes.pas deliberately - the
-;editor and the synth are two halves of one release and a tester
-;asked "which version" should not have to answer twice.  They had
-;drifted to 0.01.92B and 0.00.76B by each being bumped whenever its
-;own half moved.
-strDelVersion:
-	.defPStr	"V0.01.98B BETA"
-
 strDelLink:
 	.defPStr	"LINK"
 strDelMAC:
@@ -2197,9 +2185,11 @@ _deliaBanner:
 		ADC	#$00
 		STA	numConvHeapPtr + 1
 
-		LDA	#<strDelVersion
+;	strSynVersion lives in basil.s, shared with Rene - see the
+;	comment there for why it is not two constants.
+		LDA	#<strSynVersion
 		STA	ptrTemp0
-		LDA	#>strDelVersion
+		LDA	#>strSynVersion
 		STA	ptrTemp0 + 1
 
 		JSR	_deliaSay
