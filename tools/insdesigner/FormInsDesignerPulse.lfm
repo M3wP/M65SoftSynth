@@ -116,9 +116,10 @@ object InsDesignerPulseForm: TInsDesignerPulseForm
     Top = 174
     Width = 86
     Enabled = False
-    MaxValue = 254
-    MinValue = 0
+    MaxValue = 255
+    MinValue = 1
     TabOrder = 8
+    Value = 1
   end
   object Label4: TLabel
     Left = 256

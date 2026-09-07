@@ -91,7 +91,7 @@ function PulseText(const AEntry: TPulseEntry): string;
             Result:= 'Sweep +' + IntToStr(AEntry.Right);
         end
     else if AEntry.Left = $FF then
-        Result:= 'Jump -> ' + IntToStr(AEntry.Right)
+        Result:= 'Jump -> ' + IntToStr(AEntry.Right + 1)
     else
         Result:= 'Reserved $' + IntToHex(AEntry.Left, 2);
     end;
@@ -102,7 +102,7 @@ procedure TInsDesignerPulseForm.LoadEntry(const AEntry: TPulseEntry);
     begin
     SpinEdit1.Value:= 1;
     SpinEdit2.Value:= 0;
-    SpinEdit3.Value:= 0;
+    SpinEdit3.Value:= 1;
     Edit1.Text:= '800';
 
     if  AEntry.Left = $00 then
@@ -134,7 +134,10 @@ procedure TInsDesignerPulseForm.LoadEntry(const AEntry: TPulseEntry);
     else if AEntry.Left = $FF then
         begin
         RadioButton5.Checked:= True;
-        SpinEdit3.Value:= AEntry.Right;
+
+{       1 based on screen, 0 based in the record - see the wave
+        table's jump, which has the same two edges. }
+        SpinEdit3.Value:= AEntry.Right + 1;
         end
 
     else
@@ -170,7 +173,7 @@ procedure TInsDesignerPulseForm.SaveEntry(var AEntry: TPulseEntry);
     else if RadioButton5.Checked then
         begin
         AEntry.Left:= $FF;
-        AEntry.Right:= SpinEdit3.Value and $FF;
+        AEntry.Right:= (SpinEdit3.Value - 1) and $FF;
         end;
     end;
 

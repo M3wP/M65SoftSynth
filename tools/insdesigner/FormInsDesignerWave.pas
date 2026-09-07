@@ -105,14 +105,17 @@ procedure TInsDesignerWaveForm.LoadEntry(const AEntry: TWaveEntry);
 
     begin
     Edit1.Text:= IntToHex(AEntry.Right, 2);
-    SpinEdit1.Value:= 0;
+    SpinEdit1.Value:= 1;
     ComboBox1.ItemIndex:= 0;
     b:= 0;
 
     if  AEntry.Left = $FF then
         begin
         RadioButton2.Checked:= True;
-        SpinEdit1.Value:= AEntry.Right;
+
+{       Shown 1 based, to match the row numbers in the list.  The
+        stored byte is the engine's index and stays 0 based. }
+        SpinEdit1.Value:= AEntry.Right + 1;
         end
     else if AEntry.Left <= $0F then
         begin
@@ -150,7 +153,7 @@ procedure TInsDesignerWaveForm.SaveEntry(var AEntry: TWaveEntry);
     if  RadioButton2.Checked then
         begin
         AEntry.Left:= $FF;
-        AEntry.Right:= SpinEdit1.Value;
+        AEntry.Right:= SpinEdit1.Value - 1;
         Exit;
         end;
 

@@ -208,8 +208,10 @@ object InsDesignerWaveForm: TInsDesignerWaveForm
     Top = 40
     Width = 94
     Enabled = False
-    MaxValue = 127
+    MaxValue = 128
+    MinValue = 1
     TabOrder = 14
+    Value = 1
   end
   object Label7: TLabel
     Left = 304

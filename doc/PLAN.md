@@ -571,6 +571,51 @@ None of it is hard - it is `.if` around things that are already separate
 modules. The value is that it makes "use the engine in an application" a
 supported thing rather than a fork.
 
+## GoatTracker compatibility, three separate things
+
+Anyone arriving from GoatTracker brings expectations, and three of them are
+unmet. They are different sizes and only one of them is a format change.
+
+### Pitch offsets in the wave table
+
+GoatTracker's wave table carries a pitch column beside the waveform, so an
+instrument can arpeggiate or bend without anything outside the patch. Ours
+carries the control register and a delay and nothing else.
+
+**Probably a new table rather than a wider one.** The wave entry is two bytes
+and both are spoken for, so adding a column means either a third byte per entry
+- which changes every existing patch - or a separate table with its own record
+type, stepping on the same clock. The second is how the pulse table already
+works, and the pulse table is the precedent to follow rather than a coincidence.
+
+Worth deciding early whether the offsets are absolute semitones (an arpeggio) or
+signed deltas (a bend), because that decision is the format.
+
+### The pulse table has no bounce, and no coarse step
+
+Two complaints, one cause. A sweep runs one way and stops, so a PWM that should
+breathe in and out has to be written twice - and because the step is per pulse,
+moving the width across the register takes something like **32 delay entries to
+shift it by 16**. That is not a table anybody wants to author by hand.
+
+`FORTESTERS.md` already documents both as known - "Sweeps do not bounce" and
+the sweep-rate section - which means they have been described rather than fixed.
+A bounce flag on the sweep command, and a coarser step, are both small next to
+the annoyance they remove.
+
+### Importing GoatTracker instruments
+
+M3wP's TODO, and unscoped: it is not clear yet whether a `.sng` can be read for
+its instruments, whether the `.sfx`/`.ins` route carries enough, or whether
+GoatTracker can export a patch at all. **Find out what the file actually holds
+before designing anything** - `sbiimport.py` was easy only because an SBI's
+eleven bytes happen to be our eleven, and there is no reason to expect that
+twice.
+
+The wave-table pitch column above is a prerequisite for any of it being faithful:
+importing an instrument whose arpeggio silently vanishes is worse than not
+importing it.
+
 ## A mixer section in the device settings
 
 The mixer is the one part of the audio path with no controller and no chunk
