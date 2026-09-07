@@ -640,9 +640,67 @@ narrower band. Somewhere to keep that band is the only part with a cost, and the
 three remaining spare bits or one of the 207 free commands are both candidates.
 Decide the range first; the encoding follows it.
 
-The coarse step is separate and simpler: the rate is applied once per pulse and
-is signed 8-bit, so the fix is either a multiplier in those same spare bits or a
-second sweep command that shifts the rate left before applying it.
+#### The proposal
+
+Three additions. Each is tied to one annoyance, each reads as today's behaviour
+when its bits are zero, and zero is what every existing patch holds.
+
+**`$2N` — SWEEP, with the low nibble as flags.** `$20` stays exactly what it is.
+
+| bit | name | effect |
+|---|---|---|
+| 0 | `BOUNCE` | at a bound, **negate the rate** instead of clamping |
+| 1 | `ONCE` | on reaching a bound, set the rate to zero and stop there |
+| 2-3 | — | reserved, must be zero |
+
+`BOUNCE` and `ONCE` together are a bad entry; take `BOUNCE` and ignore `ONCE`.
+`ONCE` is worth its bit because "sweep up to here and hold" currently needs a
+second entry to zero the rate, and that entry has to be timed by hand.
+
+**`$30` — BOUNDS.** The data byte is two nibbles, `$LH`:
+
+    low bound  = L << 8
+    high bound = (H << 8) or $FF
+
+Sixteen positions each, spanning the register, in one entry. It is **voice
+state**, not part of the sweep, so one entry at the top of a table governs every
+sweep below it. Default `L = 0, H = $F` — the whole register, which is the
+saturation the code already does, so a table that never sets bounds is unchanged.
+
+It must be **re-seeded at note on** along with the rest of the pulse state -
+the block in `_benitoNoteOn` that already clears `valBenVPli0`, `valBenVPlc0`,
+`valBenVPsw0` and seeds the width to `$800` - or one note's bounds leak into
+the next note on that voice. `L > H` is a bad table:
+take it as the full range rather than inventing a behaviour for it.
+
+**`$40` — LONG DELAY.** The data byte is 1 to 255 pulses. This is the one that
+answers the thirty-two delays: a staircase of sixteen `SET`s wants about two
+beats between steps, a `$0F` delay caps at fifteen pulses, so today it is two
+delay entries per step. One entry per step instead, and the table reads as the
+staircase it is.
+
+#### What it costs
+
+Two new per-voice bytes for the bounds - 24 bytes of RAM across twelve voices -
+and three small pieces of code: negate-or-zero at the two saturate paths, which
+already exist and already compare against a limit; the limit becoming a variable
+rather than `$000`/`$FFF`; and one more compare in the command dispatch for each
+of the two new commands.
+
+Nothing in the record layout changes, no existing patch reads differently, and
+`$31`-`$3F`, `$41`-`$FE` stay reserved.
+
+#### What is deliberately not in it
+
+**A rate multiplier.** The rate is already a signed byte applied per pulse, so
+±127 crosses the whole register in thirty-two pulses - fast sweeps are not the
+problem and a multiplier would be a bit spent on a complaint nobody made. The
+two reserved flag bits are there if that turns out to be wrong.
+
+**A bounds command that takes a full 12-bit pair.** It would need two data bytes
+and the entry is two bytes total. Sixteen positions is the granularity the SET
+command's own nibble already offers, so it is the granularity the table thinks
+in.
 
 ### Importing GoatTracker instruments
 
