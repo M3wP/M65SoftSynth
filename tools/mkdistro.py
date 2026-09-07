@@ -93,6 +93,9 @@ MAKE_TOOLS = [
     ('mkdemo2.py',   'the FM demonstration, and the cymbal audition'),
     ('mkbalance.py', 'one note on each device, to judge levels by ear'),
     ('mkmidi.py',    "the SID side's worked examples"),
+    ('mkpancheck.py', 'the DAC wiring, all four voices, one at a time'),
+    ('mkwobble.py',  'the mod wheel on a drum channel, with its controls'),
+    ('mksbi.py',     'SBI instruments to try Import SBI with'),
     ('deliasend.py', 'a SysEx bank to Delia, over the network'),
 ]
 
@@ -223,6 +226,9 @@ def tools_readme():
             '# one note on the SID, the sampler and the FM chip in turn',
             'python tools/mkbalance.py --out balance.mma',
             '',
+            '# three SBI instruments, to try the FM page\'s Import with',
+            'python tools/mksbi.py',
+            '',
             '# that same bank, as SysEx, into a running Delia',
             'python tools/mkbank.py sysex --mma demo2.mma --syx demo2.syx',
             'python tools/deliasend.py --name DELIA-XXXX demo2.syx',
@@ -232,6 +238,18 @@ def tools_readme():
             'one register per line with what each field does, so they can',
             'be pushed around without decoding a hex constant first. That',
             'is the intended way in.',
+            '',
+            '`mkpancheck` and `mkwobble` build two of the fixtures in the',
+            'tests zip. They are here because each asks about a specific',
+            'voice, channel or device, and changing which one is a matter',
+            'of editing a constant at the top.',
+            '',
+            '`mksbi` writes three AdLib instruments - one plain, one that',
+            'trips every warning the importer has, one percussion - so the',
+            'FM page\'s **Import SBI...** can be tried without going',
+            'looking for a collection. Note that nothing imported ships:',
+            'this project distributes no patch it did not build, which is',
+            'why the generator is here and no `.sbi` file is.',
             '']
 
     return '\n'.join(out)
