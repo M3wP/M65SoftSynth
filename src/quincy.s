@@ -377,6 +377,11 @@ quincyCalibrate:
 
 		SEI
 
+;	Thirty five seconds with the screen taken.  Nothing has to put
+;	this back: reaching the main loop again is what clears it.
+		LDA	#VAL_SYN_ST_TEST
+		STA	valSynStat
+
 ;	The player's own IRQ source, off while its timer is borrowed
 		LDA	#%01111111
 		STA	$DC0D
@@ -483,6 +488,305 @@ quincyCalibrate:
 		CLI
 
 		RTS
+
+
+	.if	DEF_SYN_DMABENCH
+	.assert	DEF_SYN_TIMES, error, "DEF_SYN_DMABENCH needs DEF_SYN_TIMES - the bench reads CIA#2 through _benitoTimeRd"
+
+;How many jobs each figure is averaged over.  A power of two,
+;because the divide at the end of _quincyDMATime is a shift - and
+;the assert is what keeps the two agreeing.
+VAL_QNC_DMAREPS		=	8
+VAL_QNC_DMASHFT		=	3
+	.assert	(1 << VAL_QNC_DMASHFT) = VAL_QNC_DMAREPS, error, "VAL_QNC_DMASHFT does not divide by VAL_QNC_DMAREPS"
+
+;Where the bench reads its CHIP case from: ring 2, so a job of up
+;to a whole ring cannot overlap ring 0 underneath it.
+VAL_QNC_DMACHIP		=	VAL_SND_CHNKBAS + (2 * VAL_SND_RING)
+
+	.macro	__QNC_DMA_SET	src, size, step
+		LDA	#<(size)
+		STA	valSndTake
+		LDA	#>(size)
+		STA	valSndTake + 1
+
+		LDA	#<(step)
+		STA	valQncDMAStp
+		LDA	#>(step)
+		STA	valQncDMAStp + 1
+		LDA	#(((step) >> 16) & $FF)
+		STA	valQncDMAStp + 2
+		LDA	#(((step) >> 24) & $FF)
+		STA	valQncDMAStp + 3
+
+		LDA	#<(src)
+		STA	ptrSndSrc
+		LDA	#>(src)
+		STA	ptrSndSrc + 1
+		LDA	#(((src) >> 16) & $FF)
+		STA	ptrSndSrc + 2
+		LDA	#(((src) >> 24) & $FF)
+		STA	ptrSndSrc + 3
+	.endmacro
+
+	.macro	__QNC_DMA_ROW	str, row
+		LDA	#<str
+		STA	ptrTemp0
+		LDA	#>str
+		STA	ptrTemp0 + 1
+
+		LDX	#row
+		JSR	_quincyRow
+	.endmacro
+
+
+;-----------------------------------------------------------
+quincyDMABench:
+;-----------------------------------------------------------
+;	What one DMA job costs, at the sizes sandy uses.
+;
+;	sandyPoll holds interrupts off across a refill and its worst
+;	pass measured 1771 CIA counts against a 4726 count tick.  An
+;	F018 job takes the bus and STOPS THE CPU while it runs, so
+;	that time is held whether or not the I flag is set - which
+;	makes the size of a job, and not the SEI around it, the only
+;	lever there is.
+;
+;	Four sizes on one source separate the fixed setup from the
+;	per byte cost, and three more rows say which part is slow:
+;
+;	  ATTIC SEQ   the streaming case - $08000000, where samples
+;	              live, each rep carrying on from the last
+;	  ATTIC COLD  the same size with every rep 64K further on.
+;	              THE WORKING FIGURE: the poll serves one channel
+;	              a pass, so consecutive jobs land in four
+;	              different samples and no job has a run in front
+;	              of it
+;	  CHIP        the same job out of bank 1, to price attic
+;	  FILL        no source fetch at all, so the write side alone
+;
+;	It runs _sandyCopyFrom and _sandyPad, the production paths,
+;	rather than a list of its own.  A bench that measures
+;	something the player does not do is worse than no bench, and
+;	the setup cost is part of what is being asked.
+;
+;	It fills ring 0 with rubbish and reads the chip case out of
+;	ring 2, so it MUST NOT run while a channel is sounding.  The
+;	caller enforces that, exactly as it does for the clock test.
+;	Nothing has to clean up afterwards: a channel that starts is
+;	filled from its sample before it is enabled.
+
+		SEI
+
+		LDA	#VAL_SYN_ST_TEST
+		STA	valSynStat
+
+;	Eight lines of report do not fit beside the player's own
+;	display, so the test takes the screen and leaves the report
+;	standing until something sets flgRenDirty.
+		JSR	initScreen
+
+		LDA	#<(ADDR_SCREEN)
+		STA	ptrScreen
+		LDA	#>(ADDR_SCREEN)
+		STA	ptrScreen + 1
+
+		LDA	#<strQncDMAB
+		STA	ptrTemp0
+		LDA	#>strQncDMAB
+		STA	ptrTemp0 + 1
+
+		JSR	displayPString
+
+		LDA	#<(ADDR_SCREEN + 80)
+		STA	ptrScreen
+		LDA	#>(ADDR_SCREEN + 80)
+		STA	ptrScreen + 1
+
+		LDA	#<strQncDMAC
+		STA	ptrTemp0
+		LDA	#>strQncDMAC
+		STA	ptrTemp0 + 1
+
+		JSR	displayPString
+
+;	Every job writes to ring 0, which is set once and left.
+		LDA	valSndRingAdr0
+		STA	ptrSndDst
+		LDA	valSndRingAdr0 + 1
+		STA	ptrSndDst + 1
+		LDA	valSndRingAdr0 + 2
+		STA	ptrSndDst + 2
+		LDA	valSndRingAdr0 + 3
+		STA	ptrSndDst + 3
+
+		LDA	#$00
+		STA	flgQncDMAFil
+
+;	Attic, four sizes, SEQUENTIALLY - each rep picks up where the
+;	last one ended, which is what a streaming refill does as it
+;	works through a sample.  256 and 4096 are what split the fixed
+;	setup from the per byte cost; 1024 and 2048 say whether the
+;	line between them is actually straight.
+		__QNC_DMA_SET	VAL_REN_PBNKSTRT, $0100, $0100
+		JSR	_quincyDMATime
+		__QNC_DMA_ROW	strQncDMA1, $02
+
+		__QNC_DMA_SET	VAL_REN_PBNKSTRT, $0400, $0400
+		JSR	_quincyDMATime
+		__QNC_DMA_ROW	strQncDMA2, $03
+
+		__QNC_DMA_SET	VAL_REN_PBNKSTRT, $0800, $0800
+		JSR	_quincyDMATime
+		__QNC_DMA_ROW	strQncDMA3, $04
+
+		__QNC_DMA_SET	VAL_REN_PBNKSTRT, $1000, $1000
+		JSR	_quincyDMATime
+		__QNC_DMA_ROW	strQncDMA4, $05
+
+;	The same 4096 COLD - every rep 64K further on, so no rep has a
+;	run in front of it.  This is the note on case: _sandyBegin
+;	fills half 0 from a sample the streamer has not been reading,
+;	and a loop rewind jumps back the same way.
+;
+;	This against the row above IS the sequential optimisation.
+;
+;	COLD is the one to read.  sandyPoll serves ONE CHANNEL A
+;	PASS, so consecutive jobs read four different places in four
+;	different samples - the run is broken BETWEEN jobs even when
+;	every channel is streaming forward.  SEQ is the optimistic
+;	bound and not the working figure.
+		__QNC_DMA_SET	VAL_REN_PBNKSTRT, $1000, $10000
+		JSR	_quincyDMATime
+		__QNC_DMA_ROW	strQncDMA5, $06
+
+;	And 4096 out of chip RAM, sequentially.  This against the
+;	sequential attic row is the price of attic itself.
+;
+;	It walks $14000 upwards - ring 2 and above - which stays clear
+;	of ring 0 underneath it and of the colour RAM mirror at
+;	$1F800, and it only ever reads.
+		__QNC_DMA_SET	VAL_QNC_DMACHIP, $1000, $1000
+		JSR	_quincyDMATime
+		__QNC_DMA_ROW	strQncDMA6, $07
+
+;	And a fill, which fetches no source at all - so what is left
+;	is the write side and the setup.
+		LDA	#$01
+		STA	flgQncDMAFil
+
+		__QNC_DMA_SET	VAL_REN_PBNKSTRT, $1000, $0000
+		JSR	_quincyDMATime
+		__QNC_DMA_ROW	strQncDMA7, $08
+
+		LDA	#$00
+		STA	flgQncDMAFil
+
+		CLI
+
+		RTS
+
+
+;-----------------------------------------------------------
+_quincyDMATime:
+;-----------------------------------------------------------
+;	Time VAL_QNC_DMAREPS jobs of whatever is already set up in
+;	ptrSndSrc, ptrSndDst and valSndTake, average into
+;	valQncTmp32.  flgQncDMAFil picks the fill path instead.
+;
+;	CIA#2, through _benitoTimeRd, which is the SAME clock the
+;	poll's own worst case is measured on - so a figure here and
+;	valBenTPolW can be compared directly rather than scaled.  It
+;	counts DOWN, so the elapsed is start minus end.
+;
+;	Repeated and averaged because a single 256 byte job is small
+;	enough for one raster steal to show in it, and because the
+;	first thing to ask of a measurement is whether it repeats.
+
+		PHX
+
+		JSR	_benitoTimeRd
+
+		__REN_MOV_MEM32_MEM32	valQncDMA0, valBenTNow
+
+		LDX	#VAL_QNC_DMAREPS
+
+@loop0:
+		PHX
+
+		LDA	flgQncDMAFil
+		BEQ	@copy0
+
+;	_sandyPad takes its length from valSndWant, not valSndTake.
+		LDA	valSndTake
+		STA	valSndWant
+		LDA	valSndTake + 1
+		STA	valSndWant + 1
+
+		LDA	#$00
+		JSR	_sandyPad
+
+		BRA	@next0
+
+@copy0:
+		JSR	_sandyCopyFrom
+
+@next0:
+;	On to where the next rep reads.  For a copy this is what makes
+;	the run sequential or cold; for a fill it does nothing, since
+;	the fill takes no source.
+		CLC
+		LDA	ptrSndSrc
+		ADC	valQncDMAStp
+		STA	ptrSndSrc
+		LDA	ptrSndSrc + 1
+		ADC	valQncDMAStp + 1
+		STA	ptrSndSrc + 1
+		LDA	ptrSndSrc + 2
+		ADC	valQncDMAStp + 2
+		STA	ptrSndSrc + 2
+		LDA	ptrSndSrc + 3
+		ADC	valQncDMAStp + 3
+		STA	ptrSndSrc + 3
+
+		PLX
+		DEX
+		BNE	@loop0
+
+		JSR	_benitoTimeRd
+
+		SEC
+		LDA	valQncDMA0
+		SBC	valBenTNow
+		STA	valQncTmp32
+		LDA	valQncDMA0 + 1
+		SBC	valBenTNow + 1
+		STA	valQncTmp32 + 1
+		LDA	valQncDMA0 + 2
+		SBC	valBenTNow + 2
+		STA	valQncTmp32 + 2
+		LDA	valQncDMA0 + 3
+		SBC	valBenTNow + 3
+		STA	valQncTmp32 + 3
+
+;	Down to one job.  A shift, which is why the count is a power
+;	of two and why there is an assert above saying so.
+		LDX	#VAL_QNC_DMASHFT
+
+@div0:
+		LSR	valQncTmp32 + 3
+		ROR	valQncTmp32 + 2
+		ROR	valQncTmp32 + 1
+		ROR	valQncTmp32
+
+		DEX
+		BNE	@div0
+
+		PLX
+
+		RTS
+
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -1758,6 +2062,36 @@ strQncPAL:
 strQncNTSC:
 	.defPStr	"CLOCK TEST - NTSC. REPORT ALL EIGHT NUMBERS.         "
 
+	.if	DEF_SYN_DMABENCH
+strQncDMAB:
+	.defPStr	"DMA BENCH - CIA COUNTS FOR ONE JOB, AVERAGED OVER EIGHT."
+
+strQncDMAC:
+	.defPStr	"SEQ WALKS FORWARD; COLD JUMPS 64K A JOB.  ATTIC IS $08000000."
+
+strQncDMA1:
+	.defPStr	"  ATTIC 256 SEQ"
+
+strQncDMA2:
+	.defPStr	"  ATTIC 1024 SEQ"
+
+strQncDMA3:
+	.defPStr	"  ATTIC 2048 SEQ"
+
+strQncDMA4:
+	.defPStr	"  ATTIC 4096 SEQ"
+
+strQncDMA5:
+	.defPStr	"  ATTIC 4096 COLD"
+
+strQncDMA6:
+	.defPStr	"  CHIP 4096 SEQ"
+
+strQncDMA7:
+	.defPStr	"  FILL 4096"
+
+	.endif
+
 strQncFrm1:
 	.defPStr	"  CIA TICKS/FRAME 1"
 
@@ -1860,6 +2194,21 @@ valQncDefCN:
 
 valQncFps:
 	.dword		$00000000
+
+	.if	DEF_SYN_DMABENCH
+;The DMA bench's start reading, and which path it is timing.
+valQncDMA0:
+	.dword		$00000000
+;What the source advances by between one timed job and the next.
+;
+;It is not a detail.  Attic RAM reads faster in sequence than it
+;does cold, so a bench that repeats one job at one address measures
+;an access pattern the player never makes.
+valQncDMAStp:
+	.dword		$00000000
+flgQncDMAFil:
+	.byte		$00
+	.endif
 
 valQncTmp32:
 	.dword		$00000000

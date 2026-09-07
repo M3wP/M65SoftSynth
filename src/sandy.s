@@ -64,10 +64,14 @@ VAL_SND_NUMCHAN		=	4
 ;strictly worse in the gap between paying the cost and
 ;collecting the benefit.
 ;
-;Bank 1 costs the bank nothing.  The rings need $8000 and the
-;C65 colour RAM mirror sits at $1F800, the TOP 2K of the bank,
-;so $10000 to $17FFF is clear with 32K to spare below it - and
-;no colour RAM has to move to make room.
+;Bank 1 costs the bank nothing.  The C65 colour RAM mirror sits
+;at $1F800, the TOP 2K of the bank, and everything below it is
+;clear - so the rings sit at the bottom with room to spare.
+;
+;They need $2000 at the current chunk, not the $8000 they were
+;sized at when a chunk was $1000.  See SIZ_SND_CHUNK in austin:
+;a big DMA out of attic buys nothing, so the chunk shrank and
+;took three quarters of this with it.
 ;
 ;All four rings are inside one 64K bank ON PURPOSE.  A
 ;channel's start and end must share one because the end
@@ -136,10 +140,14 @@ flgSndActv0:
 valSndHalf0:
 	.res	VAL_SND_NUMCHAN, $00
 
-;Set by the alarm interrupt to say "look at me".  Advisory
-;only: sandyPoll looks at every active channel regardless, and
-;this exists so it can stop doing that later if the packet
-;rate ever makes the poll worth shortening.
+;Set by the alarm interrupt to say "look at me".
+;
+;NOT advisory, whatever this used to say.  _sandyChan gates on
+;it and returns immediately when it is clear, and reads no
+;hardware at all - so if the alarm does not fire, the refill
+;does not happen.  The poll used to read the play pointer and
+;believe that instead, which is what made the flag advisory,
+;and it does not any more.
 flgSndNeed0:
 	.res	VAL_SND_NUMCHAN, $00
 
@@ -148,25 +156,24 @@ flgSndNeed0:
 ;sandyStart used to prime BOTH halves before enabling, and it
 ;runs inside the interrupt - benitoEvent is called from
 ;deliaIRQ - so every sample note on did two chunks of DMA with
-;the millisecond tick held off.  At roughly 260us a chunk that
-;is half a tick, per note.
+;the tick held off.
 ;
 ;Now it primes half 0 and leaves this set, and the first pass
 ;of sandyPoll fills half 1 out on the main loop where it
-;belongs.  There is no race worth the name: at 22kHz a chunk
-;lasts 186ms and the poll runs thousands of times in that
-;window before the player could reach half 1.
+;belongs.  There is no race worth the name: a chunk lasts 46ms
+;at 22kHz and 23ms at 44.1kHz, and the poll runs thousands of
+;times in that window before the player could reach half 1.
 flgSndPrime0:
 	.res	VAL_SND_NUMCHAN, $00
 
 ;A start that has been ASKED FOR but not yet done.
 ;
-;Priming half 0 is 260us of DMA and it used to happen inside
-;sandyStart, which benito calls from the tick.  One hit of a
-;sample too big for the ring therefore cost the tick a quarter
-;of a millisecond, and a hi-hat pattern does that several times
-;a bar - which is what was making Rene's player run late on a
-;dense arrangement.
+;Priming half 0 is a chunk of attic DMA - 435 CIA counts,
+;measured, see quincyDMABench - and it used to happen inside
+;sandyStart, which benito calls from the tick.  It was four
+;times that when a chunk was $1000, and a hi-hat pattern pays
+;it several times a bar, which is what was making Rene's player
+;run late on a dense arrangement.
 ;
 ;So sandyStart now raises this and returns, and sandyPoll does
 ;the work on the main loop.  The note begins one poll later,
@@ -324,21 +331,26 @@ valSndTmp1:
 
 ;Replication state, live only inside one _sandyFill.
 ;
-;A short loop used to be copied into the ring one loop length
-;at a time - a sixteen byte loop filling a 4K chunk meant 256
-;separate DMA jobs, where the transfers are nothing and the
-;setup is everything.
+;A short loop used to be copied into the ring one loop length at
+;a time - a sixteen byte loop filling the chunk meant one DMA job
+;per iteration, where the transfers are nothing and the setup is
+;everything.
 ;
-;Instead the loop is written once and then the ring is copied
-;onto ITSELF, doubling: 16, 32, 64 and so on to 4096.  Eight
-;jobs instead of 256, and it gets better as the loop gets
+;Instead the loop is written once and then the ring is copied onto
+;ITSELF, doubling: 16, 32, 64 and so on to a chunk.  Seven jobs
+;instead of sixty four, and it gets better as the loop gets
 ;shorter rather than worse.
 ;
-;It is only valid when the half BEGINS on a loop boundary,
-;because only then is everything in it whole iterations - so
-;flgSndPure is 0 for not eligible, 1 for eligible and 2 once
-;doubling has actually happened and the phase needs fixing up
-;at the end.
+;What it needs is a BASE sitting on a loop boundary, and that is
+;not the same as the half beginning on one - which is what this
+;used to say, and what made it miss a loop that does not divide
+;the chunk and a sample with a lead-in.  The base is recorded at
+;the first rewind instead, where a boundary has just been crossed
+;by construction.  See @rewind0.
+;
+;flgSndPure is 0 before that rewind, 1 once the base is recorded,
+;and 2 once doubling has actually happened and the phase needs
+;fixing up at the end.
 flgSndPure:
 	.byte	$00
 valSndRepB32:
@@ -559,14 +571,14 @@ _sandyBegin:
 		RTS
 
 @stream0:
-;	Fill half 0 only.  This runs in the interrupt, and a chunk
-;	is about 260us of DMA - doing both here held the tick off
-;	for half a millisecond on every sample note on.
+;	Fill half 0 only.  A chunk is 435 CIA counts of DMA out of
+;	attic - measured, see quincyDMABench - and doing both here
+;	held the tick off for twice that on every sample note on.
 ;
 ;	Half 1 is left to the first pass of sandyPoll, out on the
-;	main loop.  The player needs a whole chunk - 186ms at
-;	22kHz - to reach it, and the poll runs thousands of times
-;	in that window.
+;	main loop.  The player needs a whole chunk - 46ms at 22kHz,
+;	23ms at 44.1kHz - to reach it, and the poll runs thousands
+;	of times in that window.
 		LDA	#$00
 		JSR	_sandyFill
 
@@ -870,10 +882,12 @@ sandyPoll:
 ;	before the next one was due.  The handler was never slow; it
 ;	never got to run.
 ;
-;	The channel served is looked at whether or not its alarm has
-;	fired.  The play pointer cannot lie and the alarm might, and
-;	a pair of sixteen bit compares is a trivial price for not
-;	depending on it.
+;	The channel served is looked at only if its alarm has fired.
+;	This used to say the opposite - that the play pointer was
+;	read because it cannot lie and the alarm might - and that
+;	stopped being true when the pointer read came out: _sandyChan
+;	gates on flgSndNeed0 and touches no hardware, so the alarm is
+;	load bearing and its rate is a real cost, not an optimisation.
 ;
 ;	INTERRUPTS OFF across the whole of it, and not for the
 ;	usual reason.
@@ -887,8 +901,14 @@ sandyPoll:
 ;	the request under this one, which then fired with somebody
 ;	else's source or length.
 ;
-;	A refill is one 4K DMA in the normal case, a few hundred
-;	microseconds, well inside a tick.
+;	A refill is ONE DMA in the normal case, and its cost is the
+;	chunk size and nothing else: 435 CIA counts at $400, against
+;	a tick of 4726 - measured by quincyDMABench, not estimated.
+;
+;	That DMA stops the CPU while it runs, so it holds the tick
+;	off whatever the I flag says.  The SEI above is for the
+;	shared state, not for the transfer, and shrinking the chunk
+;	is the only thing that shortens the window.
 ;
 ;	This used to warn that a sample whose loop is far shorter
 ;	than a chunk was the bad case, and wanted a staging buffer.
@@ -896,11 +916,11 @@ sandyPoll:
 ;	what is already in it, so a sixteen byte loop in a 4K chunk
 ;	costs about nine DMAs rather than two hundred and fifty six.
 ;
-;	The case _sandyDouble does NOT cover is a loop length that
-;	does not divide the chunk: replication needs the half to
-;	begin exactly on a loop boundary, and a loop that does not
-;	divide never comes back to one, so every refill walks the
-;	linear path.  That is where to look if a poll is still long.
+;	That used to exclude a loop length which does not divide the
+;	chunk, and a sample with a lead-in before its loop point.
+;	It does not any more: the replication base is taken at the
+;	first rewind rather than at the top of the half, so every
+;	looping sample replicates whatever its phase.
 ;
 ;	PHP/PLP rather than SEI/CLI: a caller who already had them
 ;	off gets them back off.
@@ -1079,49 +1099,11 @@ _sandyFill:
 		LDA	#>SIZ_SND_CHUNK
 		STA	valSndWant + 1
 
-;	Can this half be filled by replication?  Only if it starts
-;	exactly on a loop boundary - source sitting at the loop
-;	point with a whole loop left - because only then is
-;	everything written into it whole iterations of one pattern.
+;	Not replicating yet.  Whether we can is not decided here any
+;	more - see @rewind0, which is where the answer becomes true.
 		LDA	#$00
 		STA	flgSndPure
 
-		LDA	flgSndLoop0, X
-		BEQ	@pure0
-
-		TXA
-		ASL
-		ASL
-		TAY
-
-		LDZ	#$00
-
-@same0:
-		LDA	valSndSrc0, Y
-		CMP	valSndLpSrc0, Y
-		BNE	@pure0
-		LDA	valSndRem0, Y
-		CMP	valSndLpLen0, Y
-		BNE	@pure0
-
-		INY
-		INZ
-		CPZ	#$04
-		BNE	@same0
-
-		LDA	#$01
-		STA	flgSndPure
-
-		LDA	ptrSndDst
-		STA	valSndRepB32
-		LDA	ptrSndDst + 1
-		STA	valSndRepB32 + 1
-		LDA	ptrSndDst + 2
-		STA	valSndRepB32 + 2
-		LDA	ptrSndDst + 3
-		STA	valSndRepB32 + 3
-
-@pure0:
 
 @loop0:
 ;	Nothing left to want - the half is full and we are done.
@@ -1166,10 +1148,14 @@ _sandyFill:
 		ORA	valSndLpLen0 + 3, Y
 		BEQ	@silence0
 
-;	Everything already in this half is whole iterations of the
-;	loop, so the rest of it can be copied from what is there
-;	rather than fetched from the source again - and each pass
-;	doubles what there is to copy.
+;	Everything written since the replication base is whole
+;	iterations of the loop, so the rest of the half can be
+;	copied from what is there rather than fetched from the
+;	source again - and each pass doubles what there is to copy.
+;
+;	Since the BASE, not since the top of the half.  Whatever was
+;	written before the first rewind is the tail of a run and is
+;	not part of the pattern.
 		LDA	flgSndPure
 		BEQ	@rewind0
 
@@ -1179,6 +1165,37 @@ _sandyFill:
 
 @rewind0:
 		JSR	_sandyRewind
+
+;	The write cursor is now on a loop boundary.  Not because the
+;	half began on one - it usually did not - but because we have
+;	just exhausted a run and gone back to lpsrc, so everything
+;	written from HERE is whole iterations of one pattern.  That
+;	is the only property _sandyDouble ever needed, and this is
+;	the moment it becomes true.
+;
+;	This used to be decided up front, by testing whether the
+;	half started with src at lpsrc and a whole loop left.  That
+;	asked about the HALF when the question is about the BASE, and
+;	it failed two cases it did not have to: a loop length that
+;	does not divide the chunk never passes again after the first
+;	half, because the source lands at chunk MOD length and stays
+;	off the boundary for the life of the note; and a sample with
+;	a lead-in never passes at all, because rem is seeded with
+;	lstrt + llen rather than llen.
+;
+;	Only ever reached once per fill: @empty0 takes the doubling
+;	path as soon as flgSndPure is non zero.
+		LDA	#$01
+		STA	flgSndPure
+
+		LDA	ptrSndDst
+		STA	valSndRepB32
+		LDA	ptrSndDst + 1
+		STA	valSndRepB32 + 1
+		LDA	ptrSndDst + 2
+		STA	valSndRepB32 + 2
+		LDA	ptrSndDst + 3
+		STA	valSndRepB32 + 3
 
 		BRA	@loop0
 
@@ -1211,9 +1228,9 @@ _sandyFill:
 
 @out0:
 ;	Replication leaves the source where it started, so the
-;	stream position has to be worked out rather than tracked -
-;	the half is SIZ_SND_CHUNK bytes and it began on a loop
-;	boundary, so the phase is simply that modulo the loop.
+;	stream position has to be worked out rather than tracked.
+;	It is measured from the replication base, which is the
+;	only loop boundary this fill is known to have crossed.
 		LDA	flgSndPure
 		CMP	#$02
 		BNE	@done0
@@ -1306,20 +1323,33 @@ _sandyPhase:
 ;	Where the stream stands after a half filled by
 ;	replication.
 ;
-;	The half is SIZ_SND_CHUNK bytes and began on a loop
-;	boundary, so the phase is SIZ_SND_CHUNK modulo the loop
-;	length.  By subtraction rather than the math unit: it runs
-;	chunk/loop times, which is the count doubling just saved,
-;	but at a dozen cycles a turn instead of a DMA setup.
+;	Everything written from the replication base is periodic
+;	with the loop length, so the phase is however much was
+;	written from that base, modulo the loop.
+;
+;	MEASURED, not assumed.  It used to take SIZ_SND_CHUNK as
+;	the distance, which was only right while the base was
+;	forced to the top of the half - the base moves now, so the
+;	distance is read from the pointers.  Sixteen bits of it is
+;	enough for the same reason _sandyDouble needs no more: both
+;	are inside one ring and the true difference is at most a
+;	chunk.
+;
+;	By subtraction rather than the math unit: it runs written /
+;	loop times, which is the count doubling just saved, but at a
+;	dozen cycles a turn instead of a DMA setup.
 
 		TXA
 		ASL
 		ASL
 		TAY
 
-		LDA	#<SIZ_SND_CHUNK
+		SEC
+		LDA	ptrSndDst
+		SBC	valSndRepB32
 		STA	valSndTmp0
-		LDA	#>SIZ_SND_CHUNK
+		LDA	ptrSndDst + 1
+		SBC	valSndRepB32 + 1
 		STA	valSndTmp0 + 1
 
 @mod0:

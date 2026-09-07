@@ -53,10 +53,47 @@ ptrRenSong32		=	$98
 ;before use.
 ptrSynOPL32			=	$A4
 
-;Exported so it lands in the linker's label file as well.  The
-;address is fixed and will not move, but a harness that reads it
-;out of obj/*.lbl cannot be wrong about it either.
+;What the program is DOING, for anything driving it from outside.
+;
+;valRenKeyIn lets a harness type.  This is the other half: after a
+;filename is entered there is a load of several seconds with nothing
+;to read that says when it has finished, so a driver either sleeps
+;and hopes or reads the screen and infers.  Both were tried today
+;and both were wrong.
+;
+;$9E is deliberate.  It is the byte BELOW valRenKeyIn, so one
+;sixteen byte monitor read of the $90 row carries the status and the
+;key buffer together - and that is already the row a driver reads to
+;see whether its last key was taken.
+;
+;IDLE, READY and PLAYING are DERIVED in the main loop, not set at
+;the transitions into them.  A flag set on the way in has to be
+;cleared on every way out, and the way out that gets missed is the
+;one that matters - rene clears flgRenPlay at the end of a track
+;with nobody pressing anything, which is precisely the path that
+;would leave a hand maintained byte saying PLAYING for ever.
+;
+;The transient states are set, because the main loop is not running
+;while they are true.  That is also what makes them safe: reaching
+;the main loop at all is what clears them.
+;
+;READY and PLAYING are Rene's.  Delia has no transport and reports
+;IDLE whenever it is in its main loop.
+valSynStat			=	$9E
+
+VAL_SYN_ST_BOOT		=	$00	;starting up
+VAL_SYN_ST_IDLE		=	$01	;main loop, nothing loaded
+VAL_SYN_ST_NAME		=	$02	;waiting for a filename
+VAL_SYN_ST_LOAD		=	$03	;loading, do not send keys
+VAL_SYN_ST_READY	=	$04	;loaded and stopped
+VAL_SYN_ST_PLAY		=	$05	;playing
+VAL_SYN_ST_TEST		=	$06	;a measurement has the machine
+
+;Exported so they land in the linker's label file as well.  The
+;addresses are fixed and will not move, but a harness that reads
+;them out of obj/*.lbl cannot be wrong about them either.
 	.export	valRenKeyIn
+	.export	valSynStat
 
 ptrScreen			=	$C8
 ptrTemp0			=	$CC
@@ -137,15 +174,19 @@ ADDR_SCREEN			=	$E000
 ;how often it ran out, which is the difference between a machine
 ;comfortably inside its budget and one a tester got lucky with.
 ;
-;The measurement needs no new clock.  The CIA that generates the
-;tick already counts DOWN from its latch, so the difference between
-;the top and the bottom of an entry IS its cost - and no latch is
-;needed, which matters because Rene's moves with the tempo.
+;It runs on CIA#2, which neither program uses for anything else,
+;chained with BOTH LATCHES $FFFF so the composite counts down by
+;exactly one per cycle and can simply be subtracted.  A CIA pair is
+;a divider and not a 32 bit counter - Timer A reloads from its own
+;latch at every underflow - so any other latch makes the composite
+;jump and stop being linear.
 ;
-;A borrow in that subtraction means the timer reloaded part way
-;through, so the entry outlasted a tick.  That is the same fault
-;Rene finds from the CIA's flag, and unlike reading $DC0D it cannot
-;destroy the tick it is measuring.
+;It used to read the tick's own CIA#1, and that was wrong twice: a
+;borrow there means Timer A's low word wrapped, which depends on
+;where in its countdown the entry began and not on whether the entry
+;outlasted anything, and CIA#1's Timer A latch is the tempo so the
+;composite cannot be read as one number at all.
+;
 	.define		DEF_SYN_TIMES		1
 
 ;Dump every entry's raw timer readings into bank 5 - see
@@ -153,6 +194,23 @@ ADDR_SCREEN			=	$E000
 ;buffer always holds the last few seconds.  For finding out what the
 ;timers are actually doing rather than what they ought to be.
 	.define		DEF_SYN_TLOG		0
+
+;Price one DMA job on this machine - see quincyDMABench, reached
+;with 'd' in Rene.
+;
+;It exists because sandy's comments have said "roughly 260us a
+;chunk" since before the sample payloads moved to ATTIC RAM, and
+;that figure was never measured against attic.  It matters more than
+;an out of date comment usually does: an F018 job takes the bus and
+;stops the CPU while it runs, so a refill holds the tick off for its
+;whole duration whatever the I flag says, and the SIZE of a job is
+;the only lever there is on that.  SIZ_SND_CHUNK is the knob and
+;this is the instrument that says where to set it.
+;
+;Needs DEF_SYN_TIMES: it reads CIA#2 through _benitoTimeRd, which
+;is the same clock valBenTPolW is measured on, so a number from the
+;bench and a number from the poll compare directly.
+	.define		DEF_SYN_DMABENCH	1
 
 ;Quincy measures the OPL's sample rate as well as the CIA and the
 ;SID.  It matters because the FM's F-number table scales with it
@@ -269,16 +327,48 @@ VAL_REN_PBNKEND		=	$08800000
 VAL_REN_SONGSTRT	=	$00020000
 VAL_REN_SONGEND		=	$00060000
 
-;Half a sample ring.  Big enough that refills are rare - 64ms
-;at the worst sample rate we support - and small enough that
-;four channels of double buffer still fit in one 64K bank,
-;which they must, because $D727/$D728 is 16 bits.
+;Half a sample ring, and a pure LATENCY knob.
+;
+;A refill is one DMA out of attic RAM, and an F018 job takes the
+;bus and stops the CPU while it runs - so a refill holds the tick
+;off for its whole duration whether or not interrupts are enabled.
+;The size of a job is the only lever there is on that.
+;
+;quincyDMABench, on the machine, says attic costs 0.417 CIA counts
+;a byte with a SEVEN count intercept, dead straight from 256 bytes
+;to 4096.  A big DMA buys nothing: there is no per job economy to
+;amortise, which is what $1000 was assuming.  Nor does it matter
+;whether the read is sequential or cold - both measured the same,
+;so the channel interleave costs nothing either.
+;
+;The total is fixed whatever this is set to.  At 44100Hz one
+;streaming channel is 44100 * 0.417 = 18,390 counts a second, 1.84%
+;of the machine, and four is 7.4%.  Shrinking the chunk does not
+;reduce that by a byte; it chops it into pieces small enough to fit
+;between ticks, and costs seven counts per extra piece.
+;
+;$400 is the knee.  A chunk is 435 counts against a tick of 4726
+;and a handler of about 1700, so it is 15% of the budget where
+;$1000 was 58%; the setup waste is 1.6%; and the alarm fires 43
+;times a second per channel at 44100Hz, 172 across four, which is
+;about 0.13% of the CPU.  Halving again halves something already
+;small and doubles both of those.
+;
+;It also caps the RESIDENT load, which was the worse number.
+;_sandyLoadWhole is one unsplittable DMA of up to a whole ring: at
+;$1000 that was 3420 counts, over the red threshold on its own, on
+;the first strike of any 8K sample.  It is 860 now.
+;
+;Two hard constraints on any value put here.  _sandyArm writes
+;$D714 as a PAGE COUNT, so it must be a whole number of pages;
+;and VAL_BEN_CHKMSK1 masks with its high byte, so it must be a
+;power of two of at least $100.  Four rings must also still fit
+;one 64K bank, because $D727/$D728 is 16 bits - at $400 they come
+;to $2000 rather than $8000, which hands 24K of bank 1 back.
 ;
 ;It lives here rather than in sandy because benito aligns every
 ;sample in the staging area to it and benito is included first.
-;It is also the one of these that wants to become a build knob,
-;and this is where the knobs will be.
-SIZ_SND_CHUNK		=	$1000
+SIZ_SND_CHUNK		=	$0400
 
 
 	.macro	__SYN_RASTER	col

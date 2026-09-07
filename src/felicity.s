@@ -177,6 +177,13 @@ getFileName:
 ;-----------------------------------------------------------
 ;	Start empty, every time.
 ;
+;	NAME while it is up, so a driver knows the prompt is taking
+;	keys - and LOAD on the way out, because the very next thing
+;	both programs do is load.  Setting it here rather than at the
+;	call sites is what gets Delia the same signal for free.
+		LDA	#VAL_SYN_ST_NAME
+		STA	valSynStat
+
 ;	This used to carry the previous name in so it could be edited.
 ;	A person backspaces the old text away without thinking about
 ;	it; something driving the prompt from outside cannot, because
@@ -289,6 +296,9 @@ getFileName:
 		STY	strRenFNam
 		LDA	#$00
 		STA	valRenKeyIn
+
+		LDA	#VAL_SYN_ST_LOAD
+		STA	valSynStat
 
 ;		JMP	@load0
 		RTS

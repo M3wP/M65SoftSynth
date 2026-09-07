@@ -124,18 +124,79 @@ game embedding this engine does not surrender 256K of main memory to its music.
 That is what makes the engine viable inside an application rather than only as
 a program in its own right.
 
-The obvious follow-up would be to shrink the rings, since a chunk lasts
-**372ms** at 11kHz 8-bit against the 46ms it buys at 44.1kHz 16-bit - eight
-times more headroom than anyone needs, holding 32K of bank 1.
+The obvious follow-up would be to shrink the rings, and **that is now the
+default**. `SIZ_SND_CHUNK` is `$400`, so a ring is 2K and all four hold `$2000`
+of bank 1 rather than `$8000` - **24K of chip RAM handed back**.
 
-**Already measured, and the answer is no.** `$400` halves were tried and work,
-but above about 11kHz the extra DMA jobs cost more time than the memory is
-worth. `$1000` is the sweet spot and stays the default, because with these
-transfers **the cost is the job count, not the bytes** - the DMA streamlines
-sequential fetches, so halving the chunk does not halve the work, it roughly
-doubles the setups. Making `SIZ_SND_CHUNK` a build constant is still worth
-doing for an embedder who knows they will never exceed 11kHz and wants the 24K
-back. It is a knob, not a default.
+That is the point of it, and not a side effect of the timing work that found
+it. The paragraph above argues that streaming from attic is what makes this
+engine embeddable in a game rather than only a program in its own right; 32K of
+bank 1 held permanently for ring buffers was the part of that argument still
+unpaid, and too much to ask of a commercial title. The timing work happened to
+establish that the memory was never buying anything.
+
+This paragraph used to say the opposite, under the heading *"already measured,
+and the answer is no"*: that `$1000` was the sweet spot because *"the cost is
+the job count, not the bytes - the DMA streamlines sequential fetches, so
+halving the chunk does not halve the work, it roughly doubles the setups."*
+
+**`quincyDMABench` refutes every clause of that**, on the machine, 2026-09-07:
+
+| | CIA counts | |
+|---|---|---|
+| ATTIC 256 SEQ | 114 | |
+| ATTIC 1024 SEQ | 435 | |
+| ATTIC 2048 SEQ | 862 | |
+| ATTIC 4096 SEQ | 1713 | |
+| ATTIC 4096 COLD | 1713 | every rep 64K further on |
+| CHIP 4096 SEQ | 214 | same job out of bank 1 |
+| FILL 4096 | 110 | no source fetch at all |
+
+**0.417 counts a byte, with an intercept of seven.** The cost is the bytes, not
+the job count. SEQ and COLD are the same number, so nothing is streamlined about
+a sequential fetch at this size - and the poll serves one channel a pass anyway,
+so consecutive jobs land in four different samples and no job has a run in front
+of it. Halving the chunk halves the work near enough exactly, because the setup
+it doubles is seven counts against four hundred.
+
+The three rows agree with each other, which is what says they are real: FILL is
+1.03 clocks a byte, CHIP is 2.05 - one read and one write - and ATTIC is 17.1, so
+an **attic read is about 16 clocks a byte against chip's one**, and attic is 8x
+chip end to end.
+
+**Why it matters more than a constant.** An F018 job takes the bus and stops the
+CPU while it runs, so a refill holds the tick off for its whole duration whatever
+the I flag says. The `SEI` in `sandyPoll` is for the shared state, not for the
+transfer. Size is the only lever, and the total is fixed regardless: at 44.1kHz
+one streaming channel is `44100 * 0.417` = 18,390 counts a second, 1.84% of the
+machine, four channels 7.4%, whatever the chunk is. Shrinking it does not reduce
+the work, it chops it into pieces small enough to fit between ticks.
+
+Measured end to end on `children`, worst interrupts-off window against a 4726
+count tick:
+
+| chunk | `valBenTPolW` | `valBenTGap` - period | margin |
+|---|---|---|---|
+| `$1000` | 1771 | 1762 | 1033 |
+| `$400` | **477** | **478** | **2358** |
+
+Those middle two columns are the point. The interrupts-off window **is** the tick
+delay - measured to within one count at `$400`, and within nine at `$1000`. That
+is causation rather than correlation, and it is the same identity at both sizes.
+
+`$400` is the knee. A chunk is 15% of the tick budget where `$1000` was 58%; the
+setup waste is 1.6%; the alarm fires 172 times a second across four channels at
+44.1kHz, about 0.13% of the CPU. Halving again halves something already small and
+doubles both of those.
+
+It also caps the **resident** load, which was the worse number and nobody had
+noticed. `_sandyLoadWhole` is one unsplittable DMA of up to a whole ring: at
+`$1000` that was 3420 counts, over the red threshold on its own, on the first
+strike of any 8K sample. It is 860 now.
+
+Two hard constraints on any value put here. `_sandyArm` writes `$D714` as a
+**page count**, so it must be a whole number of pages; and `VAL_BEN_CHKMSK1`
+masks with its high byte, so it must be a power of two of at least `$100`.
 
 ## Architecture
 
@@ -162,7 +223,7 @@ Samples are **streamed from attic RAM** by `sandy.s`. See "Sample streaming" bel
 for how, and why the audio DMA never sees a sample address at all.
 
     $08000000 - $087FFFFF   sample payloads, 8M
-    $00010000 - $00017FFF   four streaming rings, bank 1
+    $00010000 - $00011FFF   four streaming rings, bank 1
     $00020000 - $0005FFFF   patch descriptors
 
 ## Channel state
@@ -179,11 +240,11 @@ The audio DMA's address registers are 24 bit and attic RAM starts at `$08000000`
 so the hardware cannot see the sample data. `sandy.s` copies it down into somewhere
 the DMA can see, continuously.
 
-Each channel owns a **ring** of two `$1000` chunks in bank 1. The channel is set to
+Each channel owns a **ring** of two `$400` chunks in bank 1. The channel is set to
 loop over the whole ring for ever and never stops of its own accord; the sample is
 fed through it underneath the player, one half refilled while the other plays. That
 is why the 16 bit end address at `$D727/$D728` stopped being a limit on the sample -
-it now describes the ring, which is 8K, and the sample can be as long as attic
+it now describes the ring, which is 2K, and the sample can be as long as attic
 allows.
 
 All four rings sit inside **one 64K bank** deliberately: a channel's start and end
@@ -212,9 +273,11 @@ copying, so no pointer is ever moved to handle a loop and loop position and boun
 alignment stop mattering.
 
 A short loop is filled by **doubling the ring onto itself** rather than copying the
-loop repeatedly: 16, 32, 64 and on to 4096. Nine DMA jobs for a sixteen byte loop
-instead of 256, and it improves as the loop shortens. Only valid when the half
-begins on a loop boundary, because only then is everything in it whole iterations.
+loop repeatedly: 16, 32, 64 and on to a chunk. Seven DMA jobs for a sixteen byte
+loop instead of 64, and it improves as the loop shortens. Only valid when the half
+begins on a loop boundary, because only then is everything in it whole iterations -
+**a loop length that does not divide the chunk never qualifies again after the
+first half**, and neither does a sample with a lead-in before its loop point.
 
 ### The end of a one-shot
 

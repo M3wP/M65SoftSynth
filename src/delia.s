@@ -587,6 +587,12 @@ init:
 ;-----------------------------------------------------------
 main:
 ;-----------------------------------------------------------
+;	Being here at all is what says we are not loading - see
+;	valSynStat in austin.  Delia has no transport, so IDLE is the
+;	only steady state it has to report.
+		LDA	#VAL_SYN_ST_IDLE
+		STA	valSynStat
+
 		JSR	nigelPoll
 
 		JSR	sandyPoll

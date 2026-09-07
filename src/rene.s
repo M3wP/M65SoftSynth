@@ -207,6 +207,12 @@ init:
 
 		STX	valRenKeyIn
 
+;	And say what we are doing.  Zero page holds whatever BASIC
+;	left in it, and quincyAutoCal below spends two seconds before
+;	the main loop gets a chance to derive anything.  .X is zero
+;	here, which is VAL_SYN_ST_BOOT.
+		STX	valSynStat
+
 	.if	.not	DEF_RENE_USEMINI
 		LDA	#$C0
 		STA	Z:ptrBigglesBufHi
@@ -229,6 +235,37 @@ init:
 		JSR	initIRQ
 
 main:
+;	What we are doing, for anything driving us from outside.
+;
+;	DERIVED, every pass, rather than set at the transitions - see
+;	valSynStat in austin.  Being in this loop at all is what says
+;	we are not loading, and end of track clears flgRenPlay with
+;	nobody pressing anything, so reading the flags is the only
+;	version of this that cannot go stale.
+;
+;	Bit 7 of flgRenPlay is the WAS PLAYING latch and not the
+;	request, which is why this masks it off exactly as the tick
+;	does.
+		LDA	flgRenPlay
+		AND	#$7F
+		BEQ	@stnot0
+
+		LDA	#VAL_SYN_ST_PLAY
+		BRA	@stset0
+
+@stnot0:
+		LDA	flgRenLoad
+		BEQ	@stidl0
+
+		LDA	#VAL_SYN_ST_READY
+		BRA	@stset0
+
+@stidl0:
+		LDA	#VAL_SYN_ST_IDLE
+
+@stset0:
+		STA	valSynStat
+
 ;	Refill any sample that needs it.  This is a spin while the
 ;	song plays from the IRQ, so a chunk that comes due is
 ;	picked up within microseconds of coming due.
@@ -268,6 +305,11 @@ main:
 
 		LDA	flgRenRsrt
 		BEQ	@tstkeys
+
+;	A restart reloads the track without going near the prompt, so
+;	it has to say so itself.
+		LDA	#VAL_SYN_ST_LOAD
+		STA	valSynStat
 
 		JSR	resetSong
 		JSR	loadSong
@@ -500,6 +542,24 @@ main:
 @tstopl4:
 	.endif
 
+	.if	DEF_SYN_DMABENCH
+;	'd' prices one DMA job at the sizes sandy uses - see
+;	quincyDMABench.  Like the clock test it takes the screen, and
+;	like the clock test it declines while anything is playing:
+;	it fills ring 0 with rubbish and reads out of ring 2.
+		CMP	#'d'
+		BNE	@tstdma0
+
+		LDA	flgRenPlay
+		BNE	@next0
+
+		JSR	quincyDMABench
+
+		JMP	@next0
+
+@tstdma0:
+	.endif
+
 		CMP	#VAL_REN_KEYHELP
 		BEQ	@doclock
 
@@ -541,20 +601,48 @@ showTimes:
 ;	- so anything closer would have one field eat another's last
 ;	digit.
 
-;	The tick's own timekeeping first: how long the last one took
-;	to ARRIVE.  Sitting beside the period it should equal, it is
-;	the number that tells a slow handler apart from a blocked
-;	one - and only the second of those is red at beat 825.
+;	The tick's own timekeeping first: how many counts LATE the
+;	worst one was.  It tells a slow handler apart from a blocked
+;	one, and only the second of those goes red.
+;
+;	valBenTGap holds how long the tick took to ARRIVE, which is
+;	the period plus however much it slipped.  Printing that raw
+;	cannot be read without the period beside it and the period is
+;	not on the screen: robot's 6154 looks worse than children's
+;	5204 and is BETTER, robot's tick being 970 counts longer.  So
+;	the subtraction happens here, and the field is comparable
+;	across songs and directly against the red threshold.
 		LDA	#<(ADDR_SCREEN + 50)
 		STA	numConvHeapPtr
 		LDA	#>(ADDR_SCREEN + 50)
 		STA	numConvHeapPtr + 1
 
+		LDA	valBenTPer + 2
+		ORA	valBenTPer + 3
+		BNE	@nolate
+
+		SEC
 		LDA	valBenTGap
+		SBC	valBenTPer
 		STA	numConvVALUE
 		LDA	valBenTGap + 1
+		SBC	valBenTPer + 1
 		STA	numConvVALUE + 1
 
+		BCS	@dolate
+
+@nolate:
+;	Nothing to report.  A gap under the period is a tick that
+;	arrived early, which happens on the entry after a tempo
+;	change, and a period wider than sixteen bits cannot be
+;	compared against a sixteen bit gap at all.  Both print zero:
+;	letting the borrow through would show 65000-odd and read as
+;	a catastrophe.
+		LDA	#$00
+		STA	numConvVALUE
+		STA	numConvVALUE + 1
+
+@dolate:
 		JSR	numConvPRTINT
 
 		LDA	#<(ADDR_SCREEN + 58)

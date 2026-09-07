@@ -92,7 +92,7 @@ the crash stretching events, and the ring size says exactly why:
 | sample | size | |
 |---|---|---|
 | ClsHat | 3,157 | resident - fits the `$2000` ring, costs nothing |
-| **OpnHat** | 10,475 | streams - 260us of DMA per hit |
+| **OpnHat** | 10,475 | streams - one chunk of DMA per hit |
 | **Crash** | 17,489 | streams |
 | VoxAhh | 63,109 | streams |
 
