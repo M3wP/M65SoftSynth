@@ -705,6 +705,14 @@ object InsDesignerMainDMod: TInsDesignerMainDMod
     Left = 152
     Top = 180
   end
+  object OpenDialog4: TOpenDialog
+    Title = 'Import SBI Instrument...'
+    DefaultExt = '.sbi'
+    Filter = 'AdLib Instruments (*.sbi)|*.sbi|All Files (*.*)|*.*'
+    Options = [ofReadOnly, ofFileMustExist, ofEnableSizing, ofViewDetail]
+    Left = 152
+    Top = 244
+  end
   object SaveDialog1: TSaveDialog
     Title = 'Save Device As...'
     DefaultExt = '.syx'

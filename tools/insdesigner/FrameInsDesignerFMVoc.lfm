@@ -23,7 +23,7 @@ inherited InsDesignerFMVocFrame: TInsDesignerFMVocFrame
     TabOrder = 0
   end
   object LabelIndex: TLabel[2]
-    Left = 404
+    Left = 304
     Height = 20
     Top = 12
     Width = 39
@@ -31,7 +31,7 @@ inherited InsDesignerFMVocFrame: TInsDesignerFMVocFrame
     ParentColor = False
   end
   object SpinIndex: TSpinEdit[3]
-    Left = 474
+    Left = 374
     Height = 28
     Top = 8
     Width = 86
@@ -41,7 +41,16 @@ inherited InsDesignerFMVocFrame: TInsDesignerFMVocFrame
     TabOrder = 1
     Value = 1
   end
-  object GroupPatch: TGroupBox[4]
+  object ButtonImport: TButton[4]
+    Left = 474
+    Height = 28
+    Top = 8
+    Width = 132
+    Caption = 'Import SBI...'
+    OnClick = ButtonImportClick
+    TabOrder = 2
+  end
+  object GroupPatch: TGroupBox[5]
     Left = 8
     Height = 134
     Top = 44
@@ -49,7 +58,7 @@ inherited InsDesignerFMVocFrame: TInsDesignerFMVocFrame
     Caption = 'Patch'
     ClientHeight = 111
     ClientWidth = 594
-    TabOrder = 2
+    TabOrder = 3
     object LabelRole: TLabel
       Left = 12
       Height = 20
@@ -244,7 +253,7 @@ inherited InsDesignerFMVocFrame: TInsDesignerFMVocFrame
       TabOrder = 7
     end
   end
-  object GroupMod: TGroupBox[5]
+  object GroupMod: TGroupBox[6]
     Left = 8
     Height = 280
     Top = 186
@@ -252,7 +261,7 @@ inherited InsDesignerFMVocFrame: TInsDesignerFMVocFrame
     Caption = 'Modulator - operator 1'
     ClientHeight = 257
     ClientWidth = 291
-    TabOrder = 3
+    TabOrder = 4
     object LabelModMult: TLabel
       Left = 8
       Height = 20
@@ -476,7 +485,7 @@ inherited InsDesignerFMVocFrame: TInsDesignerFMVocFrame
       TabOrder = 11
     end
   end
-  object GroupCar: TGroupBox[6]
+  object GroupCar: TGroupBox[7]
     Left = 311
     Height = 280
     Top = 186
@@ -484,7 +493,7 @@ inherited InsDesignerFMVocFrame: TInsDesignerFMVocFrame
     Caption = 'Carrier - operator 2'
     ClientHeight = 257
     ClientWidth = 291
-    TabOrder = 4
+    TabOrder = 5
     object LabelCarMult: TLabel
       Left = 8
       Height = 20

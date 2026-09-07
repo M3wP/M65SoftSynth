@@ -414,10 +414,31 @@ from there. Starting from a patch that already sounds is a much shorter road
 than starting from silence, and `REED` is the patch the level balance between
 the three devices was measured against.
 
-**We will not ship instruments we did not build**, so there is no SBI or BNK
-import in the beta and no borrowed bank in it. If you have collections of your
-own, the eleven bytes of an AdLib SBI instrument are exactly the eleven this
-record holds, so typing one across takes a minute — that is what Invert is for.
+#### Importing an SBI
+
+**Import SBI...** on the FM voice page reads one AdLib `.sbi` instrument into
+the patch you are editing. The eleven bytes an SBI carries are exactly the
+eleven this record holds, so nothing is approximated — though the registers
+arrive interleaved and get unpacked on the way in.
+
+It tells you when a file asks for something this chip cannot do, rather than
+importing it quietly: an OPL3 waveform that will truncate, OPL3 output enables
+in `$C0`, a name too long for the eight characters our meta holds. The last
+five bytes of an SBI are frequently unset or junk, so a transpose is believed
+only within ±36 semitones and a percussion byte only when it names a real
+drum — a transpose of −93 from a byte that was never a transpose would put an
+instrument three octaves out and look like our bug.
+
+**What comes in is yours to work with and not ours to ship.** This project
+distributes no patch it did not build, and no `.sbi` at all — the beta carries
+no borrowed bank, `mkdistro` excludes the extension, and `test/_sbi/` is kept
+out of git entirely. The importer says so every time it succeeds, which is not
+nagging: a rule stated once in a document is a rule nobody sees at the moment
+it matters.
+
+`tools/sbiimport.py` does the same reading from the command line, and
+`--report` over a directory says what a whole collection contains before you
+open any of it.
 
 #### Authoring a drum
 

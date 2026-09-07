@@ -13,6 +13,7 @@ type
     { TInsDesignerFMVocFrame }
 
     TInsDesignerFMVocFrame = class(TInsDesignerPatchFrame)
+        ButtonImport: TButton;
         ButtonInvert: TButton;
         CheckCarAM: TCheckBox;
         CheckCarKSR: TCheckBox;
@@ -91,6 +92,7 @@ type
         SpinTrans: TSpinEdit;
         TrackCarScale: TTrackBar;
         TrackModScale: TTrackBar;
+        procedure ButtonImportClick(Sender: TObject);
         procedure ButtonInvertClick(Sender: TObject);
         procedure CheckAMChange(Sender: TObject);
         procedure CheckKSRChange(Sender: TObject);
@@ -660,6 +662,179 @@ procedure TInsDesignerFMVocFrame.ComboRoleChange(Sender: TObject);
     silence was - which would then sound the moment the patch was loaded
     onto a melodic channel, the one case MUTE exists to cover.  Leaving
     it alone is also what keeps the button its own inverse. }
+{   An SBI is 52 bytes: a four byte signature, a 32 byte name, eleven
+    register bytes and five extended ones.  See doc/OPL.md, "The
+    record", and tools/sbiimport.py, which reads them the same way. }
+const
+    LIT_SBI_SIG     = 'SBI'#$1A;
+    VAL_SBI_LEN     = 52;
+
+{   The eleven registers, INTERLEAVED - modulator, carrier, modulator,
+    carrier.  Our record groups each operator's five together, so the
+    de-interleave happens here and ReadOper still does the unpacking. }
+    VAL_SBI_MOD     = 36;
+    VAL_SBI_CAR     = 37;
+    VAL_SBI_C0      = 46;
+
+{   The extended five.  Present in the AdLib bank variant, absent or
+    junk in plenty of files that still call themselves SBI. }
+    VAL_SBI_PERC    = 47;
+    VAL_SBI_TRANS   = 48;
+    VAL_SBI_PNOTE   = 49;
+
+{   The AdLib bank numbers percussion by hardware channel rather than
+    by our role byte, so it is translated rather than copied. }
+function RoleFromSBI(const AByte: Byte; out ARole: TFMRole): Boolean;
+    begin
+    Result:= True;
+
+    case AByte of
+         6: ARole:= morBD;
+         7: ARole:= morSD;
+         8: ARole:= morTOM;
+         9: ARole:= morTC;
+        10: ARole:= morHH;
+        else
+            Result:= False;
+        end;
+    end;
+
+{   Five consecutive bytes is what ReadOper wants and five alternate
+    bytes is what an SBI has. }
+procedure ReadSBIOper(var AOp: TFMOper; const ARaw: TBytes;
+        const AStart: Integer);
+    var
+    five: TBytes;
+    i: Integer;
+
+    begin
+    SetLength(five, 5);
+
+    for i:= 0 to 4 do
+        five[i]:= ARaw[AStart + (i * 2)];
+
+    ReadOper(AOp, five, 0);
+    end;
+
+procedure TInsDesignerFMVocFrame.ButtonImportClick(Sender: TObject);
+    var
+    m: TMemoryStream;
+    raw: TBytes;
+    notes: string;
+    nm: string;
+    role: TFMRole;
+    t: ShortInt;
+    i: Integer;
+
+    begin
+    if  FChanging or (not Assigned(FFPatch)) then
+        Exit;
+
+    if  not InsDesignerMainDMod.OpenDialog4.Execute then
+        Exit;
+
+    m:= TMemoryStream.Create;
+    try
+        m.LoadFromFile(InsDesignerMainDMod.OpenDialog4.FileName);
+
+        if  m.Size < VAL_SBI_LEN then
+            begin
+            ShowMessage(Format('That file is %d bytes.  An SBI'
+                    + ' instrument is %d.', [m.Size, VAL_SBI_LEN]));
+            Exit;
+            end;
+
+        SetLength(raw, m.Size);
+        Move(PByte(m.Memory)[0], raw[0], m.Size);
+
+        finally
+        m.Free;
+        end;
+
+    if  (Chr(raw[0]) + Chr(raw[1]) + Chr(raw[2]) + Chr(raw[3]))
+            <> LIT_SBI_SIG then
+        begin
+        ShowMessage('That file does not start with the SBI'
+                + ' signature.');
+        Exit;
+        end;
+
+    notes:= '';
+
+{   The name, to the first NUL, then trimmed to what our meta holds. }
+    nm:= '';
+    for i:= 4 to 35 do
+        begin
+        if  raw[i] = 0 then
+            Break;
+        nm:= nm + Chr(raw[i]);
+        end;
+
+    nm:= Trim(nm);
+    if  nm = '' then
+        nm:= ChangeFileExt(ExtractFileName(
+                InsDesignerMainDMod.OpenDialog4.FileName), '');
+
+    if  Length(nm) > VAL_META_LEN then
+        begin
+        notes:= notes + Format('  Name "%s" trimmed to %d characters.'
+                + LineEnding, [nm, VAL_META_LEN]);
+        nm:= Copy(nm, 1, VAL_META_LEN);
+        end;
+
+    ReadSBIOper(FFPatch.Modulator, raw, VAL_SBI_MOD);
+    ReadSBIOper(FFPatch.Carrier, raw, VAL_SBI_CAR);
+
+    FFPatch.Feedback:= (raw[VAL_SBI_C0] shr 1) and $07;
+    FFPatch.Additive:= (raw[VAL_SBI_C0] and $01) <> 0;
+
+    if  (raw[VAL_SBI_C0] and $F0) <> 0 then
+        notes:= notes + Format('  $C0 high nibble is $%X - OPL3 output'
+                + ' enables, which this core ignores.' + LineEnding,
+                [raw[VAL_SBI_C0] shr 4]);
+
+    if  (FFPatch.Modulator.WaveSpare <> 0)
+            or (FFPatch.Carrier.WaveSpare <> 0) then
+        notes:= notes + '  A waveform byte has bits above the low two.'
+                + '  Those are OPL3 and truncate here, so the shape'
+                + ' will not be the one drawn.' + LineEnding;
+
+{   The extended five, believed only where they look sane. }
+    FFPatch.Role:= morMelodic;
+    FFPatch.FixedNote:= 0;
+    FFPatch.Transpose:= 0;
+
+    if  RoleFromSBI(raw[VAL_SBI_PERC], role) then
+        FFPatch.Role:= role
+    else if raw[VAL_SBI_PERC] <> 0 then
+        notes:= notes + Format('  Extended byte 47 is %d, which is not'
+                + ' a percussion voice - ignored, imported as melodic.'
+                + LineEnding, [raw[VAL_SBI_PERC]]);
+
+    t:= ShortInt(raw[VAL_SBI_TRANS]);
+    if  (t >= -36) and (t <= 36) then
+        FFPatch.Transpose:= t
+    else
+        notes:= notes + Format('  Extended transpose %d is outside any'
+                + ' plausible range - ignored.' + LineEnding, [t]);
+
+    if  (FFPatch.Role <> morMelodic) and (raw[VAL_SBI_PNOTE] > 0)
+            and (raw[VAL_SBI_PNOTE] < 128) then
+        FFPatch.FixedNote:= raw[VAL_SBI_PNOTE];
+
+    FFPatch.Meta:= nm;
+
+    Initialise;
+    Touch;
+
+{   Said on every success rather than once in a document.  A rule
+    nobody sees at the moment it matters is not a rule. }
+    ShowMessage(Format('Imported "%s".' + LineEnding + LineEnding
+            + '%sThis project distributes no patch it did not build,'
+            + ' so an imported instrument is for your own work and'
+            + ' must not be shipped in a bank.', [nm, notes]));
+    end;
+
 procedure TInsDesignerFMVocFrame.ButtonInvertClick(Sender: TObject);
     begin
     if  FChanging then

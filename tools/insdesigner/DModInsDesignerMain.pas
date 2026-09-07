@@ -45,6 +45,7 @@ type
         OpenDialog1: TOpenDialog;
         OpenDialog2: TOpenDialog;
         OpenDialog3: TOpenDialog;
+        OpenDialog4: TOpenDialog;
         SaveDialog1: TSaveDialog;
         procedure ActEditFMVocNewExecute(Sender: TObject);
         procedure ActEditSampleNewExecute(Sender: TObject);
