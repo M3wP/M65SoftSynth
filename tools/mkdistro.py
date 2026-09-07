@@ -296,6 +296,8 @@ def main():
                          '44.1kHz 16 bit vocal and the banks built from it, '
                          'and it is most of the download - drop it when the '
                          'large sample path is not what is being tested.')
+    ap.add_argument('--beta-only', action='store_true',
+                    help='build the beta zip and leave the tests zip\n                         alone.  For an engine side change where\n                         nothing under test/ has moved - the tests zip\n                         is most of the time and all of it would be\n                         spent reproducing the same bytes.')
     ap.add_argument('--quiet', action='store_true')
     a = ap.parse_args()
 
@@ -313,7 +315,11 @@ def main():
         os.makedirs(out)
 
     print()
-    print('excluded from the tests zip: %s' % ', '.join(sorted(skip)))
+
+    if a.beta_only:
+        print('beta only - the tests zip is left as it stands')
+    else:
+        print('excluded from the tests zip: %s' % ', '.join(sorted(skip)))
 
     if a.no_huge1:
         print('  huge1 dropped by request - most of the download goes with it')
@@ -321,10 +327,17 @@ def main():
     print()
 
     build_beta(a.quiet)
-    build_tests(a.quiet, skip)
+
+    if not a.beta_only:
+        build_tests(a.quiet, skip)
 
     print()
-    print('_distro/ is current with obj/ and doc/FORTESTERS.md')
+
+    if a.beta_only:
+        print('_distro/ beta is current with obj/ and '
+              'doc/FORTESTERS.md; the tests zip was not rebuilt')
+    else:
+        print('_distro/ is current with obj/ and doc/FORTESTERS.md')
 
     return 0
 
