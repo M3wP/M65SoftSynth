@@ -533,8 +533,10 @@ procedure TInsDesignerFMVocFrame.ShowRole;
         ComboRole.Hint:= 'Feedback, brightness and the envelope controllers'
                 + ' all reach this patch.'
     else
-        ComboRole.Hint:= 'Velocity is the only controller that reaches a'
-                + ' percussion voice.';
+        ComboRole.Hint:= 'A percussion voice hears velocity,'
+                + ' expression and channel volume.  Feedback,'
+                + ' brightness and the envelope controllers do'
+                + ' not reach it.';
 
 {   And the why, where there is room for it.  Not a warning to be
     dismissed: the two are meant to share, and the kit is only wrong if

@@ -511,10 +511,17 @@ Three things worth knowing about it:
 both `C 3`. Moving the hi-hat up a tone in a scratch copy raises the clash on
 both patches, each naming the other.
 
-**Velocity is the only controller that reaches a percussion voice** —
-`_herbieDrumPrg` writes no shadows and never calls `_herbieVApply`, so CC 71,
-72, 73, 74 and 75 do not touch it. There is no room on the frame for that
-sentence, so it is the role dropdown's tooltip.
+**A percussion voice hears velocity, expression and channel volume** — and
+nothing else. `_herbieDrumPrg` builds its attenuation from all three through
+`_herbieChanAtt`, the same call `_herbieVApply` makes, because a kit that
+ignored the fader while the melodic channel beside it answered would be the
+half-built version. What it still does not do is write shadows or call
+`_herbieVApply`, so CC 71, 72, 73, 74 and 75 do not touch it. There is no room
+on the frame for that sentence, so it is the role dropdown's tooltip.
+
+*(Expression and channel volume arrived 2026-09-08. The tooltip said velocity
+alone until then, and was right when it was written — worth noting because a
+hint that has gone stale is read as current for a long time.)*
 
 ### Wiring in
 

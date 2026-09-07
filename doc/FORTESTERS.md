@@ -153,11 +153,11 @@ channel numbers.
 
 | CC | |
 |---|---|
-| 1 | vibrato depth |
+| 1 | vibrato depth — and on a **sample** drum kit too, see below |
 | 6 | data entry — RPN 0 only, pitch bend range |
-| 7 | channel volume — on a SID this is the **chip's** master volume, see below |
+| 7 | channel volume — per channel on samples and FM; on a SID it is the **chip's** master volume, see below |
 | 10 | pan — **sample channels only**, SID panning is not built yet |
-| 11 | expression |
+| 11 | expression — on an FM channel it goes back **up**, which a SID's cannot |
 | 64 | sustain pedal |
 | 5 | portamento time — higher is slower, 0 is a jump |
 | 65 | portamento on/off |
@@ -279,6 +279,18 @@ described. Its part 0 is also the regression test for the original fault: before
 this, CC 7 on a SID channel did nothing whatever.
 
 
+### Sample drum kits follow the mod wheel
+
+A PERKEY channel is a drum kit, and drum kits are excluded from the wheel and
+the bend everywhere in the engine — except on a **sample** channel, where they
+are not, because a wobble on a held hit is the tracker gesture the whole idiom
+was built on. A SID or FM kit still refuses: vibrato on synthesised percussion
+is a mistake nobody asked for.
+
+It rides on the drum's own playback rate, so a kit key swings by the same cents
+a melodic note would. `test/wobble1` is the fixture, and its third part is a SID
+kit refusing as it should.
+
 ## The FM chip
 
 **This is new in this drop and it is the thing most worth breaking.**
@@ -292,8 +304,8 @@ Point a channel at it in the device map with class `$30`. Everything you
 already know still works: POLY and voice spreading, pitch bend, the mod wheel,
 portamento, legato, the sustain pedal, velocity.
 
-Three things are genuinely different, and all three are the chip rather than a
-shortcut:
+Four things are different. The first three are the chip showing through rather
+than a shortcut; the last is something the SID cannot do at all:
 
 - **It cannot be panned.** OPL2 is mono, and the mixer cannot pan it either.
   CC 10 does nothing on an FM channel.
@@ -309,6 +321,8 @@ shortcut:
   register, not a shortcut. An FM note's level is an attenuator applied
   continuously, so a fader pulled down and pushed up again is heard both ways.
   CC 7 is per channel here too, unlike the SID's, where it is the whole chip.
+  `test/_opl/cc1` sections 9 and 10 are these two; the *return* is the half
+  that proves anything, since a fade alone is what a SID does.
 
 ### Drums
 
@@ -332,6 +346,104 @@ Two traps in the hardware that no amount of software can hide:
   crash in `demo2` sits far above the tom it shares a channel with.
 - **Two kicks cannot sound at once.** A second kick retriggers the first, which
   is what a drum machine does anyway.
+
+### Authoring an FM patch
+
+InsDesigner has an **FM voice** page. If you have used the SID voice page,
+most of it will look familiar and two things will not.
+
+**The one idea to hold.** An FM patch is two oscillators, called **operators**.
+The **carrier** is the one you hear. The **modulator** does not make a sound of
+its own — it bends the carrier's pitch thousands of times a second, and *that*
+is what produces the timbre. Turn the modulator up and the sound gets brighter
+and harsher; turn it down and it approaches a sine.
+
+That is the whole trick, and it explains the field that catches everyone:
+
+| field | what it really is |
+|---|---|
+| **CNT** | Which of the two ways the operators are wired. `0` is **FM** — the modulator bends the carrier, and only the carrier is heard. `1` is **additive** — both operators are heard side by side, and it stops being FM at all |
+| **MULT** | The modulator's frequency *against* the carrier's, and **the ratio between them is the identity of the patch**. 1:1 reedy, 2:1 hollow, 1:2 brassy, far-apart ratios like 1:15 metallic. Two oddities: `0` means **×0.5**, not ×0, and 11, 13 and 15 are duplicates — there is no ×11, ×13 or ×15 |
+| **TL** | Total level, an **attenuation**: 0 is loudest, 63 is silent. On the carrier it is loudness. On the modulator it is *brightness*, which is why CC 74 drives it |
+| **FB** | Feedback — how hard the modulator drives *itself*. Adds harmonics, then buzz, then noise. CC 71 |
+| **WS** | Waveform. Four of them: sine, half-sine, abs-sine, quarter-sine. Not the SID's shapes and not a substitute for them. **See the WSE trap below** |
+
+**The WSE trap.** The waveform field does nothing at all unless **waveform
+select** is enabled, and that is a *chip global* rather than part of the patch.
+With it off, every operator is a plain sine and your waveform bytes are ignored
+silently — four different patches, four sines, and nothing to tell you why. It
+is **on by default** and only a bank that deliberately turns it off will bite
+you, but it is the first thing to check if a waveform change does nothing.
+
+A second silent one, worth knowing if you import from a PC editor: **this core
+is OPL2**, which has four waveforms. An editor offering eight — square among
+them — is an OPL3 tool, and a patch drawn with waveform 6 arrives here as
+waveform 2. No error, just not the instrument that was drawn.
+
+**AR, DR, SL and RR** are an ADSR and behave like one, with the same caution the
+SID page carries: they are **rates**, so a bigger number is a *faster* envelope
+and a shorter sound. The brackets on the page say `min` and `max` rather than
+milliseconds on purpose — the envelope generator has never been timed on this
+machine, and a number in milliseconds would be a guess wearing a unit.
+
+The **carrier's** envelope is the loudness envelope and is what CC 72, 73 and 75
+reach. The **modulator's** is timbral — it makes a sound that is bright at the
+front and mellows, which is most of what makes FM brass sound like brass — and
+it stays patch data with no controller on it.
+
+#### The Invert button, which you will need
+
+Almost every other OPL editor in the world shows **AR, DR, SL, RR and TL**
+counted the other way round, so that a bigger number reads as slower and
+louder. This tool shows **the register the chip is actually given**, which is
+the right call for authoring and is also why a patch copied off somebody else's
+screen arrives inside out.
+
+So: type it in exactly as the other editor showed it, press **Invert**, and it
+is right. `15 - x` and `63 - x` are their own inverses, so the button undoes
+itself and pressing it by mistake costs one more press. `MULT`, `KSL`, `WS` and
+feedback are deliberately untouched — nothing shows those backwards.
+
+#### If you would rather start from something that works
+
+    python tools/mkoplkit.py -o test/_opl/kit.m65b --mid test/_opl/kit.mma
+
+writes a bank of six — the five-piece kit, and `REED`, the one melodic patch we
+authored — plus a file that plays it. Open the `.mma` in InsDesigner and edit
+from there. Starting from a patch that already sounds is a much shorter road
+than starting from silence, and `REED` is the patch the level balance between
+the three devices was measured against.
+
+**We will not ship instruments we did not build**, so there is no SBI or BNK
+import in the beta and no borrowed bank in it. If you have collections of your
+own, the eleven bytes of an AdLib SBI instrument are exactly the eleven this
+record holds, so typing one across takes a minute — that is what Invert is for.
+
+#### Authoring a drum
+
+Set the **role** to BD, SD, TOM, TC or HH and the patch becomes a percussion
+voice. Four of the five are **one operator**, living in the carrier slot, so the
+modulator column greys out — the bytes are still in the record and still
+written, which is why it greys rather than disappears. The bass drum is the
+exception and takes the full pair, which is where its click comes from.
+
+A drum hears **velocity, expression and channel volume** and nothing else.
+Feedback, brightness and the envelope controllers do not reach it.
+
+Watch the hint under the role. It tells you the pair-sharing trap — and if two
+patches in your bank actually disagree about their pitch, it names the clash
+instead of the general warning.
+
+#### Getting it onto the machine
+
+Same as everything else: save the `.mma` and load it in René, or send the bank
+to Delia as SysEx. Nothing about FM is special here.
+
+**Tuning is measured, not assumed.** A=440 at note 69, on this core's actual
+OPL clock, which is not the AdLib rate — the note table was built from a
+measurement rather than the constant everybody quotes. If a patch of yours
+beats against a SID or a sample playing the same note, that is worth telling
+us, because it is a tuning result and not a preference.
 
 ### What to try to break
 
@@ -588,11 +700,30 @@ Said plainly, because you will find these anyway:
 | `env1` | CC 72, 73, 75 — and that they do **not** follow a sounding note |
 | `svol1` | CC 7 on a SID — master volume, and that it is chip state |
 | `pan1`, `panvol1`, `alloff1` | pan, volume, the channel mode messages |
+| `pancheck` | the DAC wiring, **all four voices**. Each alone at its own pitch, hard left then hard right, then a slow sweep. Every voice must go LEFT then RIGHT; one that goes the other way round has its own wiring entry wrong and says nothing about the other three. The sweep should cross the middle without dipping |
+| `wobble1` | the mod wheel on a drum channel. Three held notes: a melodic sample channel, the same patch with PERKEY set, then a PERKEY **SID** channel. The first two must wobble in their middle second and the third must not |
 | `ring1`, `sync1`, `sync2` | ring mod, hard sync, sync with filter sweeps |
 | `wave1` | the wave table Delay command at four speeds |
 | `pulse1` | the pulse table — square, narrow, PWM sweep, one-way drift |
 | `demo1` | all of it at once, sixteen bars |
 | `demo2` | **the FM chip** - bass, chords and lead against a drum kit, ten bars, one OPL |
+
+Two of those are worth a word on how to read them, because both replaced a
+fixture that could not tell a pass from a failure.
+
+`pancheck` covers **all four** sample voices because a voice only reports on its
+own wiring. The test it replaced drove two of them, which cannot distinguish the
+two candidate wirings at all — and read as a pass for months.
+
+`wobble1`'s first part is a **control**: that path has always worked, so if it
+does not wobble the fixture is at fault and the other two parts mean nothing.
+The third part is the other control — a build that had simply deleted the guard
+rather than narrowing it would pass part two just as well, and would have given
+every SID and FM kit a vibrato nobody asked for.
+
+**A part that makes no sound has told you nothing.** Silence and a blocked
+controller report identically, so for any of these say whether you heard the
+note at all, separately from whether it did the thing.
 
 **Start with `demo2`.** It is the new thing in this drop and the one most worth
 breaking: four parts and a five piece kit out of one chip, with each part
