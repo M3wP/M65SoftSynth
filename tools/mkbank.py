@@ -608,6 +608,25 @@ def globals_record(flags):
 
 
 def devmap_chunk(chan, drums=None, glob=None):
+    #  Two channels claiming one device and voice is a bad map.  The
+    #  synth does not validate - that is the tool's job, and this is
+    #  the tool.  A warning rather than a refusal because a POLY
+    #  channel legitimately spreads onto the voices after its base
+    #  and nothing here can see that.
+    seen = {}
+    for ch, (dev, voi) in enumerate(chan):
+        if not dev:
+            continue
+        key = (dev, voi & 0x0F)
+        if key in seen:
+            print('*** WARNING: channels %d and %d both claim device '
+                  '$%02X voice %d.  _benitoBindVoices lets the LAST '
+                  'one win, so channel %d owns the reverse binding - '
+                  'the earlier channel will still start notes and will '
+                  'ignore its own controllers.'
+                  % (seen[key], ch, dev, voi & 0x0F, ch))
+        seen[key] = ch
+
     body = bytearray()
     for dev, voi in chan:
         body += bytes([dev, voi])

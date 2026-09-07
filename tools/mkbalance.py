@@ -42,8 +42,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from mkbank import (chunk, vlq, rec,                    # noqa: E402
                     voice_patch, sample_patch, opl_patch,
-                    devmap_chunk, default_map,
-                    DEV_SID, DEV_DAC, DEV_OPL,
+                    devmap_chunk,
+                    DEV_NONE, DEV_SID, DEV_DAC, DEV_OPL,
                     WAVES, RATE)
 
 from mkoplkit import op                                 # noqa: E402
@@ -132,7 +132,17 @@ def main():
     body += sample_patch(DAC, 'SINE', sine(), key=69, rate=RATE)
     body += opl_patch(OPL, 'REED', REED_MOD, REED_CAR, REED_C0)
 
-    chan = default_map()
+    #   From nothing rather than from default_map.  The default gives
+    #   DAC voice 0 to channel 12, and channel 1 wants it here - and
+    #   _benitoBindVoices lets the LAST claimant win, so channel 12
+    #   kept the reverse binding that _benitoSetDACLvl reads.
+    #
+    #   The levels came out right regardless, neither channel having
+    #   sent CC 7, 10 or 11 - but a fixture that exists to measure
+    #   levels should not be reading another channel's level state by
+    #   accident, and the accident would have become audible the
+    #   first time somebody added a fader to it.
+    chan = [[DEV_NONE, 0] for _ in range(16)]
     chan[SID] = [DEV_SID, 0]
     chan[DAC] = [DEV_DAC, 0]
     chan[OPL] = [DEV_OPL, 0]

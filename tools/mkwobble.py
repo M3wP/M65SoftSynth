@@ -43,7 +43,7 @@ import argparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from mkbank import (chunk, vlq, sample_patch, voice_patch,   # noqa: E402
-                    devmap_chunk, default_map, drum_map,
+                    devmap_chunk, drum_map,
                     DEV_NONE, DEV_SID, DEV_DAC, FLG_PKEY,
                     WAVES, RATE)
 
@@ -158,26 +158,28 @@ def main():
     #   the control would have proved nothing.
     body += voice_patch(0, 'WOBSAW', [[WAVES['SAW'], 1]], 0, 0, 15, 0)
 
-    chan = default_map()
-    chan[CH_MEL] = [DEV_DAC, 0]
-    chan[CH_DAC] = [DEV_DAC, 1]
-    chan[CH_SID] = [DEV_SID | 0, FLG_PKEY | 0]
+    #   FROM NOTHING, not from default_map.  A fixture that starts
+    #   from the default inherits fifteen claims it never asked for,
+    #   and any channel it then moves collides with whichever default
+    #   channel already held that voice.  This file lost a whole
+    #   hardware round to exactly that: channel 9 took DAC voice 1,
+    #   which channel 13 already had, and _benitoBindVoices lets the
+    #   LAST claimant win - so channel 13 kept the reverse binding.
+    #
+    #   The note still sounded, because note on travels the other way
+    #   through valBenChVce0.  Only the reverse binding was stolen,
+    #   and that is what every per-tick walk uses - so the voice
+    #   played and ignored its own channel's controllers, which reads
+    #   exactly like a controller that does not work.
+    chan = [[DEV_NONE, 0] for _ in range(16)]
 
     #   PERKEY on the second DAC voice and NOT on the first, so the
     #   two sample parts differ in that flag and in nothing else -
     #   same patch, same key, same rate, separate voices so they
     #   cannot interfere.
-    chan[CH_DAC][1] |= FLG_PKEY
-
-    #   The default map already gives SID 0 voice 0 to channel 0, and
-    #   the control part has just taken it for channel 10.
-    #   _benitoBindVoices lets the last claimant win, so this would
-    #   have worked - but a file whose whole job is answering one
-    #   question should not have an ambiguous map standing behind the
-    #   answer.  Every other SID voice is claimed by channels 1-11 the
-    #   same way, so there is nowhere uncontested to move to; clearing
-    #   the other claimant is the fix.
-    chan[0] = [DEV_NONE, 0]
+    chan[CH_MEL] = [DEV_DAC, 0]
+    chan[CH_DAC] = [DEV_DAC, FLG_PKEY | 1]
+    chan[CH_SID] = [DEV_SID | 0, FLG_PKEY | 0]
 
     #   M65D before M65B.  The loader reads records until a read FAILS,
     #   so anything after the bank is read as another record.
