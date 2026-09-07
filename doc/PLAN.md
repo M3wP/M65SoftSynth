@@ -673,24 +673,51 @@ the block in `_benitoNoteOn` that already clears `valBenVPli0`, `valBenVPlc0`,
 the next note on that voice. `L > H` is a bad table:
 take it as the full range rather than inventing a behaviour for it.
 
-**`$40` — LONG DELAY.** The data byte is 1 to 255 pulses. This is the one that
-answers the thirty-two delays: a staircase of sixteen `SET`s wants about two
-beats between steps, a `$0F` delay caps at fifteen pulses, so today it is two
-delay entries per step. One entry per step instead, and the table reads as the
-staircase it is.
+**`hrp` in the voice patch — how the width STARTS.** Low nibble:
+
+| value | at note on |
+|---|---|
+| 0 | `$800`, a square — what happens today |
+| 1 | **leave it alone**, so the width carries on from the last note |
+| 2 | **random** |
+
+High nibble reserved. This is the one thing that **cannot** be a table command:
+`_benitoNoteOn` seeds the width before the table runs, so an entry asking to
+keep the current width would arrive after it had already been thrown away. It
+has to be read at note on, which makes it a property of the patch.
+
+And the patch has room already. `hrt` and `hrp` are declared in
+`BEN_VPCH_CORE`, written as literal zeros by `mkbank.py`, and **read by nothing**
+— only `atk` is referenced by name, with the ADSR taken as a run from there. Two
+spare bytes per voice patch, in the format since it was designed, and `hrp` is
+*hard restart pulse*. `hrt` stays where it is for the hard restart itself.
+
+Restarting every note at the same width is the wrong default for a PWM patch and
+always was: repeated notes come out identical, which is the machine-gun problem
+under a different name. `1` gives an evolving pad for free, and `2` thickens a
+repeated note without a table entry anywhere.
 
 #### What it costs
 
 Two new per-voice bytes for the bounds - 24 bytes of RAM across twelve voices -
 and three small pieces of code: negate-or-zero at the two saturate paths, which
 already exist and already compare against a limit; the limit becoming a variable
-rather than `$000`/`$FFF`; and one more compare in the command dispatch for each
-of the two new commands.
+rather than `$000`/`$FFF`; and one more compare in the command dispatch for the
+one new command. `hrp` costs a read at note on and a branch.
 
 Nothing in the record layout changes, no existing patch reads differently, and
-`$31`-`$3F`, `$41`-`$FE` stay reserved.
+`$31`-`$3F`, `$40`-`$FE` stay reserved.
 
 #### What is deliberately not in it
+
+**A long delay command.** It was in an earlier draft of this on arithmetic that
+was wrong: the complaint was read as a staircase of sixteen `SET`s at two delay
+entries each, where it was a sweep of 16 per tick, which from `$800` to `$FFF`
+is 128 ticks and about nine delay entries. Nine is still too many - but `BOUNCE`
+and `BOUNDS` remove the reason for them entirely, since a breathing PWM becomes
+`SET`, `BOUNDS`, `SWEEP` and runs for ever where today it is a delay chain that
+eventually stops. A command earning its place only in the cases the other two
+already cover is not earning its place.
 
 **A rate multiplier.** The rate is already a signed byte applied per pulse, so
 ±127 crosses the whole register in thirty-two pulses - fast sweeps are not the
