@@ -681,6 +681,14 @@ take it as the full range rather than inventing a behaviour for it.
 | 1 | **leave it alone**, so the width carries on from the last note |
 | 2 | **random** |
 
+**Random is the FULL register**, deliberately, and does not honour `BOUNDS`.
+Bounds are set by a table command that has not run at note-on time, so honouring
+them would mean moving the bounds into the patch as well - coupling two features
+that are otherwise independent, to fix something a following `SET` or `SWEEP`
+collects back within a tick or two. M3wP's call, and the reasoning is worth
+keeping: *we can't do everything for the users*, and under ordinary use the
+difference is not audible.
+
 High nibble reserved. This is the one thing that **cannot** be a table command:
 `_benitoNoteOn` seeds the width before the table runs, so an entry asking to
 keep the current width would arrive after it had already been thrown away. It
@@ -690,7 +698,13 @@ And the patch has room already. `hrt` and `hrp` are declared in
 `BEN_VPCH_CORE`, written as literal zeros by `mkbank.py`, and **read by nothing**
 — only `atk` is referenced by name, with the ADSR taken as a run from there. Two
 spare bytes per voice patch, in the format since it was designed, and `hrp` is
-*hard restart pulse*. `hrt` stays where it is for the hard restart itself.
+*hard restart pulse*.
+
+**`hrt` stays reserved and is not to be reused.** M3wP's observation is that the
+MEGA65's SIDs may not need a hard restart at all - they do not show the envelope
+lock-ups the technique exists to work around - but the field stays put against
+the possibility that some core or some chip does. A reserved byte costs nothing
+until it is spent, and spending it is the step that cannot be taken back.
 
 Restarting every note at the same width is the wrong default for a PWM patch and
 always was: repeated notes come out identical, which is the machine-gun problem
