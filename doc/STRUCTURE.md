@@ -451,26 +451,40 @@ which is close enough to compare against a SID voice. Its patch needs `LoopLen` 
 
 ## PAL / NTSC clocks
 
-`$D06F` bit 7 selects between `VAL_BEN_CNTPALCS` and `VAL_BEN_CNTNTSCS` in
-`benito.s`. This single pair is correct for both uses - on the MEGA65 the same
-"1MHz" clock tunes the SID oscillators and the CIAs, so `_benitoCalcSIDFreq` and
-`reneSetTimer` share it deliberately.
+`$D06F` bit 7 selects the standard. **There are four constants, not two**, and
+[CLOCKS.md](CLOCKS.md) is the authority - this is the summary.
 
-    PAL    985248
-    NTSC  1020000
+| | SID | CIA |
+|---|---|---|
+| PAL | `VAL_BEN_SIDPALCS` 982,795 | `VAL_BEN_CIAPALCS` 982,795 |
+| NTSC | `VAL_BEN_SIDNTSCS` 1,020,785 | `VAL_BEN_CIANTSCS` 1,020,785 |
 
-**These are MEGA65 values, not C64 ones.** The MEGA65 NTSC rate genuinely differs
-from the C64's 1022727, so do not "correct" it towards the C64 figure. The 1020000
-came out of empirical testing with `majere.s`, the CIA timing harness in `_OLD/` -
-testing which is also how the MEGA65 team identified that an older core had the
-CIA cycle counts wrong in NTSC mode. The value is from runs with those core fixes
-applied.
+**They must never be folded back into one number.** The SID clock is wanted as a
+frequency by `_benitoCalcSIDFreq` and the CIA clock as a frequency by
+`reneSetTimer`; a single constant served both only because one use multiplied by
+it and the other took its reciprocal, which is self-consistent only when
+`Fsid * Fcia = 10^12`. Nothing makes that true, and it hid a 3.5% error for
+months. That each pair happens to be **equal** is a measured fact about this
+hardware - one clock feeds both - and not a licence to merge them.
 
-The AnotherWorld fork still carries **1022730**, the C64-derived figure. That is
-stale and should not be copied back when the streaming engine is folded in.
+**All four are measured, and the compiled values are only the fallback.**
+`quincyAutoCal` measures the clock at startup and overwrites the two runtime
+values, so the figures above are what runs when the measurement cannot be made -
+an emulator with no readable audio DMA pointer, say. Press **HELP** on the main
+screen for the test itself.
 
-The audio DMA needs neither constant - it is clocked from the fixed 40.5MHz system
-clock, confirmed by `simple1.mma` passing on NTSC hardware.
+**And they are per core.** NTSC measured 991,258 on an older core - 3.08% low,
+the 63-cycle raster line - and 1,020,785 on a newer one where that is fixed.
+Three per cent is half a semitone of tuning and three seconds a minute of drift,
+so after a core update press HELP and re-read them rather than assuming. PAL came
+back identical to the byte on both cores, which is what you would expect of a
+fault that only ever lived in the NTSC raster line.
+
+The audio DMA needs none of them - it is clocked from the fixed 40.5MHz system
+clock, which is why it is the reference the whole measurement rests on.
+
+**Do not copy 1022730 back** from the AnotherWorld fork when the streaming engine
+is folded in. It is the C64-derived figure and it was never measured here.
 
 ## Voice patches and wave tables
 

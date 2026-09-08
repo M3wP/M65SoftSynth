@@ -343,11 +343,16 @@ in `src/benito.s`. **All four are measured.**
 | | SID | CIA |
 |---|---|---|
 | PAL | 982,795 | 982,795 |
-| NTSC | 991,258 | 991,258 |
+| NTSC | 1,020,785 | 1,020,785 |
 
 Equal within each standard because `Fsid` and `Fcia` measured equal — one clock
 feeds both — but they are still **four constants and must stay that way**. That
 they happen to match is a fact about this hardware, not a licence to merge them.
+
+The NTSC pair is the **newer core's** figure. The older core measured 991,258,
+and everything below this point was written against it — see [the core version
+matters](#the-core-version-matters-and-it-is-already-fixed), which is where that
+3.08% went. Swap back to that core and these two go back with it.
 
 What they replaced, and what that cost:
 
