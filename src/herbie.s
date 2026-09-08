@@ -10,33 +10,72 @@
 ;Herbie
 ;===========================================================
 ;
-;The OPL2 driver.  Minimal, and deliberately so: one hardware
-;channel, one hard coded patch, one note at a time.
+;The OPL2 device.  Nine melodic voices, thirty two patches out
+;of the bank, rhythm mode's five drums, and the chip globals.
 ;
-;IT EXISTS TO ANSWER ONE QUESTION.  The F-number table scales
-;with the chip's sample rate, and nothing establishes what the
-;core clocks the OPL from - 3.579545MHz is what an AdLib CARD
-;used, not a promise this machine makes, and being wrong by
-;40.5/11 would be a quarter tone.  See doc/OPL.md.
+;It began as a measurement rig - one channel, one hard coded
+;patch, one note at a time - and the header said so for far
+;longer than it was true.  What is here now:
 ;
-;The timers would have measured it silently and they are not
-;implemented, confirmed on hardware.  So it has to be heard:
-;this note beaten against the DAC's calibrated sine, which is
+;  voices	nine, allocated MONO or POLY through
+;		_herbieAllocVoice.  Round robin from
+;		valBenVCur0, which is the SID's cursor as well
+;		- a channel has exactly one device, so the two
+;		can never want it at once.
+;  patches	recBenOPc0, thirty two of them, because
+;		benitoAcceptPBPage masks the index to $1F.
+;		herbieProgram and _herbieOper write the pair of
+;		operators from the record.
+;  rhythm	BD, SD, HH, TOM and TC on the $BD triggers.
+;		FIVE DRUMS BUT THREE PITCHES - SD and HH share
+;		channel 7, TOM and TC channel 8.  That is the
+;		chip, not a simplification.
+;  level	_herbieAtten and _herbieChanAtt sum velocity,
+;		CC 11 and CC 7 in the log domain, so the three
+;		attenuations add and the CNT rule is applied
+;		once.  Drums hear them too.
+;  pitch	bend, portamento and vibrato all arrive as one
+;		signed offset in 256ths of a semitone - the
+;		same valBenPBOf0 the SID and the DAC use - and
+;		_herbieVPitch interpolates the F-number across
+;		it.  No per-voice pitch state of herbie's own.
+;
+;THE QUESTION IT WAS BUILT TO ASK HAS AN ANSWER.  The F-number
+;table scales with the chip's sample rate, and nothing
+;established what this core clocks its OPL from; 3.579545MHz is
+;what an AdLib CARD used, not a promise this machine makes.
+;The timers that would have measured it silently are not
+;implemented, confirmed on hardware, so it was heard instead -
+;this chip beaten against the DAC's calibrated sine, which is
 ;exact at A4 and A3.
 ;
-;SO IT MAKES THE PUREST TONE THE CHIP CAN.  Both operators are
-;sines, the connection is ADDITIVE, and the modulator is
-;silenced with TL at maximum attenuation - so what leaves the
-;chip is one operator alone.  Beats are countable against a
-;sine and very much less so against anything with harmonics.
-;That is not a placeholder patch, it is the instrument this
-;measurement needs.
+;	fs = 49,124Hz, measured 2026-09-05
 ;
-;WHAT IS NOT HERE: patches, polyphony, rhythm mode, envelopes
-;worth the name, bend, and any connection to the device map or
-;the patch bank.  All of it is designed in doc/OPL.md, and none
-;of it can be built honestly until fs is known - every constant
-;in that design rests on it.
+;NOT the AdLib card's 49,715.9Hz, which is 20.8 cents out.  Had
+;the assumed table shipped, every FM note would have sounded a
+;fifth of a semitone flat against the SIDs and the samples.
+;doc/OPL.md:561 has the measurement and the arithmetic; the
+;table below is anchored on it, A=440 at MIDI 69, and the range
+;is MIDI 19 to 114.
+;
+;WHAT IS STILL NOT HERE, and will not be:
+;
+;  the chip's own LFOs.  Neither has a rate control at all -
+;  tremolo is fixed at 3.7Hz and vibrato at 6.1Hz, each has a
+;  single depth BIT, and both bits are chip GLOBAL.  A
+;  controller aimed at them would reach four discrete states
+;  and would move every channel on the chip at once.  The
+;  engine's own vibrato is continuous, per channel, and runs at
+;  the 250Hz modulation clock, so the AM and VIB switches stay
+;  PATCH data - a character choice, not a controller.
+;  doc/OPL.md:270.
+;
+;  OPL3.  This is an OPL2 and the extra registers are not
+;  there; the SBI import reports the OPL3 bits it is dropping
+;  rather than pretending they applied.
+;
+;See doc/OPL.md for the design and doc/OPLDESIGNER.md for what
+;the patch editor exposes.
 ;
 ;===========================================================
 
