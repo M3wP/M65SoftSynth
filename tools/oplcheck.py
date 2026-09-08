@@ -45,8 +45,17 @@ FNMAX = 0x3FF
 BLKMAX_FIELD = 7
 
 
-def grab(label, nxt):
-    return SRC.split(label + ':', 1)[1].split(nxt, 1)[0]
+def grab(label, nxt=None):
+    """Everything under `label`, up to the next top level label.
+
+    `nxt` is accepted and ignored.  It used to be the anchor, which tied
+    every table to whatever happened to be declared after it - and when
+    the device split moved those neighbours into other files, str.split
+    quietly returned the whole rest of the file rather than failing.
+    """
+    body = SRC.split(label + ':', 1)[1]
+    m = re.search(r'^[A-Za-z_][A-Za-z0-9_]*:', body, re.M)
+    return body[:m.start()] if m else body
 
 
 def const(name):

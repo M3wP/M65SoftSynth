@@ -496,6 +496,22 @@ valHrbMixer:
 	.byte		$FC, $1A, $FD, $B3
 
 
+;The OPL patches.  Thirty two rather than the voice side's sixty
+;four, because benitoAcceptPBPage masks the index to $1F - the wire
+;allows 0 to 127 and widening needs nothing from the protocol.
+	.export	recBenOPc0
+
+recBenOPc0:
+	.repeat	VAL_BEN_NUMOPCH * .sizeof(BEN_OPCH_REF)
+	.byte		$00
+	.endrepeat
+
+idxBenOPc0:
+	.repeat	VAL_BEN_NUMOPCH, I
+	.word		recBenOPc0 + ( .sizeof(BEN_OPCH_REF) * I )
+	.endrepeat
+
+
 ;-----------------------------------------------------------
 _herbieWrite:
 ;-----------------------------------------------------------
@@ -1525,6 +1541,131 @@ _herbieVPitch:
 
 
 ;-----------------------------------------------------------
+_herbieNextVoice:
+;-----------------------------------------------------------
+;	Step .X to the next OPL voice owned by valBenCurCh, carry
+;	clear.  Carry set when there are no more.  Start with .X=$FF.
+;
+;	_benitoNextVoice's opposite number, and separate rather than
+;	a device test inside it because both are on the hot path and
+;	they index different arrays of different lengths.
+
+@loop0:
+		INX
+		CPX	#VAL_BEN_NUMOVCE
+		BCS	@done
+
+		LDA	valHrbChn0, X
+		CMP	valBenCurCh
+		BNE	@loop0
+
+		CLC
+		RTS
+
+@done:
+		SEC
+		RTS
+
+
+;-----------------------------------------------------------
+_herbieAllocVoice:
+;-----------------------------------------------------------
+;	Pick the OPL voice a note on should sound.  valBenCurCh is
+;	the channel and .X the voice the map gives it; returns the
+;	voice in .X, carry clear.  Carry set means there is nothing
+;	to play on.
+;
+;	Line for line _benitoAllocVoice, over nine voices instead of
+;	twelve, with valHrbChn0 for ownership and valHrbKey0 and
+;	valHrbHld0 for busy.  Round robin rather than lowest first is
+;	what makes the walk order approximate oldest first, since the
+;	longest idle voice is the furthest from the cursor.
+;
+;	valBenVCur0 is shared with the SID's.  A channel has exactly
+;	one device, so the cursor can never be wanted for both at
+;	once - and it starts at 11, which is past the end here and
+;	simply wraps to 0 on the first note.
+
+		LDY	valBenCurCh
+		LDA	valBenChFlg0, Y
+		AND	#VAL_BEN_CHFLG_POLY
+		BNE	@poly
+
+;	MONO takes the voice the map gives it - but only if the
+;	channel really owns it.  Two channels mapped to one voice is
+;	a bad map, and the one that lost the binding falling silent
+;	is kinder than it starting notes its own note offs can never
+;	find again.
+		LDA	valHrbChn0, X
+		CMP	valBenCurCh
+		BNE	@none
+
+		CLC
+		RTS
+
+@poly:
+;	valBenTmp0 is the fallback: the first voice the walk passes,
+;	stolen if nothing turns out to be idle.  $FF is none yet.
+		LDA	#$FF
+		STA	valBenTmp0
+
+		LDX	valBenVCur0, Y
+
+		LDY	#VAL_BEN_NUMOVCE
+@loop1:
+		INX
+		CPX	#VAL_BEN_NUMOVCE
+		BCC	@test1
+
+		LDX	#$00
+
+@test1:
+		LDA	valHrbChn0, X
+		CMP	valBenCurCh
+		BNE	@next1
+
+		LDA	valBenTmp0
+		CMP	#$FF
+		BNE	@idle1
+
+		STX	valBenTmp0
+
+@idle1:
+;	Idle means no key and nothing the pedal is holding.  A voice
+;	still running its release looks idle here, which is right -
+;	the note is over and the tail is worth less than the new one.
+		LDA	valHrbKey0, X
+		CMP	#$FF
+		BNE	@next1
+
+		LDA	valHrbHld0, X
+		BEQ	@take
+
+@next1:
+		DEY
+		BNE	@loop1
+
+;	Every voice busy, so steal
+		LDA	valBenTmp0
+		CMP	#$FF
+		BEQ	@none
+
+		TAX
+
+@take:
+		LDY	valBenCurCh
+		TXA
+		STA	valBenVCur0, Y
+
+		CLC
+		RTS
+
+@none:
+		SEC
+		RTS
+
+
+;-----------------------------------------------------------
 herbieVoiceOn:
 ;-----------------------------------------------------------
 ;	Sound valBenBuf0 + 1 on the OPL channel in .X, with the patch
@@ -1620,6 +1761,50 @@ herbieSilence:
 		STA	valHrbBD
 
 		JMP	_herbieBDWr
+
+
+;-----------------------------------------------------------
+_herbieSilenceChan:
+;-----------------------------------------------------------
+;	Silence every FM voice channel valBenCurCh owns, and every
+;	drum if it is a kit.
+;
+;	All Sound Off and All Notes Off come to the same thing here,
+;	unlike on the other two devices.  Dropping KEY-ON is the only
+;	stop the chip has - there is no TEST bit to halt an envelope
+;	mid-release - so the release always runs.
+
+		LDX	#$FF
+@loop0:
+		JSR	_herbieNextVoice
+		BCS	@drums0
+
+		JSR	herbieVoiceOff
+
+		BRA	@loop0
+
+@drums0:
+;	And the kit.  A PERKEY channel's notes are not on voices at
+;	all - each drum is its own hardware - so the walk above
+;	cannot have caught them.
+		LDY	valBenCurCh
+		LDA	valBenChFlg0, Y
+		AND	#VAL_BEN_CHFLG_PKEY
+		BEQ	@exit0
+
+		LDX	#$01
+@loop1:
+		PHX
+		TXA
+		JSR	herbieDrumOff
+		PLX
+
+		INX
+		CPX	#$06
+		BNE	@loop1
+
+@exit0:
+		RTS
 
 
 ;-----------------------------------------------------------

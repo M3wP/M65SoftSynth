@@ -54,6 +54,10 @@ bootstrap:
 
 	.include	"sandy.s"
 
+	.include	"amy.s"
+
+	.include	"robbie.s"
+
 	.include	"herbie.s"
 
 

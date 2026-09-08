@@ -37,7 +37,9 @@ into the middle of it - which is why the ethernet buffers are DMAed to and from
 | File | Role |
 |---|---|
 | `austin.s` | Prologue: zero page equates, addresses, the 32-bit math macros |
-| `benito.s` | The synth engine: patch bank, SID voices, audio DMA sample channels, MIDI event handling |
+| `benito.s` | The engine core: patch bank, MIDI event handling, the channel map, pitch and the modulation tick. Device code lives in `robbie.s`, `amy.s` and `herbie.s` |
+| `robbie.s` | The SID device: twelve voices across four chips, the filters, and the wave and pulse tables |
+| `amy.s` | The audio DMA device: four sample voices, their rates, levels and envelopes |
 | `felicity.s` | Patch bank and device map loading, the file name prompt, the CIA timer |
 | `basil.s` | Screen output - `displayPString`, `numConvPRTINT` |
 | `quincy.s` | Clock calibration at boot - see [CLOCKS.md](CLOCKS.md) |

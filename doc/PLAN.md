@@ -788,16 +788,20 @@ get a binary that carries only what it asked for.
 Each step leaves a working build, and the flags are far easier to place once
 each device's code is contiguous.
 
-1. **Move the three routines that are already in the wrong file.**
-   `_herbieNextVoice` and `_herbieAllocVoice` are in `benito.s`, and so is
-   `_benitoSilenceOPL`. All three belong in `herbie.s`. Free, no behaviour
-   change, and it proves the seam before two new files are cut along it.
-2. **`amy.s` - the DAC.** `_benitoCalcSmpCtrl`, `_benitoCalcSmpRate`,
+1. ~~**Move the three routines that are already in the wrong file.**~~
+   **Done.** `_herbieNextVoice` and `_herbieAllocVoice` went across
+   untouched; `_benitoSilenceOPL` went with them as `_herbieSilenceChan`,
+   beside the `herbieSilence` it is the per-channel sibling of.
+2. ~~**`amy.s` - the DAC.**~~ **Done.** `_benitoCalcSmpCtrl`, `_benitoCalcSmpRate`,
    `_benitoDACKeep`, `_benitoDACSwing`, `_benitoDACRate`, `_benitoInitDACs`,
    `_benitoDACGain`, `_benitoSetDACLvl`, the four `_benitoDACEnv*`,
    `_benitoDPrtStep`, all the `valBenD*` arrays and `recBenSPc0`/`idxBenSPc0`.
    Fewer tendrils than the SID set, so it is the one to cut first.
-3. **`robbie.s` - the SID.** The `_benitoWrSID*` trio, `_benitoGetSIDBase`,
+3. ~~**`robbie.s` - the SID.**~~ **Done.** The OPL patch records went
+   across to `herbie.s` in the same pass - they had been sitting between
+   the SID's voice patches and the glide table for no reason but the order
+   they were written in.
+   **`robbie.s` - the SID, as cut:** The `_benitoWrSID*` trio, `_benitoGetSIDBase`,
    `_benitoSVol`, the six filter routines, `_benitoInitSIDs`,
    `_benitoCalcBFrq`, `_benitoCalcSIDFreq`, `_benitoVExpr`,
    `_benitoScaleSus`, the wave and pulse table walkers, `_benitoVPrtStep`,
@@ -806,6 +810,60 @@ each device's code is contiguous.
    A flag that drops a device but leaves `valHrb*` or `valBenD*` standing has
    saved code and no RAM, which is the half of it that matters least.
 5. **Effect flags**, last.
+
+### How steps 1 to 3 were checked
+
+**The assembled size did not move by a byte.** Both programs came out at
+exactly 29,448 and 38,049 through all three steps, with the exported symbol
+set unchanged at 41 - so nothing was dropped, nothing was duplicated, and
+every routine still assembles to the length it did. That is the whole reason
+**nothing was renamed**: fourteen DAC routines and twenty labels are reached
+from `benito.s`, `delia.s`, the tools and the docs, and a rename would have
+made the size check meaningless at exactly the moment it was worth the most.
+The sweep to `_amy*` and `_robbie*` names is mechanical and can happen on its
+own.
+
+`benito.s` went from 9,413 lines to 6,239. `amy.s` is 1,377, `robbie.s`
+1,741, and `herbie.s` grew to 2,372.
+
+### What the move actually turned up
+
+Three things, none of them the ones expected:
+
+**`bendcheck.py` broke, and the way it broke matters.** Its `grab(label,
+nxt)` took a table as everything between one label and the *name of whatever
+happened to follow it*. Both anchors moved to other files, and `str.split`
+does not complain when its separator is absent - it returns the whole
+remainder - so the fraction table came back with 653 entries instead of 256
+and asserted, while the note table came back correct purely by luck, because
+`.hiword(` appears nowhere else in the file. `grab` now stops at the next
+label and ignores its second argument; `oplcheck.py` had the identical
+routine and survived by chance, so it was fixed too.
+
+**Two comments were attached to the wrong declaration**, and only moving the
+code showed it. The CC 7 / CC 10 comment describing `valBenVol0` and
+`valBenPan0` sat three declarations early, above `valBenDVel0`. And the
+envelope step comment sat above the *portamento* step comment, both of them
+above `valBenPSt0`, leaving `valBenESt0` - the table the first one actually
+describes - with nothing above it at all. Both now sit where they belong.
+
+**Several labels are named for one device and read by three.** This is the
+list step 4 has to work from, because each one is a flag that cannot simply
+follow its name:
+
+| label | name says | actually read by |
+|---|---|---|
+| `valBenAtk0`, `valBenDcy0`, `valBenRel0` | the SID's four bit fields | SID, DAC and OPL |
+| `valBenNFL0`, `valBenNFH0` | the SID note table | the DAC too, via `__BEN_LDNOTEFREQ`. `_benitoCalcSIDFreq` only *reads* it to build `valBenSFq0` |
+| `valBenVol0` | a DAC level | the OPL reads it as an attenuation |
+| `valBenVCur0` | the SID allocator cursor | `_herbieAllocVoice` shares it |
+| `valBenDrum0`, `valBenDMBuf0` | a DAC array, by the D | core: the drum map and the channel map staging |
+| `valBenSIDCS` | the SID clock | quincy's calibration display |
+
+The DAC constants at the top of `benito.s` also stayed put - they are
+interleaved with the SID and pitch ones, and they assemble to nothing, so
+they cost a DAC-less build nothing either. Moving them would only have made
+the size check noisier.
 
 ### What cannot move, and is where the work actually is
 
