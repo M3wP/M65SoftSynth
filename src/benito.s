@@ -6,6 +6,55 @@
 ;	for commercial.  See LICENSE.  Ask; for anything
 ;	non-commercial the answer is very likely yes.
 
+;===========================================================
+;Benito
+;===========================================================
+;
+;The engine core.  What is left after the devices came out:
+;the patch bank, MIDI event handling, the channel map, pitch,
+;and the modulation tick that drives all three.
+;
+;It was nine and a half thousand lines of every device at once
+;until robbie.s took the SID and amy.s the DAC, herbie.s having
+;been written outside from the start.  What stayed did so for a
+;reason, and the reasons are the ones the build flags have to
+;respect:
+;
+;  the note table	valBenNFL0 and valBenNFH0, in milliHz.
+;			It reads like the SID's and is not - the
+;			DAC reads it through __BEN_LDNOTEFREQ, and
+;			robbie only reads it to build valBenSFq0.
+;  the bend ratios	valBenFrL0 and valBenFrH0, and the glide
+;			step valBenPSt0.  Bend, vibrato and
+;			portamento converge on one signed offset in
+;			256ths of a semitone, and all three devices
+;			consume that same offset.
+;  the quarter sine	valBenSinT0.  The DAC's pan reads it and
+;			the LFO reads it; it is arithmetic, not
+;			device state.
+;  channel state	valBenVol0, valBenPan0, valBenExpr0,
+;			valBenAtk0/Dcy0/Rel0, valBenPedal0.  Named
+;			for whichever device read them first and
+;			read by all three now.
+;  the maps		valBenChDev0, valBenChVce0, valBenChFlg0,
+;			valBenDrum0 and valBenDMBuf0 - the last two
+;			core despite the D.
+;
+;AND THE PART THAT IS NOT CUT YET.  _benitoNoteOn, _benitoNoteOff,
+;_benitoCCChange and a dozen more branch on which device a channel
+;drives, and every device flag has to remove a branch from each.
+;That is the whole risk of the flag work, because a removed branch
+;that falls through instead of leaving does not fail to build - it
+;plays the wrong thing.
+;
+;tools/devscan.py is the inventory.  It classifies every one of
+;those sites and insists that any which reaches a device BY
+;ELIMINATION carries a ;DEVSCAN: note saying what a flag must do
+;there.  Run it with --strict before writing a define.
+;
+;===========================================================
+
+
 ;Audio DMA rate factor.  The audio DMA advances the sample
 ;pointer by rate / 2^24 every 40.5MHz clock, so
 ;
@@ -3645,6 +3694,12 @@ _benitoCCChange:
 		LBNE	@exit2
 
 		LDA	valBenTmp3
+
+;DEVSCAN: OPL and DAC are named; SID is @zsid, reached by falling past
+;	both.  DEF_DEV_SID must therefore take `BNE @zsid` with the arm
+;	and send the no-match to @exit2 instead - dropping only the arm
+;	would leave a DAC channel running the SID's frequency write.
+;	Dropping the OPL or the DAC is a pair each and touches nothing.
 		CMP	#VAL_BEN_DEV_OPL
 		BNE	@ztstdac
 
@@ -4891,6 +4946,11 @@ _benitoPedalUp:
 		JSR	_benitoChanDev
 		BCS	@exit
 
+;DEVSCAN: OPL and SID are named and the no match LEAVES.  The DAC is
+;	absent on purpose rather than by elimination - the pedal does
+;	nothing at all on a sample channel, because no DAC note off
+;	consults valBenPedal0, so there is never anything held for this
+;	to release.  Either flag is a pair each and nothing follows.
 		CMP	#VAL_BEN_DEV_OPL
 		BEQ	@opl0
 
@@ -5491,6 +5551,11 @@ _benitoNotePatch:
 		BEQ	@none
 
 		LDY	valBenTmp2
+
+;DEVSCAN: OPL and SID are named; the DAC is @samp, reached by falling
+;	past both.  DEF_DEV_DAC must take `BNE @samp` with the arm and
+;	send the no-match to @none instead - dropping only the arm would
+;	leave an OPL kit reading the sample patch table.
 		CPY	#VAL_BEN_DEV_OPL
 		BEQ	@opch
 

@@ -94,6 +94,7 @@ dependency-free and runs on any Python 3.
 | `mkoplkit.py` | Builds an OPL test bank: the five rhythm-mode drum patches, authored here because no imported collection has any, plus melodic patches picked one per FM ratio so a test bank is not six of the same thing |
 | `sbiimport.py` | Reads AdLib SBI instruments into M65B OPL records. De-interleaves the operator bytes, translates the percussion numbering, and refuses extended fields that do not look like extended fields. `--report` describes a collection without writing anything |
 | `oplcheck.py` | The same for the OPL: reads the F-number table out of `herbie.s`, models `_herbieFreq`, and walks every note against every bend offset. `--rate` regenerates the table for a newly measured sample rate |
+| `devscan.py` | Every place the engine branches on which device a channel drives, classified. Built for the build flag work: a chain that reaches a device **by elimination** is one whose fall-through device cannot be flagged out without editing the site, and `--strict` fails unless each of those carries a `;DEVSCAN:` note saying what a flag must do there |
 | `scottcheck.py` | 25 checks on the SysEx protocol, including a transcription of `scott.s` run against the real streams |
 | `fraucheck.py` | Reads the `.byte` table out of `frau.s` and walks it as a DNS message |
 
@@ -1262,14 +1263,26 @@ oversight.
 
 CC 64, 64 and up meaning down. `valBenPedal0` holds it per channel.
 
+**It works on SID and FM channels and does nothing on a sample channel.** No
+DAC note off consults `valBenPedal0`, so a sample note releases the moment its
+note off arrives whatever the pedal is doing - and `_benitoPedalUp` therefore
+has nothing to release for one either. That is a gap rather than a fault: it
+would want its own held state per sample voice, and the DAC's release is
+already an envelope rather than a gate. It is listed in `FORTESTERS.md`
+alongside the other per-device controller limits.
+
 A note off arriving while the pedal is down clears the key as usual - the note
 is logically over and a new one may take the voice - but does **not** clear
 GATE. `BEN_SCHN_DATA::hold` is then the only record that the voice is still
 sounding, since the key has gone. Lifting the pedal clears GATE and the release
 finally runs.
 
-`_benitoPedalUp` does that, and Reset All Controllers calls it too, as the spec
-asks.
+The OPL follows that rule word for word, with `valHrbHld0` for `hold` and
+`herbieVoiceOff` for the release - dropping KEY-ON is the only stop the chip
+has, so its release always runs.
+
+`_benitoPedalUp` does that for both, and Reset All Controllers calls it too, as
+the spec asks.
 
 **The pedal cannot hold two notes on one channel.** A note on clears `hold` and
 takes the voice, so playing into a held note replaces it rather than adding to

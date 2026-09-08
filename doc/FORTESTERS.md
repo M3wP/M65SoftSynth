@@ -158,7 +158,7 @@ channel numbers.
 | 7 | channel volume — per channel on samples and FM; on a SID it is the **chip's** master volume, see below |
 | 10 | pan — **sample channels only**, SID panning is not built yet |
 | 11 | expression — on an FM channel it goes back **up**, which a SID's cannot |
-| 64 | sustain pedal |
+| 64 | sustain pedal — SID and FM. **Not** sample channels |
 | 5 | portamento time — higher is slower, 0 is a jump |
 | 65 | portamento on/off |
 | 67 *or* 80 | loop suppression — see below. **Not** the soft pedal |
