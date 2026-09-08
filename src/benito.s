@@ -4498,16 +4498,20 @@ _benitoNoteOn:
 		STA	recBenSIDG + BEN_SIDC_GHOST::wmsk
 
 ;	No patch at all still wants a width seated, or a default patch
-;	asking for PULSE would play whatever the last note left behind
+;	asking for PULSE would play whatever the last note left behind.
+;	There is no hrp to consult here, so it is always a square.
 		LDX	valBenCurVc
 
 		LDA	#$00
 		STA	valBenVPli0, X
 		STA	valBenVPlc0, X
 		STA	valBenVPsw0, X
+		STA	valBenVPfl0, X
 		STA	valBenVPwL0, X
 		LDA	#$08
 		STA	valBenVPwH0, X
+		LDA	#$0F
+		STA	valBenVPbn0, X
 
 		JMP	@nopulse
 
@@ -4559,18 +4563,53 @@ _benitoNoteOn:
 
 @tstpulse:
 ;	A new note starts the pulse table at the beginning, with nothing
-;	sweeping and a square seated under it - so a table whose first
-;	entry is a SWEEP rather than a SET starts somewhere sensible.
+;	sweeping and the whole register to sweep in - so a table whose
+;	first entry is a SWEEP rather than a SET starts somewhere
+;	sensible, and one note's BOUNDS cannot leak into the next.
 		LDX	valBenCurVc
 
 		LDA	#$00
 		STA	valBenVPli0, X
 		STA	valBenVPlc0, X
 		STA	valBenVPsw0, X
+		STA	valBenVPfl0, X
+		LDA	#$0F
+		STA	valBenVPbn0, X
+
+;	The width itself is the patch's call - hrp's low nibble.  It
+;	cannot be a table entry: the width is seated before the table
+;	runs, so an entry asking to keep it would arrive too late.
+		LDY	#BEN_VPCH_REF::core + BEN_VPCH_CORE::hrp
+		LDA	(ptrBenitoA32 + 2), Y
+		AND	#$0F
+
+		CMP	#$01
+		BEQ	@pwdone
+
+		CMP	#$02
+		BEQ	@pwrand
+
+;	0, and every reserved value, is a square
+		LDA	#$00
 		STA	valBenVPwL0, X
 		LDA	#$08
 		STA	valBenVPwH0, X
 
+		JMP	@pwdone
+
+@pwrand:
+;	The FULL register, deliberately, and it does not honour BOUNDS -
+;	those come from a table entry that has not run yet, and coupling
+;	the two would mean moving the band into the patch as well.  A
+;	following SET or SWEEP collects it back within a tick or two.
+		JSR	_benitoPRand
+		STA	valBenVPwL0, X
+
+		JSR	_benitoPRand
+		AND	#$0F
+		STA	valBenVPwH0, X
+
+@pwdone:
 		LDY	#BEN_VPCH_REF::psiz
 		LDA	(ptrBenitoA32 + 2), Y
 		BEQ	@nopulse

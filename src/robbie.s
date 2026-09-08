@@ -255,6 +255,27 @@ valBenVPsw0:
 	.byte		$00
 	.endrepeat
 
+;The sweep's flags, from the low nibble of the $2N that set the rate.
+;Bit 0 BOUNCE, bit 1 ONCE, bits 2-3 reserved.  $20 is zero and is the
+;saturating sweep every existing patch already holds.
+valBenVPfl0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$00
+	.endrepeat
+
+;The band a sweep may travel in, as the raw $LH the BOUNDS entry gave:
+;low bound L<<8, high bound (H<<8) or $FF.  Naming SIXTEENTHS rather
+;than absolute values is what keeps the bound test a single byte
+;compare against the width's high nibble.
+;
+;$0F is the whole register, which is the saturation the sweep did
+;before bounds existed - so a table that never sets bounds is
+;unchanged.
+valBenVPbn0:
+	.repeat	VAL_BEN_NUMSVCE
+	.byte		$0F
+	.endrepeat
+
 valBenVBfqL0:
 	.repeat	VAL_BEN_NUMSVCE
 	.byte		$00
@@ -501,6 +522,34 @@ _benitoPWWrite:
 		RTS
 
 
+;Seed for _benitoPRand.  Fixed, and deliberately: a piece plays the
+;same way twice, which is worth more here than unpredictability.  Any
+;non-zero value does, since an LFSR at zero stays there.
+valBenRSeed:
+	.byte		$A5
+
+
+;-----------------------------------------------------------
+_benitoPRand:
+;-----------------------------------------------------------
+;	A fresh pseudo-random byte in .A, leaving .X and .Y alone.
+;
+;	Eight bit Galois LFSR, taps $B8.  It is only asked to keep
+;	repeated notes from starting on the same pulse width, so period
+;	and distribution matter far less than costing nothing.
+
+		LDA	valBenRSeed
+		ASL
+		BCC	@nofb
+
+		EOR	#$B8
+
+@nofb:
+		STA	valBenRSeed
+
+		RTS
+
+
 ;-----------------------------------------------------------
 _benitoProcPPls:
 ;-----------------------------------------------------------
@@ -511,8 +560,11 @@ _benitoProcPPls:
 ;
 ;		$00        no-op, advance
 ;		$01-$0F    delay: hold this entry for that many pulses
-;		$10-$1F    SET   width := ((cmd & $0F) << 8) | data
-;		$20-$2F    SWEEP width += data every pulse, data SIGNED
+;		$10-$1F    SET    width := ((cmd & $0F) << 8) | data
+;		$20-$2F    SWEEP  width += data every pulse, data SIGNED.
+;		                  cmd bit 0 BOUNCE, bit 1 ONCE
+;		$30        BOUNDS data is $LH, the sixteenths the sweep
+;		                  may travel between
 ;		$FF        jump; data is the target index
 ;
 ;	Everything else is reserved and advances like a no-op.
@@ -538,30 +590,74 @@ _benitoProcPPls:
 		ADC	valBenVPwH0, X
 		STA	valBenTmp1
 
-;	Saturate rather than wrap.  A wrapped width jumps from one extreme
-;	to the other and clicks; the rate is left alone, since SWEEP 0 is
-;	how a sweep is meant to stop.
-		CMP	#$10
-		BCC	@store
+;	Clamp rather than wrap.  A wrapped width jumps from one extreme to
+;	the other and clicks.
+;
+;	The high bound is the TOP of sixteenth H, so being past it is
+;	exactly "high byte greater than H" - no low byte compare, whatever
+;	the bounds are.
+		LDA	valBenVPbn0, X
+		AND	#$0F
 
+		CMP	valBenTmp1
+		BCS	@store
+
+		STA	valBenTmp1
 		LDA	#$FF
 		STA	valBenTmp0
-		LDA	#$0F
-		STA	valBenTmp1
 
-		JMP	@store
+		JMP	@bound
 
 @negs:
 		LDA	#$FF
 		ADC	valBenVPwH0, X
 		STA	valBenTmp1
 
-		CMP	#$80
+;	And the low bound is the BOTTOM of sixteenth L, so a high byte
+;	equal to L is still inside the band.
+		LDA	valBenVPbn0, X
+		LSR
+		LSR
+		LSR
+		LSR
+
+;	Underflow first: the add went below zero and left $FF in the high
+;	byte, which reads as ABOVE every bound rather than below it.
+		LDY	valBenTmp1
+		CPY	#$80
+		BCS	@low
+
+		CMP	valBenTmp1
+		BCC	@store
+		BEQ	@store
+
+@low:
+		STA	valBenTmp1
+		LDA	#$00
+		STA	valBenTmp0
+
+@bound:
+;	BOUNCE wins over ONCE - the two together are a bad entry and this
+;	is a cheaper answer than refusing it.  Neither flag parks at the
+;	bound, which is what every table written before bounds existed
+;	expects.
+		LDA	valBenVPfl0, X
+		LSR
+		BCS	@bounce
+
+		LSR
 		BCC	@store
 
 		LDA	#$00
-		STA	valBenTmp0
-		STA	valBenTmp1
+		STA	valBenVPsw0, X
+
+		JMP	@store
+
+@bounce:
+		SEC
+		LDA	#$00
+		SBC	valBenVPsw0, X
+		STA	valBenVPsw0, X
 
 @store:
 		LDA	valBenTmp0
@@ -596,8 +692,11 @@ _benitoProcPPls:
 		STA	valBenTmp0
 		PLA
 		CMP	valBenTmp0
-		BCS	@write
+		BCC	@run
 
+		JMP	@write
+
+@run:
 		JSR	_benitoTblSeek
 
 		LDZ	#$00
@@ -647,12 +746,57 @@ _benitoProcPPls:
 
 @tstswp:
 		CMP	#$30
-		BCS	@tstjmp
+		BCS	@tstbnd
+
+		AND	#$0F
+		STA	valBenVPfl0, X
 
 		INZ
 		NOP
 		LDA	(ptrBenitoB32), Z
 		STA	valBenVPsw0, X
+
+		JMP	@donepls
+
+@tstbnd:
+;	$30 alone; $31-$3F stay reserved
+		CMP	#$31
+		BCS	@tstjmp
+
+;	BOUNDS.  $LH names the sixteenths the sweep may travel between,
+;	and it is VOICE state rather than part of any one sweep - so one
+;	entry at the top of a table governs every sweep below it.
+;
+;	It does not move the width.  A width already outside the new band
+;	is left where it is and the sweep meets the bound in whichever
+;	direction it is travelling, which makes BOUNDS before or after a
+;	SET both mean something sensible.
+		INZ
+		NOP
+		LDA	(ptrBenitoB32), Z
+		STA	valBenTmp1
+
+		AND	#$0F
+		STA	valBenTmp0
+
+		LDA	valBenTmp1
+		LSR
+		LSR
+		LSR
+		LSR
+
+		CMP	valBenTmp0
+		BEQ	@bndok
+		BCC	@bndok
+
+;	L above H is a bad entry.  Take it as the whole register rather
+;	than inventing a behaviour for it.
+		LDA	#$0F
+		STA	valBenTmp1
+
+@bndok:
+		LDA	valBenTmp1
+		STA	valBenVPbn0, X
 
 		JMP	@donepls
 
@@ -1082,14 +1226,18 @@ _benitoInitSIDs:
 		LDA	#$20
 		STA	valBenVGat0, X
 
-;	Nothing is sweeping, and every width is a square
+;	Nothing is sweeping, every width is a square, and the band is the
+;	whole register
 		LDA	#$00
 		STA	valBenVPli0, X
 		STA	valBenVPlc0, X
 		STA	valBenVPsw0, X
+		STA	valBenVPfl0, X
 		STA	valBenVPwL0, X
 		LDA	#$08
 		STA	valBenVPwH0, X
+		LDA	#$0F
+		STA	valBenVPbn0, X
 
 ;	Nothing is sounding, so nothing is bent, sustaining or held.
 ;	The owning channel is NOT cleared - that comes from the channel

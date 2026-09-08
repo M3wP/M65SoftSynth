@@ -604,31 +604,85 @@ Delays are for timing **what comes after** a sweep, not for the sweep itself.
 editor and it is not — it is the brake. A `Set width` under a running sweep will
 be dragged straight off the value it just asked for.
 
-### Sweeps do not bounce
+### Bounds, and bouncing between them
 
-A sweep runs one way and **saturates** — it parks at `$0FFF` or `$0000` and
-stays there. That is deliberate: a width that wrapped would jump from one
-extreme to the other and click.
+A plain sweep runs one way and **parks** at the end of its band. A width that
+wrapped would jump from one extreme to the other and click, so it never wraps.
 
-To go back and forth, build it:
+**`BOUNDS` sets the band.** Its argument is two hex digits naming
+**sixteenths** of the register — `B48` is `$400` to `$8FF`, `B0F` is the whole
+thing:
 
-    0: SWEEP +64
-    1: DELAY 15
-    2: DELAY 15
-    3: DELAY 15
-    4: DELAY 15      <- 60 steps of upward drift
-    5: SWEEP -64
-    6: DELAY 15
-    7: DELAY 15
-    8: DELAY 15
-    9: DELAY 15
-    10: JUMP -> 0
+| | band | what it is |
+|---|---|---|
+| `B0F` | `$000`–`$FFF` | everything. The default, and what a table without a `BOUNDS` gets |
+| `B48` | `$400`–`$8FF` | breathes either side of square |
+| `B8B` | `$800`–`$BFF` | square and thinner only, never fatter |
+| `B77` | `$700`–`$7FF` | one sixteenth — a shimmer just under square |
 
-Three things make that easier than it looks:
+It is **voice state, not part of a sweep**, so one entry at the top of a table
+governs every sweep below it. It does not move the width: a width already
+outside the new band stays where it is and meets the bound in whichever
+direction it happens to be travelling.
 
-- **Saturation is forgiving.** Once the width hits an end it stays there, so the
-  delays do not have to match the sweep length. Overshoot on purpose and you get
-  sweep-then-hold, which is usually what you wanted.
+**`SWEEP` takes a flag for what happens at the bound.** In InsDesigner and in
+`mkbank` these are the `B` and `O` suffixes — `W16B`, `W16O`:
+
+| | at the bound |
+|---|---|
+| plain | parks there. The rate keeps running, so widening the band later sets it off again |
+| **B**, bounce | turns round and heads back |
+| **O**, once | the rate is zeroed. It stops there for good, whatever the band does afterwards |
+
+So the whole ten-entry back-and-forth that this section used to describe is now
+**three entries and no jump**:
+
+    0: BOUNDS $48
+    1: SET $400
+    2: SWEEP +16 BOUNCE
+
+The table runs out after entry 2 and the sweep outlives it, breathing between
+`$400` and `$8FF` for as long as the note is held.
+
+Two things worth knowing:
+
+- **`B` beats `O`.** Both flags on one entry is a bad entry; the engine takes
+  the bounce and ignores the once. `mkbank` refuses it outright.
+- **The bounds are exact.** A rate that overshoots is clamped to the bound
+  before it turns, so the band is the band whatever the rate is — you do not
+  have to make the rate divide the range.
+- **The ends of the register are not musical.** `$000` is silence and `$FFF` is
+  a spike one 4096th of a cycle wide, which reads as a note petering out into
+  static rather than as a wide pulse. That is the SID and not a fault, but it
+  means a band ending at `$F` throws away the last thing you can hear. `B0C`
+  is about as open as stays useful.
+
+### How a note starts its width
+
+By default every note starts at `$800`, a square. For a PWM patch that is the
+wrong default and always was: repeated notes come out identical, which is the
+machine-gun problem under another name. The voice patch's **hard restart pulse**
+field chooses:
+
+| | at note on |
+|---|---|
+| `SQUARE` | `$800`. What happens today, and what every existing patch does |
+| `KEEP` | leave the width alone, so it carries on from the last note |
+| `RANDOM` | somewhere random in the whole register |
+
+`KEEP` is the one to reach for. It gives an evolving pad for nothing, and it is
+also how a sweep spans **several notes** — the width carries across the note on
+and the table re-establishes the same rate, so the drift continues through a
+phrase instead of restarting on every key.
+
+`RANDOM` is the **full register** and deliberately does **not** honour
+`BOUNDS` — the bounds come from a table entry that has not run yet at note-on
+time. A following `SET` or `SWEEP` collects the width back within a tick or
+two, so in practice the difference is not audible; it is only worth knowing if
+you are watching the first pulse of a note.
+
+### `Delay` and `Jump`, which have not changed
+
 - **`Delay` maxes at 15 steps** — 225ms at 125bpm — so long holds mean chaining
   several. This is the coarsest part of the whole system.
 - **`Jump` costs a step.** It sets the index and writes; it does not execute the
@@ -649,6 +703,10 @@ Steps to cross the full 0–4095 range, and the time at 125bpm:
 ±127 crosses the range in about half a second. Anything under ±4 is slower than
 most notes last, which is fine if what you want is drift rather than a sweep.
 
+Those are full-range figures. Inside a band the sweep is that much quicker —
+`B48` is a third of the register, so ±16 crosses it in about 1.3s and back
+again in the same, which is a comfortable breathing rate.
+
 The value is **signed**, and InsDesigner takes it that way — type `-6` and it
 stores `$FA`. The list shows `Sweep -6` and `Sweep +6` so you can read a table
 back at a glance.
@@ -660,19 +718,17 @@ Said plainly, because you will find these anyway:
 
 - **No SID panning.** Voices are where the wiring puts them. Panning needs the
   mixer coefficients and is a later job. CC 10 works on sample channels only.
-- **No portamento.**
-- **No pitch bend on sample channels** — the rate calculation would have to be
-  redone with a stored base rate.
 - **Table stepping follows tempo.** Deliberate, and the same as a tracker's, but
   it means a tempo change moves your modulation with it. Vibrato does *not* —
   that has a speed in Hz and is independent.
-- **InsDesigner cannot save or load a bank.** A bank exists until you close the
-  app, and *Attach to MID* is the only output. This is the biggest gap.
-- **Samples live in chip RAM, 64K each.** Attic-RAM streaming is designed but not
-  built.
-- **No OPL2.** Allowed for in the device map, not implemented.
-- **Nothing is validated.** An impossible map is simply allowed to misbehave —
-  the tool is where mistakes get explained, not the player.
+- **No pulse width controller.** The pulse table is the only way to move a
+  width, and it is patch data — so a width the *player* drives through a phrase
+  is not expressible. `KEEP` covers a drift across several notes; it does not
+  cover a hand on a wheel.
+- **The player validates nothing.** InsDesigner explains a blocked channel and
+  warns when a drum map drops duplicates, but neither end *refuses* an
+  impossible map — it is simply allowed to misbehave. The tool is where
+  mistakes get explained.
 
 
 ## Things that will bite you
@@ -726,6 +782,7 @@ Said plainly, because you will find these anyway:
 | `ring1`, `sync1`, `sync2` | ring mod, hard sync, sync with filter sweeps |
 | `wave1` | the wave table Delay command at four speeds |
 | `pulse1` | the pulse table — square, narrow, PWM sweep, one-way drift |
+| `pulse2` | bounds, bounce, once, and the note-on width. Parts 3 and 4 are a **pair** — plain and once are identical until the band widens under them, so they must end at different widths. Parts 5 and 6 are eight short notes each: 5 drifts, 6 scatters. No part parks at `$000` or `$FFF`, on purpose — see below |
 | `demo1` | all of it at once, sixteen bars |
 | `demo2` | **the FM chip** - bass, chords and lead against a drum kit, ten bars, one OPL |
 

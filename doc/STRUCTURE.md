@@ -591,10 +591,11 @@ and `wtbl` in `BEN_VPCH_REF`, subtype `$02` in the bank - stepped by
 | `$00` | no-op - advance, changing nothing |
 | `$01`-`$0F` | delay - hold this entry for that many pulses |
 | `$10`-`$1F` | **set**: width := `((cmd & $0F) << 8) | data`, twelve bits |
-| `$20`-`$2F` | **sweep**: width += `data` every pulse, `data` **signed** |
+| `$20`-`$2F` | **sweep**: width += `data` every pulse, `data` **signed**. Low nibble is flags: bit 0 `BOUNCE`, bit 1 `ONCE` |
+| `$30` | **bounds**: `data` is `$LH`, the sixteenths the sweep may travel between |
 | `$FF` | jump; the second byte is the target index |
 
-Everything else is reserved and advances like a no-op.
+Everything else is reserved and advances like a no-op, `$31`-`$3F` included.
 
 **The sweep is applied before the table steps**, so a `set` landing on this pulse
 is not immediately dragged off the value it just asked for. A sweep keeps running
@@ -602,9 +603,46 @@ through the delays after it - that is what makes a slow drift three entries rath
 than sixty - and through the end of the table, since it is voice state and not a
 table position.
 
-The width **saturates** at `$000` and `$FFF` rather than wrapping. A wrap would
-jump the width from one extreme to the other and click. The rate is left alone
-when it saturates; `sweep 0` is how a sweep is meant to stop.
+### Bounds
+
+`low = L << 8`, `high = (H << 8) | $FF`. The asymmetry is the point: the two
+nibbles tile the register with no gap and no overlap, so "past the bound" is a
+compare of the width's **high byte alone** against `L` or `H` - the same single
+byte test the fixed `$000`/`$FFF` saturation already made, with the constant
+replaced by a variable.
+
+`$0F` is the whole register, which is that old saturation exactly, so a table
+that never sets bounds is unchanged. `L > H` is a bad entry and is taken as the
+full range rather than given a behaviour of its own.
+
+Bounds are **voice state**, re-seeded at note on with the rest of the pulse
+state. `$30` does not move the width: a width already outside the new band is
+left where it is and meets the bound in whichever direction it is travelling,
+which is what makes `bounds` before or after a `set` both mean something.
+
+At the bound the width is written to the bound **exactly** - overshoot is
+clamped first - and then one of three things happens to the rate: nothing, so
+it parks as it always did; negated, for `BOUNCE`; or zeroed, for `ONCE`. Both
+flags together is a bad entry and takes the bounce.
+
+### How a note starts its width
+
+`hrp`'s low nibble, read at note on: `0` a square, `1` leave the width alone,
+`2` random across the whole register. It cannot be a table command because
+`_benitoNoteOn` seats the width **before** the table runs, so an entry asking to
+keep the current width would arrive after it had been thrown away.
+
+`1` is what makes a sweep span several notes - the width carries and the table
+re-establishes the same rate. `2` does not honour `BOUNDS`, deliberately: the
+bounds come from a table entry that has not run at note-on time, and honouring
+them would mean moving the band into the patch as well.
+
+`hrt` beside it stays **reserved and is not to be reused.** The MEGA65's SIDs
+may not need a hard restart at all, but the field costs nothing until it is
+spent and spending it cannot be taken back.
+
+`_benitoPRand` is the random source: an eight bit Galois LFSR with a fixed seed,
+so a piece plays the same way twice.
 
 ### The width had never been written at all
 
@@ -620,6 +658,11 @@ puts it on the chip. `PULSE` is a real waveform from here.
 `test/pulse1` is the test: a plain square, a static narrow `$100`, a PWM sweep up
 and back about once every two seconds, and a one way drift that ends pinned wide
 open - the saturation being the point of the last one.
+
+`test/pulse2` covers the bounds: a control sweep with no band, the same sweep
+bounded, a three entry bounce that runs for ever, a plain/`ONCE` pair that must
+end at **different** widths once the band widens under them, and eight short
+notes each under `KEEP` and `RANDOM`.
 
 ## InsDesigner
 

@@ -44,6 +44,16 @@ separated by /, with Dn for a delay of n pulses and Jn to loop:
 A PULSE patch wants a pulse table beside it, or it plays a plain square:
 
     --voice 3=PULSE,0,0,15,8,PWM  --pulse 3=S100/W100/D15/W-100/D15/J1
+
+A sweep can bounce between bounds instead, which is that whole table in
+three entries and never stops:
+
+    --pulse 3=B48/S600/W16B/J2
+
+And a PWM patch usually wants its notes to start somewhere different
+from each other:
+
+    --pwstart 3=KEEP
 """
 import argparse
 import math
@@ -244,7 +254,13 @@ def sample_patch(idx, name, data, key=60, rate=RATE, signed=True,
 WAVES = {'TRI': 0x11, 'SAW': 0x21, 'PULSE': 0x41, 'NOISE': 0x81}
 
 
-def voice_patch(idx, name, table, atk, dcy, sus, rel):
+#  hrp's low nibble: how the pulse width starts at note on.  RANDOM is
+#  the full register and does not honour BOUNDS, which have not been set
+#  by any table entry at the moment it is read.
+PWSTART = {'SQUARE': 0, 'KEEP': 1, 'RANDOM': 2}
+
+
+def voice_patch(idx, name, table, atk, dcy, sus, rel, hrp=0):
     """A wave table and an envelope, which is a whole patch.
 
     The waveform lives in the wave table, not in the header - a voice
@@ -254,7 +270,7 @@ def voice_patch(idx, name, table, atk, dcy, sus, rel):
     that moves.
     """
     head = meta8(name) + bytes([atk & 0x0F, dcy & 0x0F,
-                                sus & 0x0F, rel & 0x0F, 0, 0])
+                                sus & 0x0F, rel & 0x0F, 0, hrp & 0x0F])
     assert len(head) == 14, len(head)
     assert 0 < len(table) <= 255, 'wave table is 1 to 255 entries'
     body = b''.join(bytes(e) for e in table)
@@ -383,6 +399,11 @@ def pulse_entry(tok):
         Wn      sweep: add n to the width every pulse, -128 to 127.
                 It keeps running through the delays after it, which is
                 what makes a slow drift three entries and not sixty
+        WnB     the same, bouncing off each bound instead of parking
+        WnO     the same, stopping dead at the first bound it reaches
+        Bxy     bounds: the sweep may travel between sixteenth x and
+                sixteenth y, so B48 is $400 to $8FF.  Voice state, so
+                one at the top of a table governs every sweep below it
         Dn      delay: hold this entry for n pulses, 1 to 15
         Jn      jump to entry n
         NOP     advance, changing nothing
@@ -404,15 +425,38 @@ def pulse_entry(tok):
         return (0x10 | (v >> 8), v & 0xFF)
 
     if t.startswith('W'):
+        body, flags = t[1:], 0
+        while body and body[-1] in 'BO':
+            flags |= 1 if body[-1] == 'B' else 2
+            body = body[:-1]
+        if flags == 3:
+            raise SystemExit('pulse entry %r: B and O together are a bad '
+                             'entry - the engine takes B and ignores O'
+                             % tok)
         try:
-            v = int(t[1:], 10)
+            v = int(body, 10)
         except ValueError:
             raise SystemExit('pulse entry %r: Wn wants a signed rate'
                              % tok)
         if not -128 <= v <= 127:
             raise SystemExit('pulse entry %r: a sweep rate is -128 to 127'
                              % tok)
-        return (0x20, v & 0xFF)
+        return (0x20 | flags, v & 0xFF)
+
+    if t.startswith('B'):
+        if len(t) != 3:
+            raise SystemExit('pulse entry %r: Bxy wants two hex digits - '
+                             'the low and high sixteenth' % tok)
+        try:
+            lo, hi = int(t[1], 16), int(t[2], 16)
+        except ValueError:
+            raise SystemExit('pulse entry %r: Bxy wants two hex digits'
+                             % tok)
+        if lo > hi:
+            raise SystemExit('pulse entry %r: the low bound is above the '
+                             'high one - the engine would take it as the '
+                             'whole register' % tok)
+        return (0x30, (lo << 4) | hi)
 
     if t.startswith('D') and t[1:].isdigit():
         n = int(t[1:])
@@ -428,8 +472,8 @@ def pulse_entry(tok):
                              % tok)
         return (0xFF, n)
 
-    raise SystemExit('pulse entry %r: expected Sxxx, Wn, Dn, Jn or NOP'
-                     % tok)
+    raise SystemExit('pulse entry %r: expected Sxxx, Wn, Bxy, Dn, Jn or '
+                     'NOP' % tok)
 
 
 def pulse_table(spec):
@@ -446,7 +490,10 @@ def ptable_text(table):
         elif lo <= 0x1F:
             out.append('S%03X' % (((lo & 0x0F) << 8) | hi))
         elif lo <= 0x2F:
-            out.append('W%d' % (hi - 256 if hi > 127 else hi))
+            out.append('W%d%s' % (hi - 256 if hi > 127 else hi,
+                                  'B' if lo & 1 else 'O' if lo & 2 else ''))
+        elif lo == 0x30:
+            out.append('B%X%X' % (hi >> 4, hi & 0x0F))
         elif lo == 0xFF:
             out.append('J%d' % hi)
         else:
@@ -546,12 +593,28 @@ def voices_from_args(a):
     """The voice patch records --voice describes, and a line about each."""
     body = b''
     lines = []
+    starts = {}
+    for spec in a.pwstart or []:
+        i, _, mode = spec.partition('=')
+        mode = mode.strip().upper()
+        if mode not in PWSTART:
+            raise SystemExit('--pwstart %r: mode is one of %s'
+                             % (spec, ', '.join(sorted(PWSTART))))
+        starts[int(i, 0)] = PWSTART[mode]
+
     for spec in a.voice or []:
         idx, name, table, adsr = parse_voice(spec)
-        body += voice_patch(idx, name, table, *adsr)
-        lines.append('  voice patch %-2d %-8s A%d D%d S%d R%d  %s'
+        hrp = starts.pop(idx, 0)
+        body += voice_patch(idx, name, table, *adsr, hrp=hrp)
+        lines.append('  voice patch %-2d %-8s A%d D%d S%d R%d  %s%s'
                      % (idx, name, adsr[0], adsr[1], adsr[2], adsr[3],
-                        table_text(table)))
+                        table_text(table),
+                        '' if not hrp else '  width %s'
+                        % [k for k, v in PWSTART.items() if v == hrp][0]))
+
+    if starts:
+        raise SystemExit('--pwstart names patch %s, which has no --voice'
+                         % ', '.join(str(i) for i in sorted(starts)))
 
     pb, pl = pulses_from_args(a)
 
@@ -1361,9 +1424,16 @@ def main():
     ap.add_argument('--pulse', action='append',
                     metavar='IDX=TABLE',
                     help='give a voice patch a pulse table, repeatable.  '
-                         'Sxxx sets the width, Wn sweeps it by n a pulse, '
+                         'Sxxx sets the width, Wn sweeps it by n a pulse '
+                         '(WnB bounces, WnO stops at the bound), Bxy '
+                         'bounds the sweep to sixteenths x through y, '
                          'Dn delays, Jn loops.  '
-                         'e.g. 2=S100/W100/D15/W-100/D15/J1')
+                         'e.g. 2=B48/S600/W16B/J2')
+    ap.add_argument('--pwstart', action='append',
+                    metavar='IDX=MODE',
+                    help='how a voice patch starts its pulse width at note '
+                         'on: SQUARE (the default), KEEP to carry on from '
+                         'the last note, or RANDOM.  e.g. 2=KEEP')
     ap.add_argument('--keep-bank', action='store_true',
                     help='drums: keep the M65B records already on --mid '
                          'and add the samples to them, which is how a '

@@ -454,6 +454,80 @@ def pulse1():
     return s
 
 
+def pulse2():
+    """Bounds, bounce, once, and how a width starts.
+
+    Held notes on channel 0, one patch a part, at 125bpm - so a 1/128
+    note is 15ms and a sweep rate of 64 crosses the whole register in
+    about a second.
+
+        0  no bounds, a plain sweep from $200 - the control.  It is
+           still opening when the note ends, which is the thing part 1
+           is measured against
+        1  the same start and rate, banded to B26.  It stops a third of
+           the way up and FREEZES there, so it ends both narrower than
+           part 0 and motionless while part 0 is still moving
+        2  B48 and W16B - a PWM breathing in and out for ever, off
+           THREE entries and no jump.  The one that has to sound good
+           rather than merely correct
+        3  sweeps to the top of B48, parks, and then the table widens
+           the band to B0C - the sweep is still running, so it sets off
+           again and ends at $CFF.  B0C and not B0F deliberately: $FFF
+           is a spike one 4096th of a cycle wide and simply vanishes,
+           which hides the very thing this part tests
+        4  the same table with W64O - ONCE zeroed the rate at the
+           bound, so widening the band changes nothing and it stays at
+           $8FF.  3 and 4 must END DIFFERENTLY; if they sound the same,
+           ONCE did nothing
+        5  eight short repeated notes, hrp KEEP.  Each starts where the
+           last ended, so the phrase drifts.  No two notes alike, and
+           no click at any note on
+        6  the same eight notes, hrp RANDOM.  Every note starts
+           somewhere else in the register - scattered rather than
+           drifting, which is what tells 5 and 6 apart.  RANDOM is the
+           FULL register, so a note that lands near either end is thin
+           or nearly absent; that is the design and not a fault
+
+    The bank, which nothing else records:
+
+        python tools/mkmidi.py pulse2 --out test/pulse2.mid
+        python tools/mkbank.py devmap --mid test/pulse2.mid \
+            --out test/pulse2.mma --base none --chan 0=SID0:0 \
+            --voice 0=PULSE,0,0,15,8,Ctrl   --pulse 0=S200/W16 \
+            --voice 1=PULSE,0,0,15,8,Bound  --pulse 1=B26/S200/W16 \
+            --voice 2=PULSE,0,0,15,8,Bounce --pulse 2=B48/S400/W16B \
+            --voice 3=PULSE,0,0,15,8,Park \
+                --pulse 3=B48/S400/W64/D15/D15/B0C \
+            --voice 4=PULSE,0,0,15,8,Once \
+                --pulse 4=B48/S400/W64O/D15/D15/B0C \
+            --voice 5=PULSE,0,0,15,8,Keep   --pulse 5=B48/W8B \
+            --voice 6=PULSE,0,0,15,8,Rand   --pulse 6=B0F/W8B \
+            --pwstart 5=KEEP --pwstart 6=RANDOM
+    """
+    s = Score()
+    s.tempo(125)
+
+    keys = [48, 55, 60, 52]
+
+    for part in range(5):
+        t = part * BAR * 4
+        s.prog(t, 0, part)
+
+        for i, k in enumerate(keys):
+            s.note(t + i * BAR, 0, k, BAR)
+
+    #  Short and repeated, because what 5 and 6 test is what happens AT
+    #  a note on rather than during a note
+    for part in (5, 6):
+        t = part * BAR * 4
+        s.prog(t, 0, part)
+
+        for i in range(8):
+            s.note(t + i * (BAR // 2), 0, 48 + (i % 2) * 7, BAR // 2)
+
+    return s
+
+
 def tempo1():
     """The same figure at two tempos.  Both halves must sound the same.
 
@@ -939,7 +1013,8 @@ def svol1():
 
 
 TESTS = {'ring1': ring1, 'sync1': sync1, 'sync2': sync2, 'demo1': demo1,
-         'wave1': wave1, 'pulse1': pulse1, 'tempo1': tempo1,
+         'wave1': wave1, 'pulse1': pulse1, 'pulse2': pulse2,
+         'tempo1': tempo1,
          'env1': env1, 'svol1': svol1, 'denv1': denv1,
          'leg1': leg1, 'port1': port1, 'loop1': loop1}
 
