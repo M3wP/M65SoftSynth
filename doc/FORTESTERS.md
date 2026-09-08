@@ -404,6 +404,38 @@ is right. `15 - x` and `63 - x` are their own inverses, so the button undoes
 itself and pressing it by mistake costs one more press. `MULT`, `KSL`, `WS` and
 feedback are deliberately untouched — nothing shows those backwards.
 
+#### KSL is in ascending order here, and the chip does not store it that way
+
+Not an inversion — a different **order**, and it is the one field where this
+tool disagrees with almost every other editor about which number means what.
+
+The raw field has **one and two swapped** against magnitude:
+
+| raw value in the chip | attenuation | where our Scale slider puts it |
+|---|---|---|
+| 0 | none | 0 |
+| **1** | **3 dB per octave** | **2** |
+| **2** | **1.5 dB per octave** | **1** |
+| 3 | 6 dB per octave | 3 |
+
+Zero and three sit still. Only the middle two move, and they move by a factor
+of two.
+
+**Our Scale slider travels 0, 1.5, 3, 6** — dragging right is always more
+attenuation. A slider whose travel is not monotonic is lying about being a
+slider, and anything that presents `KSL` as a slider, or sorts it, or
+interpolates it, is wrong in the middle of its travel *and still produces a
+sound*, which is why nobody catches it.
+
+**The record always holds the raw chip value.** The swap happens at the
+trackbar and nowhere else, so a patch means the same thing in any editor and a
+`.syx` handed to another tool needs no conversion. What differs is only what
+the number on screen is called.
+
+So when you copy a patch off somebody else's screen: their `KSL 1` is our
+Scale at **3 dB/oct**, and their `KSL 2` is our **1.5**. Read the dB figure
+rather than the index and the confusion disappears.
+
 #### If you would rather start from something that works
 
     python tools/mkoplkit.py -o test/_opl/kit.m65b --mid test/_opl/kit.mma

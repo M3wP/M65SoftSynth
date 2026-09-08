@@ -873,6 +873,10 @@ edits.
 ## Stage 5 — finishing
 
 - The FM tree icon, from M3wP's prepared image, into `res/` and `ImgLstItems`.
+- **Drop the Data column from the patch table lists.** M3wP's, 2026-09-09: it
+  shows nothing the Command column does not already say, and the Command
+  column's values are wide — `Sweep +16, bounce` and `Bounds $400-$8FF` are
+  wider still now. The width is worth more than the duplicate.
 - `LIT_INS_VERSION` — one bump, at the end, covering whatever landed.
 - `tools/mkdistro.py`: InsDesigner in `MAKE_TOOLS` and described in the
   generated `TOOLS.md`. **Check `EXCLUDE` still holds** — it gained `_opl` after
