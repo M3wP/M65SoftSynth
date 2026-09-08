@@ -775,6 +775,39 @@ with, so their placement is a mixer question or it is nothing. `bal1` runs
 into this every time: judging three sources against each other is harder when
 one of them is hard right and cannot be moved.
 
+## Version 1, then the documentation and comment sweep
+
+**Order: the pulse table changes, then version 1, then the sweep.** M3wP,
+2026-09-08 - this is the last thing before 1.0 is called and it is not to be
+started early.
+
+The brief, verbatim:
+
+> I want to reduce the amount of comment overhead and just get to the point.
+> No lengthy discussion of historical details, just enough to know what, when,
+> why, how and as matter of fact. No introverted conversations about decisions
+> made just the choice and the reason, verbatim.
+
+So the target is the choice and its reason - not the path taken to it, not what
+was believed first, not what it replaced. History belongs in git and in
+[HISTORY.md](HISTORY.md).
+
+**Scope.** `STRUCTURE.md` is 84KB and the device split just moved a great deal
+underneath it. Two stale sections turned up in one afternoon by reading rather
+than by tooling - `herbie.s`'s header still describing the measurement rig it
+stopped being, and the PAL/NTSC section carrying pre-measurement rates while
+crediting the measurements for them. Both were found by eye, which is the
+argument for doing this deliberately rather than opportunistically.
+
+**Where to keep a sentence of history anyway.** Only where a reader would
+otherwise undo the fix: `valBenDSid0`, wrong twice and inaudible at centre pan;
+the two clocks that must never be folded into one; `_benitoBindVoices` letting
+the last claimant win. One sentence each, not a paragraph.
+
+**The headers written on 2026-09-08 are in scope and are the clearest example
+of the problem** - `amy.s`, `robbie.s`, `benito.s` and `herbie.s` are all long
+form, and the `;DEVSCAN:` notes are the shape to aim for instead.
+
 ## Split benito by device, then flag the engine
 
 `benito.s` is the whole engine in one file and it no longer has to be.
