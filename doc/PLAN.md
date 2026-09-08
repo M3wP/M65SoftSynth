@@ -1128,6 +1128,39 @@ It earns its place three times:
 A proper Austin Powers throwaway, and unlike amy, robbie and herbie the name
 carries nothing but the convention - which is right for what it is.
 
+### The contract, settled 2026-09-09
+
+**`INIT` takes the vector**, not the first `PLAY`. M3wP's call, and it follows
+from the tick: the engine has to be ticking before anything sounds, so an
+embedder can fire an effect with no song loaded at all. Taking it at `PLAY`
+would mean the queue only drains once music starts, which is the very fault
+below.
+
+**`INIT` takes a pointer to `BEN_CONFIG`** in a zero page pair, and the fields
+are copied out - the caller does not have to keep the struct alive, and nothing
+would tell them if they did.
+
+    BEN_CONFIG
+        size      .byte     ; sizeof - the version field
+        bufpage   .byte     ; sector buffer, page aligned, 512 bytes
+        fnmpage   .byte     ; filename buffer, one page
+        ringbase  .dword    ; sample rings, 28 bit
+        stagebase .dword    ; patch staging, attic
+
+`size` is read first and nothing beyond it is touched, so the struct grows the
+way the reserved jump slots do: a game built against version 1 keeps working
+against version 3.
+
+There is **no `irqrate`**. The engine programs its own CIA timer, because it
+has to - `DEF_SND_USEALARM` is on, the audio DMA alarm shares the interrupt
+line, and an unacknowledged one does not go unnoticed, it re-enters for ever.
+The engine saves the vector it found and chains to it, so an embedder installs
+theirs BEFORE calling `INIT` and keeps their raster untouched.
+
+**`SHUTDOWN` restores it.** Without that, a game that stops the music and
+returns to a menu leaves a handler pointing into an engine nobody is talking to
+- and it fails long after the code that caused it.
+
 ### The engine tick must not be gated by playback - found 2026-09-09
 
 M3wP spotted it the moment the event queue landed: **it only drains while a
