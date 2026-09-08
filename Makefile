@@ -11,13 +11,12 @@ CC65BIN = C:/cc65/bin
 AS      = $(CC65BIN)/ca65
 LD      = $(CC65BIN)/cl65
 
-# none.cfg puts MAIN between the load address and __STACKSTART__ less
-# __STACKSIZE__, which defaults to $8000 - $800 and caps a program at
-# $6800.  Neither program has a cc65 runtime or a C stack, so that 2K is
-# reserved for something that does not exist, and the real ceiling is the
-# $C000 the documentation has always claimed.  Both symbols are weak so
-# that a program can say so.
-LDFLAGS = -t none -Wl -D,__STACKSTART__=0xC000
+# src/m65.cfg, rather than none.cfg with __STACKSTART__ moved from the
+# command line.  That -D was a workaround for not owning the
+# configuration - it made the ceiling a property of two cc65 symbols
+# instead of a fact about the machine, and it stopped 4K short: the
+# limit is the I/O page at $D000, not $C000.
+LDFLAGS = -t none -C $(SRCDIR)/m65.cfg
 
 SRCDIR  = src
 OBJDIR  = obj
@@ -78,14 +77,14 @@ $(OBJECT): $(SOURCES)
 # -Ln writes a VICE style label file beside the program.  It is what
 # lets something outside the machine find an address without having a
 # number copied into it by hand - see valRenKeyIn in austin.s.
-$(TARGET): $(OBJECT)
+$(TARGET): $(OBJECT) $(SRCDIR)/m65.cfg
 	$(LD) $(LDFLAGS) -Wl -Ln,$(OBJDIR)/rene.lbl -o $(TARGET) $(OBJECT)
 
 $(OBJECTD): $(SOURCESD)
 	@mkdir -p $(OBJDIR)
 	cd $(SRCDIR) && $(AS) -o ../$(OBJECTD) delia.s
 
-$(TARGETD): $(OBJECTD)
+$(TARGETD): $(OBJECTD) $(SRCDIR)/m65.cfg
 	$(LD) $(LDFLAGS) -Wl -Ln,$(OBJDIR)/delia.lbl -o $(TARGETD) $(OBJECTD)
 
 #-----------------------------------------------------------

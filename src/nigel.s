@@ -287,6 +287,18 @@ valNigChkR:
 ;The controller's buffer is at $FFDE800 - megabyte $FF, bank
 ;$D, offset $E800.  The two metadata bytes come first, so the
 ;frame itself starts at $E802.
+;
+;COPIED, not mapped, and that is settled.  The buffer can be
+;mapped at $D800 instead, which would let a frame be parsed in
+;place - but the mapping takes all of $D800-$DFFF, so it takes
+;the CIAs, and CIA#1 Timer A and B are the tick (felicity.s,
+;$DC04 to $DC0F).  Toggling it around each frame is not just
+;the toggle: the tick is an INTERRUPT and can land inside the
+;window to find $DC00 gone.
+;
+;The copy it would save is small anyway - sizNigRX is patched
+;with the real frame length, so an RTP-MIDI frame is about the
+;60 byte minimum rather than 1514.
 
 lstNigMeta:
 	.byte		$0A					;F018A request format

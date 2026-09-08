@@ -468,19 +468,24 @@ register. That needs pinning down before anything relies on it.
 ```
 $0200 - $02FF   free
 $0300 - $03FF   bigglesworth file name
-$0400 - $07FF   free
-$0801 - $5B9F   program (M4)
-$C000 - $C1FF   bigglesworth sector buffer
+$0400 - $05FF   bigglesworth sector buffer
+$0600 - $07FF   free
+$0801 - $CFFF   program, 51199 bytes
 $E000 - $E7CF   screen, 80 x 25
 $EA00 - $EFE9   Nigel RX frame, 1514 bytes
 $F200 - $F7E9   Nigel TX frame, 1514 bytes
 $FFFA           CPU vectors
 ```
 
-**`$0200-$02FF` and `$0400-$07FF` are free** — 1280 bytes below the program,
-once BASIC and the KERNAL are banked out. Nothing uses them yet. They are the
-obvious home for a buffer that would otherwise be `.res`'d into the PRG, and
-mDNS will want scratch space for name encoding.
+**`$0200-$02FF` and `$0600-$07FF` are free** — 768 bytes below the program,
+once BASIC and the KERNAL are banked out. They are the obvious home for a
+buffer that would otherwise be `.res`'d into the PRG, and mDNS will want
+scratch space for name encoding.
+
+The sector buffer is one that took that offer. It was at `$C000`, which was
+safe only while the linker stopped there — `src/m65.cfg` puts the ceiling at
+the I/O page now, so the program grows through `$C000` and a sector read would
+have overwritten it.
 
 The frame buffers sit above the screen rather than inside the program, so three
 kilobytes of them cost nothing in the PRG. `$01` is `$1D`, so the KERNAL is

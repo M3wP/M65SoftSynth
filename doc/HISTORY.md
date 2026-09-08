@@ -372,7 +372,11 @@ up is heard both ways.
 - **The `$C000` ceiling was never told to the linker.** Plain `cl65 -t none`
   caps `MAIN` at `__STACKSTART__` less `__STACKSIZE__` - `$6800`, 26,624 bytes -
   and Delia was at 25,860 of it. Neither program has a cc65 runtime, so
-  `__STACKSTART__` now says `$C000` and `MAIN` is `$A800`.
+  `__STACKSTART__` was set to `$C000`, making `MAIN` `$A800`.
+  **Superseded 2026-09-08:** `src/m65.cfg` owns the configuration now and the
+  ceiling is the I/O page at `$D000`, so `MAIN` is `$0801` to `$CFFF` - 51,199
+  bytes. `$C000` was never the limit, only the value the `-D` happened to
+  carry. `bigglesworth`'s sector buffer moved off `$C000` in the same change.
 - **`lstrt` and `llen` are counted in SAMPLES**, not bytes, and are doubled for
   16-bit data where the record is read. Nothing did this before, on any path,
   so 16-bit looping patches looped over half their region.

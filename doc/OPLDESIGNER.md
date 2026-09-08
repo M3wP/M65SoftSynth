@@ -901,7 +901,8 @@ edits.
 - Building InsDesigner needs Lazarus. If it is not on the path, stage 1 can
   still be written and reviewed but not compiled — say so plainly rather than
   reporting it as done.
-- The 43,008-byte MEGA65 ceiling is **not** in play: nothing in this plan
+- The MEGA65 size ceiling - 51,199 bytes, `$0801` to `$CFFF`, see
+  `src/m65.cfg` - is **not** in play: nothing in this plan
   touches `delia.prg` or `rene.prg`.
 
 ---

@@ -217,8 +217,11 @@ init:
 ;	here, which is VAL_SYN_ST_BOOT.
 		STX	valSynStat
 
+;	$0400, not $C000.  The buffer used to sit just above a program
+;	that stopped at $C000; the ceiling is the I/O page now, so up
+;	there it would be overwritten by the code it is meant to load.
 	.if	.not	DEF_RENE_USEMINI
-		LDA	#$C0
+		LDA	#$04
 		STA	Z:ptrBigglesBufHi
 		LDA	#$03
 		STA	Z:ptrBigglesFNmHi
