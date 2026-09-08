@@ -41,6 +41,7 @@ inherited InsDesignerVoiceFrame: TInsDesignerVoiceFrame
     Top = 48
     Width = 58
     Caption = 'HR Type:'
+    Enabled = False
     ParentColor = False
   end
   object Label6: TLabel[5]
@@ -166,6 +167,7 @@ inherited InsDesignerVoiceFrame: TInsDesignerVoiceFrame
     Height = 28
     Top = 48
     Width = 87
+    Enabled = False
     ItemHeight = 20
     ItemIndex = 0
     Items.Strings = (
@@ -183,17 +185,16 @@ inherited InsDesignerVoiceFrame: TInsDesignerVoiceFrame
     Top = 88
     Width = 87
     ItemHeight = 20
-    ItemIndex = 2
+    ItemIndex = 0
     Items.Strings = (
-      '0'
-      '2'
-      '4'
-      '8'
+      'Square'
+      'Keep'
+      'Random'
     )
     OnChange = ComboBox6Change
     Style = csDropDownList
     TabOrder = 4
-    Text = '4'
+    Text = 'Square'
   end
   object ComboBox2: TComboBox[13]
     Left = 88

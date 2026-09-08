@@ -394,6 +394,10 @@ procedure TInsDesignerVoiceFrame.ComboBox4Change(Sender: TObject);
     FVPatch.Release:= ComboBox4.ItemIndex;
 	end;
 
+{   Disabled in the .lfm, so this cannot fire.  Kept, with the control,
+    because hrt is RESERVED rather than gone - the MEGA65's SIDs may not
+    need a hard restart at all, but the byte stays put against some core
+    or some chip that does, and re-enabling should be one property. }
 procedure TInsDesignerVoiceFrame.ComboBox5Change(Sender: TObject);
 	begin
     if  FChanging then
@@ -413,10 +417,10 @@ procedure TInsDesignerVoiceFrame.ComboBox6Change(Sender: TObject);
     FVPatch.Dirty:= True;
     InsDesignerMainForm.UpdatePatchNode(FVPatch);
 
-    if  ComboBox6.ItemIndex = 0 then
-        FVPatch.HRPulse:= 0
-    else
-       	FVPatch.HRPulse:= 1 shl ComboBox6.ItemIndex;
+{   The low nibble only.  The high one is reserved and belongs to
+    whoever spends it, not to this control. }
+    FVPatch.HRPulse:= (FVPatch.HRPulse and $F0)
+            or (ComboBox6.ItemIndex and $0F);
 	end;
 
 procedure TInsDesignerVoiceFrame.Edit1Change(Sender: TObject);
@@ -574,7 +578,6 @@ procedure TInsDesignerVoiceFrame.Unprepare;
 
 procedure TInsDesignerVoiceFrame.Initialise;
     var
-    b: Byte;
     i: Integer;
 
     begin
@@ -604,13 +607,13 @@ procedure TInsDesignerVoiceFrame.Initialise;
         else
       	    ComboBox5.ItemIndex:= 0;
 
-        i:= 0;
-        b:= FVPatch.HRPulse shr 1;
-        while b > 0 do
-		    begin
-            b:= b shr 1;
-            Inc(i);
-            end;
+{       Reserved values read back as Square, which is what the engine
+        does with them - so a patch written before this field meant
+        anything shows the behaviour it will actually get. }
+        i:= FVPatch.HRPulse and $0F;
+
+        if  i > 2 then
+            i:= 0;
 
         ComboBox6.ItemIndex:= i;
 

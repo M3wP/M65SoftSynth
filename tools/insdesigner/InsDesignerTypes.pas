@@ -834,7 +834,11 @@ constructor TVoicePatch.Create;
     Sustain:= 8;
     Release:= 8;
     HRType:= 0;
-    HRPulse:= 4;
+
+{   0, a square.  It was 4, from when nothing read this field - and 4's
+    low nibble is now a reserved note-on width, which the engine takes
+    as a square only because reserved values fall that way. }
+    HRPulse:= 0;
 	end;
 
 procedure TVoicePatch.AddRecords(const AList: TInsRecordList);

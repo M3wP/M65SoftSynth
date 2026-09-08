@@ -15,19 +15,27 @@ type
     TInsDesignerPulseForm = class(TForm)
         Button1: TButton;
         Button2: TButton;
+        CheckBox1: TCheckBox;
+        CheckBox2: TCheckBox;
         Edit1: TEdit;
         Label1: TLabel;
         Label2: TLabel;
         Label3: TLabel;
         Label4: TLabel;
+        Label5: TLabel;
+        Label6: TLabel;
         RadioButton1: TRadioButton;
         RadioButton2: TRadioButton;
         RadioButton3: TRadioButton;
         RadioButton4: TRadioButton;
         RadioButton5: TRadioButton;
+        RadioButton6: TRadioButton;
         SpinEdit1: TSpinEdit;
         SpinEdit2: TSpinEdit;
         SpinEdit3: TSpinEdit;
+        SpinEdit4: TSpinEdit;
+        SpinEdit5: TSpinEdit;
+        procedure CheckBox1Change(Sender: TObject);
         procedure RadioButton1Change(Sender: TObject);
     private
 
@@ -89,7 +97,18 @@ function PulseText(const AEntry: TPulseEntry): string;
             Result:= 'Sweep ' + IntToStr(Integer(AEntry.Right) - 256)
         else
             Result:= 'Sweep +' + IntToStr(AEntry.Right);
+
+{       Bounce is reported ahead of once because the engine takes it
+        ahead of once - both bits set is a bad entry and this has to
+        read back as what will actually happen. }
+        if  (AEntry.Left and $01) <> 0 then
+            Result:= Result + ', bounce'
+        else if (AEntry.Left and $02) <> 0 then
+            Result:= Result + ', once';
         end
+    else if AEntry.Left = $30 then
+        Result:= 'Bounds $' + IntToHex(AEntry.Right shr 4, 1) + '00-$'
+                + IntToHex(AEntry.Right and $0F, 1) + 'FF'
     else if AEntry.Left = $FF then
         Result:= 'Jump -> ' + IntToStr(AEntry.Right + 1)
     else
@@ -103,6 +122,10 @@ procedure TInsDesignerPulseForm.LoadEntry(const AEntry: TPulseEntry);
     SpinEdit1.Value:= 1;
     SpinEdit2.Value:= 0;
     SpinEdit3.Value:= 1;
+    SpinEdit4.Value:= 0;
+    SpinEdit5.Value:= 15;
+    CheckBox1.Checked:= False;
+    CheckBox2.Checked:= False;
     Edit1.Text:= '800';
 
     if  AEntry.Left = $00 then
@@ -129,6 +152,16 @@ procedure TInsDesignerPulseForm.LoadEntry(const AEntry: TPulseEntry);
             SpinEdit2.Value:= Integer(AEntry.Right) - 256
         else
             SpinEdit2.Value:= AEntry.Right;
+
+        CheckBox1.Checked:= (AEntry.Left and $01) <> 0;
+        CheckBox2.Checked:= (AEntry.Left and $02) <> 0;
+        end
+
+    else if AEntry.Left = $30 then
+        begin
+        RadioButton6.Checked:= True;
+        SpinEdit4.Value:= AEntry.Right shr 4;
+        SpinEdit5.Value:= AEntry.Right and $0F;
         end
 
     else if AEntry.Left = $FF then
@@ -167,7 +200,27 @@ procedure TInsDesignerPulseForm.SaveEntry(var AEntry: TPulseEntry);
     else if RadioButton4.Checked then
         begin
         AEntry.Left:= $20;
+
+        if  CheckBox1.Checked then
+            AEntry.Left:= AEntry.Left or $01
+        else if CheckBox2.Checked then
+            AEntry.Left:= AEntry.Left or $02;
+
         AEntry.Right:= SpinEdit2.Value and $FF;
+        end
+
+    else if RadioButton6.Checked then
+        begin
+        AEntry.Left:= $30;
+
+{       A low bound above the high one is a bad entry the engine takes
+        as the whole register.  Store what it will do rather than what
+        was typed, so the table reads back as what it means. }
+        if  SpinEdit4.Value > SpinEdit5.Value then
+            AEntry.Right:= $0F
+        else
+            AEntry.Right:= ((SpinEdit4.Value and $0F) shl 4)
+                    or (SpinEdit5.Value and $0F);
         end
 
     else if RadioButton5.Checked then
@@ -177,11 +230,25 @@ procedure TInsDesignerPulseForm.SaveEntry(var AEntry: TPulseEntry);
         end;
     end;
 
+{   Bounce and once together is a bad entry, so make it unreachable
+    rather than resolving it silently on the way out. }
+procedure TInsDesignerPulseForm.CheckBox1Change(Sender: TObject);
+    begin
+    if  (Sender = CheckBox1) and CheckBox1.Checked then
+        CheckBox2.Checked:= False
+    else if (Sender = CheckBox2) and CheckBox2.Checked then
+        CheckBox1.Checked:= False;
+    end;
+
 procedure TInsDesignerPulseForm.RadioButton1Change(Sender: TObject);
     begin
     SpinEdit1.Enabled:= RadioButton2.Checked;
     Edit1.Enabled:= RadioButton3.Checked;
     SpinEdit2.Enabled:= RadioButton4.Checked;
+    CheckBox1.Enabled:= RadioButton4.Checked;
+    CheckBox2.Enabled:= RadioButton4.Checked;
+    SpinEdit4.Enabled:= RadioButton6.Checked;
+    SpinEdit5.Enabled:= RadioButton6.Checked;
     SpinEdit3.Enabled:= RadioButton5.Checked;
     end;
 
