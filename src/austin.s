@@ -199,34 +199,6 @@ DEF_DEV_OPL		=	1
 	.endif
 
 
-;-----------------------------------------------------------
-;What this build contains
-;-----------------------------------------------------------
-;	Printed at assembly rather than checked against a table of
-;	expected sizes.  A size table goes stale the first time
-;	anybody adds a routine, and a check that cries wolf is one
-;	nobody reads.  This cannot go stale: it IS the flags.
-
-	.out	"FEATURES LIST:"
-
-	.if	DEF_DEV_SID
-	.out	"  DEVICE SID"
-	.endif
-
-	.if	DEF_DEV_DAC
-	.out	"  DEVICE DAC"
-	.endif
-
-	.if	DEF_DEV_OPL
-	.out	"  DEVICE OPL"
-	.endif
-
-	.if	.not (DEF_DEV_SID | DEF_DEV_DAC | DEF_DEV_OPL)
-	.error	"REQUIRES FEATURE: at least one DEVICE"
-	.endif
-
-	.out	"END FEATURES"
-
 ;TIMES puts two numbers on the screen: the WORST interrupt entry
 ;seen, in microseconds, and how many entries ran past a whole tick.
 ;
@@ -296,6 +268,45 @@ DEF_DEV_OPL		=	1
 ;the timers, while these keys come out the moment the driver is
 ;real and reachable through the device map.
 	.define		DEF_SYN_OPLTEST		0
+
+
+;-----------------------------------------------------------
+;What this build contains
+;-----------------------------------------------------------
+;	Printed at assembly rather than checked against a table of
+;	expected sizes.  A size table goes stale the first time
+;	anybody adds a routine, and a check that cries wolf is one
+;	nobody reads.  This cannot go stale: it IS the flags.
+
+	.out	"FEATURES LIST:"
+
+	.if	DEF_DEV_SID
+	.out	"  DEVICE SID"
+	.endif
+
+	.if	DEF_DEV_DAC
+	.out	"  DEVICE DAC"
+	.endif
+
+	.if	DEF_DEV_OPL
+	.out	"  DEVICE OPL"
+	.endif
+
+	.if	.not (DEF_DEV_SID | DEF_DEV_DAC | DEF_DEV_OPL)
+	.error	"REQUIRES FEATURE: at least one DEVICE"
+	.endif
+
+;	Dependencies.  Each one names what is MISSING in the same words
+;	the list above prints, so the error says which line to add
+;	rather than which symbol failed to link.
+	.if	DEF_SYN_OPLTEST
+	.if	.not DEF_DEV_OPL
+	.error	"DEF_SYN_OPLTEST REQUIRES FEATURE: DEVICE OPL"
+	.endif
+	.endif
+
+	.out	"END FEATURES"
+
 
 ;The OPL's three ports, in the slow device window.  $DF40, $DF50
 ;and $DF60.  Addressed through ptrQncOPL32 with Z carrying the

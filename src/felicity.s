@@ -137,7 +137,9 @@ resetPatches:
 ;	does not ask for it - and doing it in both places would only
 ;	mean two descriptions of one rule to keep in step.
 		LDA	#$00
+	.if	DEF_DEV_OPL
 		JSR	herbieSetGlob
+	.endif
 
 		RTS
 
@@ -730,6 +732,10 @@ loadDeviceMap:
 ;	start where the record ends - so they are consumed rather
 ;	than stepped over.
 @setting:
+;	The $50 chip globals are the OPL's.  Without it there is no
+;	such record to recognise, so this sheds to @done and the walk
+;	carries on - the same as a patch record for a missing device.
+	.if	DEF_DEV_OPL
 		LDA	valRenPBB0 + 3
 		BNE	@done
 		LDA	valRenPBB0 + 4
@@ -740,6 +746,9 @@ loadDeviceMap:
 		BCS	@done
 
 		JSR	herbieSetGlob
+	.else
+		JMP	@done
+	.endif
 
 		LDY	#$03
 @loop4:

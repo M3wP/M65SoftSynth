@@ -1571,6 +1571,7 @@ benitoEvent:
 benitoPulse:
 ;-----------------------------------------------------------
 ;	SID from here: the wave and pulse tables are its alone.
+	.if	DEF_DEV_SID
 	__SYN_RASTER	VAL_SYN_RASTSID
 
 ;	The LFO used to step at the top of this and the vibrato used
@@ -1679,6 +1680,7 @@ benitoPulse:
 		INX
 		CPX	#VAL_BEN_NUMSVCE
 		LBNE	@loop0
+	.endif
 
 		RTS
 
@@ -3178,12 +3180,17 @@ _benitoCCChange:
 		JSR	_benitoChanDev
 		BCS	@exit
 
+	.if	DEF_DEV_DAC
 		CMP	#VAL_BEN_DEV_DAC
 		BEQ	@dac
+	.endif
 
+	.if	DEF_DEV_OPL
 		CMP	#VAL_BEN_DEV_OPL
 		BEQ	@opl
+	.endif
 
+	.if	DEF_DEV_SID
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
@@ -3235,10 +3242,14 @@ _benitoCCChange:
 		BNE	@exit
 
 		JMP	_benitoSVol
+	.else
+		JMP	@exit
+	.endif
 
 @exit:
 		RTS
 
+	.if	DEF_DEV_OPL
 @opl:
 ;	.X is the OPL voice, valBenCurCh the channel that owns it.
 ;
@@ -3303,6 +3314,7 @@ _benitoCCChange:
 		JSR	_herbieVApply
 
 		BRA	@oplwalk
+	.endif
 
 @envrel:
 		JMP	_benitoSRel
@@ -3313,6 +3325,7 @@ _benitoCCChange:
 @envdcy:
 		JMP	_benitoSDcy
 
+	.if	DEF_DEV_DAC
 @dac:
 ;	.X is the DAC voice, valBenCurCh the channel that owns it.  The
 ;	level and the pan are stored against the CHANNEL - they have to
@@ -3338,8 +3351,10 @@ _benitoCCChange:
 		STA	valBenVol0, Y
 
 @setlvl:
+	.if	DEF_DEV_DAC
 		TXA
 		JSR	_benitoSetDACLvl
+	.endif
 
 ;		LDA	valBenBuf0 + 2
 ;		ASL
@@ -3349,6 +3364,7 @@ _benitoCCChange:
 ;		STA	$D020
 
 		RTS
+	.endif
 
 
 @rpnmsb:
@@ -3493,6 +3509,7 @@ _benitoCCChange:
 ;
 ;	A sample voice index and a sandy channel are the same number,
 ;	which is why there is no map to walk.
+	.if	DEF_DEV_DAC
 		TXA
 		LDX	#$00
 
@@ -3506,6 +3523,7 @@ _benitoCCChange:
 		INX
 		CPX	#VAL_BEN_NUMDVCE
 		BNE	@lsloop
+	.endif
 
 @lsdone:
 		RTS
@@ -3569,12 +3587,17 @@ _benitoCCChange:
 		JSR	_benitoChanDev
 		LBCS	@exit2
 
+	.if	DEF_DEV_SID
 		CMP	#VAL_BEN_DEV_SID
 		BEQ	@exsid
+	.endif
 
+	.if	DEF_DEV_OPL
 		CMP	#VAL_BEN_DEV_OPL
 		BEQ	@exopl
+	.endif
 
+	.if	DEF_DEV_DAC
 		CMP	#VAL_BEN_DEV_DAC
 		LBNE	@exit2
 
@@ -3591,7 +3614,9 @@ _benitoCCChange:
 
 		TXA
 		JMP	_benitoSetDACLvl
+	.endif
 
+	.if	DEF_DEV_OPL
 @exopl:
 ;	An FM channel's expression is BIDIRECTIONAL on a sounding
 ;	note - down and back up - because total level is a direct
@@ -3615,8 +3640,10 @@ _benitoCCChange:
 		JSR	_herbieVApply
 
 		BRA	@exowalk
+	.endif
 
 @exsid:
+	.if	DEF_DEV_SID
 		LDY	valBenCurCh
 		LDA	valBenBuf0 + 2
 		STA	valBenExpr0, Y
@@ -3636,6 +3663,7 @@ _benitoCCChange:
 		JSR	_benitoVExpr
 
 		JMP	@exloop
+	.endif
 
 @modwhl:
 ;	CC 1, vibrato depth.  Scaling it here rather than in the pulse
@@ -5550,6 +5578,7 @@ _benitoChanDev:
 ;	map pointing off the end has to fail HERE.  The synth does not
 ;	validate maps, but "let the user make bad decisions" stops short of
 ;	writing outside the arrays.
+	.if	DEF_DEV_SID
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@tstdac
 
@@ -5558,8 +5587,10 @@ _benitoChanDev:
 
 		CLC
 		RTS
+	.endif
 
 @tstdac:
+	.if	DEF_DEV_DAC
 		CMP	#VAL_BEN_DEV_DAC
 		BNE	@tstopl
 
@@ -5568,8 +5599,10 @@ _benitoChanDev:
 
 		CLC
 		RTS
+	.endif
 
 @tstopl:
+	.if	DEF_DEV_OPL
 		CMP	#VAL_BEN_DEV_OPL
 		BNE	@none
 
@@ -5581,6 +5614,7 @@ _benitoChanDev:
 
 		CLC
 		RTS
+	.endif
 
 @none:
 		SEC
@@ -5827,23 +5861,29 @@ _benitoBindVoices:
 
 		LDA	#$FF
 
+	.if	DEF_DEV_SID
 		LDX	#(VAL_BEN_NUMSVCE - 1)
 @loop0:
 		STA	valBenVChn0, X
 		DEX
 		BPL	@loop0
+	.endif
 
+	.if	DEF_DEV_DAC
 		LDX	#(VAL_BEN_NUMDVCE - 1)
 @loop1:
 		STA	valBenDChn0, X
 		DEX
 		BPL	@loop1
+	.endif
 
+	.if	DEF_DEV_OPL
 		LDX	#(VAL_BEN_NUMOVCE - 1)
 @loop1a:
 		STA	valHrbChn0, X
 		DEX
 		BPL	@loop1a
+	.endif
 
 		LDA	#$00
 		STA	flgBenRhy
@@ -5970,6 +6010,7 @@ _benitoBindVoices:
 		AND	#VAL_BEN_CHFLG_POLY
 		BEQ	@next3
 
+	.if	DEF_DEV_SID
 		LDA	valBenChDev0, X
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@next3
@@ -6009,6 +6050,7 @@ _benitoBindVoices:
 		STA	valBenVChn0, Y
 
 		JMP	@spread
+	.endif
 
 @next3:
 		INX
@@ -6032,6 +6074,7 @@ _benitoBindVoices:
 		AND	#VAL_BEN_CHFLG_POLY
 		BEQ	@next5
 
+	.if	DEF_DEV_OPL
 		LDA	valBenChDev0, X
 		CMP	#VAL_BEN_DEV_OPL
 		BNE	@next5
@@ -6053,6 +6096,7 @@ _benitoBindVoices:
 		STA	valHrbChn0, Y
 
 		JMP	@spread5
+	.endif
 
 @next5:
 		INX
@@ -6068,6 +6112,7 @@ _benitoBindVoices:
 		DEX
 		BPL	@loop4
 
+	.if	DEF_DEV_OPL
 ;	And rhythm mode last, once the reservation above is certain -
 ;	it drops KEY-ON on 6, 7 and 8 on the way, and doing that
 ;	before the spread had been stopped would silence a voice that
@@ -6092,6 +6137,9 @@ _benitoBindVoices:
 
 @rhy0:
 		JMP	herbieRhythm
+	.else
+		RTS
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -6186,8 +6234,157 @@ _benitoPrtStep:
 
 
 ;-----------------------------------------------------------
+_benitoDACSwing:
+;-----------------------------------------------------------
+;	Add the shared LFO's current swing to the offset already in
+;	valBenTmp1, for the channel whose depth sits at .Y.
+;
+;		swing = |lfo| * (depth * 260) / 2^15
+;
+;	Full wheel and full swing is 128, which is half a semitone -
+;	the same 50 cents the SID gets, and by the same reasoning
+;	that a span that small needs no table.
+;
+;	260 with a shift of fifteen rather than 520 with a shift of
+;	sixteen, because 127 * 520 does not fit in the sixteen bits
+;	the depth is kept in.
+;
+;	.X and .Y survive, and so does valBenTmp1 + 2 - the caller is
+;	keeping its base note there.  valBenTmp0 and valBenTmp2 do
+;	not survive.
+
+		LDA	valBenMDep0, Y
+		STA	valBenTmp0
+		LDA	valBenMDep0 + 1, Y
+		STA	valBenTmp0 + 1
+		LDA	#$00
+		STA	valBenTmp0 + 2
+		STA	valBenTmp0 + 3
+
+		LDA	valBenLFOV0
+		STA	valBenTmp2
+		LDA	#$00
+		STA	valBenTmp2 + 1
+		STA	valBenTmp2 + 2
+		STA	valBenTmp2 + 3
+
+		__BEN_MATH_MEM32_MEM32	valBenTmp0, valBenTmp2
+
+;	The product cannot pass 127 * 33020, so >> 15 is byte 2
+;	shifted up once with the top bit of byte 1 coming in under
+;	it - and the bit below THAT is the rounding one.
+		LDA	$D779
+		ASL
+		LDA	$D77A
+		ROL
+		STA	valBenTmp0
+
+		LDA	$D779
+		AND	#$40
+		BEQ	@sign0
+
+		INC	valBenTmp0
+
+@sign0:
+		LDA	valBenLFOS0
+		BNE	@down0
+
+		CLC
+		LDA	valBenTmp1
+		ADC	valBenTmp0
+		STA	valBenTmp1
+		LDA	valBenTmp1 + 1
+		ADC	#$00
+		STA	valBenTmp1 + 1
+
+		RTS
+
+@down0:
+		SEC
+		LDA	valBenTmp1
+		SBC	valBenTmp0
+		STA	valBenTmp1
+		LDA	valBenTmp1 + 1
+		SBC	#$00
+		STA	valBenTmp1 + 1
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoSAtk:
+;-----------------------------------------------------------
+;	CC 73, attack.  Scaled to the SID's four bits here, so note on
+;	is a compare and a store.  See valBenAtk0 for why these set
+;	rather than scale, and why $FF is the resting value.
+;
+;	Effect is at the next note on.  Rewriting $D405 under a
+;	sounding voice was left out on purpose: the SID uses attack and
+;	decay only while it is in those phases, so a live rewrite is
+;	audible for a few milliseconds at the start of a note and
+;	silent for the rest - a per voice shadow and a walk bought for
+;	very little.
+
+		LDA	valBenBuf0
+		AND	#$0F
+		TAY
+
+		LDA	valBenBuf0 + 2
+		LSR
+		LSR
+		LSR
+		STA	valBenAtk0, Y
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoSDcy:
+;-----------------------------------------------------------
+;	CC 75, decay.  See _benitoSAtk.
+
+		LDA	valBenBuf0
+		AND	#$0F
+		TAY
+
+		LDA	valBenBuf0 + 2
+		LSR
+		LSR
+		LSR
+		STA	valBenDcy0, Y
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoSRel:
+;-----------------------------------------------------------
+;	CC 72, release.  See _benitoSAtk.
+;
+;	Release costs nothing beyond the store, because of where the
+;	note on override sits.  The ghost's rel is read twice and both
+;	times after it: once into $D406, and once into valBenVCsr0 by
+;	the pack that exists so expression can rewrite the sustain
+;	nibble later without the ghost.  So a new release reaches the
+;	chip AND survives any later CC 11.
+
+		LDA	valBenBuf0
+		AND	#$0F
+		TAY
+
+		LDA	valBenBuf0 + 2
+		LSR
+		LSR
+		LSR
+		STA	valBenRel0, Y
+
+		RTS
+
+
+;-----------------------------------------------------------
 _benitoApplyVib:
 ;-----------------------------------------------------------
+	.if	DEF_DEV_SID
 ;	Swing a sounding voice around its base frequency by the shared
 ;	LFO.  .X is the voice and survives, so benitoPulse can call this
 ;	in the middle of its loop.
@@ -6286,6 +6483,7 @@ _benitoApplyVib:
 		JSR	_benitoWrSIDFrq
 
 @exit:
+	.endif
 		RTS
 
 

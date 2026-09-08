@@ -163,11 +163,17 @@ bootstrap:
 
 	.include	"sandy.s"
 
+	.if	DEF_DEV_DAC
 	.include	"amy.s"
+	.endif
 
+	.if	DEF_DEV_SID
 	.include	"robbie.s"
+	.endif
 
+	.if	DEF_DEV_OPL
 	.include	"herbie.s"
+	.endif
 
 	.include	"nigel.s"
 
@@ -1113,30 +1119,42 @@ _deliaChanRefresh:
 
 ;	What is driving this channel
 		LDA	valBenChDev0, X
+	.if	DEF_DEV_SID
 		CMP	#VAL_BEN_DEV_SID
 		BEQ	@sid0
+	.endif
+	.if	DEF_DEV_DAC
 		CMP	#VAL_BEN_DEV_DAC
 		BEQ	@dac0
+	.endif
+	.if	DEF_DEV_OPL
 		CMP	#VAL_BEN_DEV_OPL
 		BEQ	@opl0
+	.endif
 
 		LDA	#<strDelDevOff
 		LDY	#>strDelDevOff
 		BRA	@dev0
 
+	.if	DEF_DEV_OPL
 @opl0:
 		LDA	#<strDelDevOPL
 		LDY	#>strDelDevOPL
 		BRA	@dev0
+	.endif
 
+	.if	DEF_DEV_SID
 @sid0:
 		LDA	#<strDelDevSID
 		LDY	#>strDelDevSID
 		BRA	@dev0
+	.endif
 
+	.if	DEF_DEV_DAC
 @dac0:
 		LDA	#<strDelDevDAC
 		LDY	#>strDelDevDAC
+	.endif
 
 @dev0:
 		STA	ptrTemp0

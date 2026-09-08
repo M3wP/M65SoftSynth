@@ -54,11 +54,17 @@ bootstrap:
 
 	.include	"sandy.s"
 
+	.if	DEF_DEV_DAC
 	.include	"amy.s"
+	.endif
 
+	.if	DEF_DEV_SID
 	.include	"robbie.s"
+	.endif
 
+	.if	DEF_DEV_OPL
 	.include	"herbie.s"
+	.endif
 
 
 ;===========================================================
@@ -739,6 +745,7 @@ felicityIdle:
 ;-----------------------------------------------------------
 updateSID:
 ;-----------------------------------------------------------
+	.if	DEF_DEV_SID
 		LDA	valRenSIDT
 		STA	$D63C
 
@@ -781,6 +788,7 @@ updateSID:
 		STA	$D417
 		LDA	valRenDummy + 1
 		STA	$D418
+	.endif
 
 		RTS
 

@@ -1295,7 +1295,9 @@ _scottSet:
 		LDA	(ptrScoDat), Z
 
 		SEI
+	.if	DEF_DEV_OPL
 		JSR	herbieSetGlob
+	.endif
 		CLI
 
 		JMP	_scottKept
