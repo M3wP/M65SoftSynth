@@ -86,6 +86,7 @@ valBenDVel0:
 valBenDRVc:
 	.byte		$00
 
+	.if	DEF_EFF_PORTA
 	.export	valBenDPrH0
 valBenDPrF0:
 	.res	VAL_BEN_NUMDVCE, $00
@@ -93,6 +94,7 @@ valBenDPrL0:
 	.res	VAL_BEN_NUMDVCE, $00
 valBenDPrH0:
 	.res	VAL_BEN_NUMDVCE, $00
+	.endif
 
 ;Which output each DAC channel is wired to, 0 = left, 1 = right.
 ;
@@ -140,9 +142,9 @@ valBenDPan0:
 ;ph is the phase.  Only ATK and REL are stepped - IDLE and HELD cost a
 ;compare and nothing else, and flgBenEnv says whether any voice is in
 ;one of the two moving phases at all.
+	.if	DEF_EFF_DACENV
 	.export	valBenDEPh0
 	.export	valBenDEnvH0
-	.export	valBenDChn0
 valBenDEPh0:
 	.byte	$00, $00, $00, $00
 
@@ -152,6 +154,9 @@ valBenDEnvL0:
 
 valBenDEnvH0:
 	.byte	$00, $00, $00, $00
+	.endif
+
+	.export	valBenDChn0
 
 ;The level chain's answer, cached.  Volume, velocity, expression and the
 ;constant power pan split are four multiplies and two table lookups, and
@@ -170,8 +175,10 @@ valBenDLvX0:
 ;Set while any sample voice is rising or fading.  Without it the walk in
 ;benitoModulate would have to run whenever a wheel was up and never
 ;otherwise, which is the wrong condition for an envelope.
+	.if	DEF_EFF_DACENV
 flgBenEnv:
 	.byte		$00
+	.endif
 
 ;Envelope step per modulation tick, 8.8, indexed by the controller value
 ;the channel holds - which is already value >> 3, so it indexes directly
@@ -186,9 +193,11 @@ flgBenEnv:
 ;
 ;Entry 0 crosses the range in a single tick, so a channel told zero
 ;behaves exactly as one never told at all.
+	.if	DEF_EFF_DACENV
 valBenESt0:
 	.word	$7F00, $3F80, $2ACE, $1CDB, $1373, $0D1D, $08D7, $05F5
 	.word	$0404, $02B5, $01D3, $013B, $00D4, $008F, $0060, $0041
+	.endif
 
 ;Audio DMA voice state.  Same split as the SID voices above.
 ;
@@ -529,15 +538,23 @@ _benitoDACRate:
 		ASL
 		TAY
 
+	.if	DEF_EFF_BEND
 		LDA	valBenPBOf0, Y
 		STA	valBenTmp1
 		LDA	valBenPBOf0 + 1, Y
 		STA	valBenTmp1 + 1
+	.else
+;	The glide and the swing ADD to this, so it starts at zero.
+		LDA	#$00
+		STA	valBenTmp1
+		STA	valBenTmp1 + 1
+	.endif
 
 ;	The glide, which the comment below has been promising since the
 ;	vibrato went in.  A non zero one also takes the @off0 fast path
 ;	out of play by itself, which is exactly right - there IS
 ;	something standing on the channel now.
+	.if	DEF_EFF_PORTA
 		CLC
 		LDA	valBenTmp1
 		ADC	valBenDPrL0, X
@@ -545,25 +562,32 @@ _benitoDACRate:
 		LDA	valBenTmp1 + 1
 		ADC	valBenDPrH0, X
 		STA	valBenTmp1 + 1
+	.endif
 
 ;	The vibrato rides on top of the bend.  Both are offsets in
 ;	256ths of a semitone, so they add, and one call then carries
 ;	whatever combination happens to be standing - which is the
 ;	reason for putting the bend in these units in the first
 ;	place.  Portamento will arrive the same way.
+	.if	DEF_EFF_VIB
 		LDA	valBenMDep0, Y
 		ORA	valBenMDep0 + 1, Y
 		BEQ	@off0
 
 		JSR	_benitoDACSwing
+	.endif
 
 @off0:
 ;	Nothing standing on the channel, so the rate is the one the
 ;	note started on and no arithmetic is worth doing to arrive
-;	back at it.  This is the usual case: no wheel, no bend.
+;	back at it.  This is the usual case: no wheel, no bend - and
+;	with no pitch effect built in at all it is the ONLY case, so
+;	the whole bend path below comes out with the test.
+	.if	DEF_EFF_PITCH
 		LDA	valBenTmp1
 		ORA	valBenTmp1 + 1
 		BNE	@bend0
+	.endif
 
 		TXA
 		ASL
@@ -579,6 +603,7 @@ _benitoDACRate:
 
 		JMP	@write
 
+	.if	DEF_EFF_PITCH
 @bend0:
 ;	Sign extend the whole semitones before adding them to the
 ;	base note
@@ -734,6 +759,7 @@ _benitoDACRate:
 		STA	valBenTmp3
 		STA	valBenTmp3 + 1
 		STA	valBenTmp3 + 2
+	.endif
 
 @write:
 		TXA
@@ -780,8 +806,10 @@ _benitoInitDACs:
 		LDA	#VAL_BEN_CHVOLDEF
 		STA	valBenVol0, Y
 
+	.if	DEF_EFF_PAN
 		LDA	valBenDPan0, X
 		STA	valBenPan0, Y
+	.endif
 
 		TXA
 		JSR	_benitoSetDACLvl
@@ -865,11 +893,14 @@ _benitoSetDACLvl:
 		JSR	_benitoDACGain
 		STA	valBenTmp0
 
+	.if	DEF_EFF_EXPR
 		LDA	valBenExpr0, Y
 		AND	#$7F
 		JSR	_benitoDACGain
 		STA	valBenTmp0
+	.endif
 
+	.if	DEF_EFF_PAN
 		LDA	valBenPan0, Y
 		AND	#$7F
 		STA	valBenTmp1
@@ -905,6 +936,14 @@ _benitoSetDACLvl:
 		STA	valBenTmp3
 		LDA	valBenTmp2
 		STA	valBenTmp3 + 1
+	.else
+;	No pan, so the voice sits centre - which on hardware wired
+;	L, L, R, R is the same level to both sides, and neither the
+;	sin/cos split nor valBenDSid0 has anything to decide.
+		LDA	valBenTmp0
+		STA	valBenTmp3
+		STA	valBenTmp3 + 1
+	.endif
 
 @write:
 ;	Keep the answer.  Nothing above changes on a modulation tick -
@@ -940,15 +979,18 @@ _benitoDACEnvApply:
 ;
 ;	.X survives.  valBenTmp0 and valBenTmp2 do not.
 
+	.if	DEF_EFF_DACENV
 		LDA	valBenDEPh0, X
 		CMP	#VAL_BEN_ENVP_ATK
 		BCS	@scale
+	.endif
 
 		LDA	valBenDLvO0, X
 		STA	valBenTmp2
 		LDA	valBenDLvX0, X
 		STA	valBenTmp2 + 1
 
+	.if	DEF_EFF_DACENV
 		BRA	@write
 
 @scale:
@@ -963,6 +1005,7 @@ _benitoDACEnvApply:
 		LDA	valBenDEnvH0, X
 		JSR	_benitoDACGain
 		STA	valBenTmp2 + 1
+	.endif
 
 @write:
 		TXA
@@ -984,6 +1027,7 @@ _benitoDACEnvApply:
 ;-----------------------------------------------------------
 _benitoDACEnvStp:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_DACENV
 ;	.A is a controller value - $FF, or the 0 to 15 the CC handler
 ;	already scaled it to.  Returns its per tick step as a word in
 ;	valBenTmp0.  .X and .Y survive.
@@ -1273,9 +1317,13 @@ _benitoEnvCheck:
 		RTS
 
 
+	.endif
+
+
 ;-----------------------------------------------------------
 _benitoDPrtStep:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_PORTA
 ;	Step sample voice .X's glide and rebuild its rate if it moved.
 ;
 ;	.X survives.
@@ -1304,4 +1352,5 @@ _benitoDPrtStep:
 		JMP	_benitoDACRate
 
 @exit:
+	.endif
 		RTS

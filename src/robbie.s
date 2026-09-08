@@ -99,10 +99,12 @@ valBenVBit0:
 ;SID.  Resonance and routing share one register, mode and master volume
 ;the other, so neither can be written without knowing what is already
 ;in the half being kept.
+	.if	DEF_EFF_FILTER
 valBenFRes0:
 	.repeat	VAL_BEN_NUMSCHP
 	.byte		$00
 	.endrepeat
+	.endif
 
 valBenFMod0:
 	.repeat	VAL_BEN_NUMSCHP
@@ -112,6 +114,7 @@ valBenFMod0:
 ;The cutoff controller, kept per chip as the two halves arrive.  The
 ;LSB has to be remembered because an MSB on its own has to rebuild the
 ;whole value, and the MSB because an LSB refining it has to.
+	.if	DEF_EFF_FILTER
 valBenFCMS0:
 	.repeat	VAL_BEN_NUMSCHP
 	.byte		$00
@@ -121,6 +124,7 @@ valBenFCLS0:
 	.repeat	VAL_BEN_NUMSCHP
 	.byte		$00
 	.endrepeat
+	.endif
 
 
 valBenSFq0:
@@ -184,6 +188,7 @@ valBenVChn0:
 ;glide moves half a 256th a tick, and without somewhere to keep that
 ;half the slowest four entries would all round to one and collapse
 ;into each other.
+	.if	DEF_EFF_PORTA
 	.export	valBenVPrH0
 valBenVPrF0:
 	.res	VAL_BEN_NUMSVCE, $00
@@ -191,6 +196,7 @@ valBenVPrL0:
 	.res	VAL_BEN_NUMSVCE, $00
 valBenVPrH0:
 	.res	VAL_BEN_NUMSVCE, $00
+	.endif
 
 	.export	valBenVKey0
 valBenVKey0:
@@ -213,6 +219,7 @@ valBenVGat0:
 	.byte		$00
 	.endrepeat
 
+	.if	DEF_EFF_WAVTBL
 valBenVWti0:
 	.repeat	VAL_BEN_NUMSVCE
 	.byte		$00
@@ -222,7 +229,9 @@ valBenVWtc0:
 	.repeat	VAL_BEN_NUMSVCE
 	.byte		$00
 	.endrepeat
+	.endif
 
+	.if	DEF_EFF_PLSTBL
 valBenVPli0:
 	.repeat	VAL_BEN_NUMSVCE
 	.byte		$00
@@ -232,6 +241,7 @@ valBenVPlc0:
 	.repeat	VAL_BEN_NUMSVCE
 	.byte		$00
 	.endrepeat
+	.endif
 
 ;The running pulse width, twelve bits in a byte pair, and the signed
 ;rate a SWEEP entry is adding to it every pulse.
@@ -250,18 +260,22 @@ valBenVPwH0:
 	.byte		$08
 	.endrepeat
 
+	.if	DEF_EFF_PLSTBL
 valBenVPsw0:
 	.repeat	VAL_BEN_NUMSVCE
 	.byte		$00
 	.endrepeat
+	.endif
 
 ;The sweep's flags, from the low nibble of the $2N that set the rate.
 ;Bit 0 BOUNCE, bit 1 ONCE, bits 2-3 reserved.  $20 is zero and is the
 ;saturating sweep every existing patch already holds.
+	.if	DEF_EFF_PLSTBL
 valBenVPfl0:
 	.repeat	VAL_BEN_NUMSVCE
 	.byte		$00
 	.endrepeat
+	.endif
 
 ;The band a sweep may travel in, as the raw $LH the BOUNDS entry gave:
 ;low bound L<<8, high bound (H<<8) or $FF.  Naming SIXTEENTHS rather
@@ -271,10 +285,12 @@ valBenVPfl0:
 ;$0F is the whole register, which is the saturation the sweep did
 ;before bounds existed - so a table that never sets bounds is
 ;unchanged.
+	.if	DEF_EFF_PLSTBL
 valBenVPbn0:
 	.repeat	VAL_BEN_NUMSVCE
 	.byte		$0F
 	.endrepeat
+	.endif
 
 valBenVBfqL0:
 	.repeat	VAL_BEN_NUMSVCE
@@ -340,6 +356,9 @@ _benitoGetSIDBase:
 ;-----------------------------------------------------------
 _benitoTblSeek:
 ;-----------------------------------------------------------
+;	Guarded with PULSECLK because both walkers use it: inside this
+;	file that reads as "either table survives".
+	.if	DEF_EFF_PULSECLK
 ;	Advance ptrBenitoB32 to entry .A of the table it points at.
 ;
 ;	Entry n lives at base + n * 2, and this used to be ASL / TAZ - but
@@ -374,8 +393,13 @@ _benitoTblSeek:
 
 
 ;-----------------------------------------------------------
+	.endif
+
+
+;-----------------------------------------------------------
 _benitoProcPWav:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_WAVTBL
 ;@halt:
 ;		INC	$D020
 ;		JMP	@halt
@@ -492,6 +516,10 @@ _benitoProcPWav:
 
 
 ;-----------------------------------------------------------
+	.endif
+
+
+;-----------------------------------------------------------
 _benitoPWWrite:
 ;-----------------------------------------------------------
 ;	Put the running pulse width of voice .X into that voice's $D402
@@ -553,6 +581,7 @@ _benitoPRand:
 ;-----------------------------------------------------------
 _benitoProcPPls:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_PLSTBL
 ;	One step of the pulse table for voice .X, with the patch at
 ;	ptrBenitoA32 + 2.  Runs on the same 1/64 note tick as the wave
 ;	table, and for the same reason - tracker style patch stepping is
@@ -817,6 +846,10 @@ _benitoProcPPls:
 
 
 ;-----------------------------------------------------------
+	.endif
+
+
+;-----------------------------------------------------------
 _benitoWrSIDCtl:
 ;-----------------------------------------------------------
 ;	Write the byte in valBenTmp3 to voice X's control register.
@@ -922,6 +955,7 @@ _benitoFBase:
 ;-----------------------------------------------------------
 _benitoFCutMS:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_FILTER
 ;	Cutoff, high half.  Receiving an MSB zeroes the LSB, which is
 ;	the MIDI convention and is what makes a lone CC 74 behave
 ;	exactly as it did before any of this: 128 steps, evenly spread
@@ -1127,16 +1161,22 @@ _benitoFMode:
 
 
 ;-----------------------------------------------------------
+	.endif
+
+
+;-----------------------------------------------------------
 _benitoInitSIDs:
 ;-----------------------------------------------------------
 ;	The filter shadows have to match what @loop1 writes below -
 ;	no resonance, nothing routed, full master volume, no cutoff.
 		LDX	#(VAL_BEN_NUMSCHP - 1)
 @loopf:
+	.if	DEF_EFF_FILTER
 		LDA	#$00
 		STA	valBenFRes0, X
 		STA	valBenFCMS0, X
 		STA	valBenFCLS0, X
+	.endif
 		LDA	#$0F
 		STA	valBenFMod0, X
 		DEX
@@ -1159,15 +1199,19 @@ _benitoInitSIDs:
 ;	Nothing is sweeping, every width is a square, and the band is the
 ;	whole register
 		LDA	#$00
+	.if	DEF_EFF_PLSTBL
 		STA	valBenVPli0, X
 		STA	valBenVPlc0, X
 		STA	valBenVPsw0, X
 		STA	valBenVPfl0, X
+	.endif
 		STA	valBenVPwL0, X
 		LDA	#$08
 		STA	valBenVPwH0, X
+	.if	DEF_EFF_PLSTBL
 		LDA	#$0F
 		STA	valBenVPbn0, X
+	.endif
 
 ;	Nothing is sounding, so nothing is bent, sustaining or held.
 ;	The owning channel is NOT cleared - that comes from the channel
@@ -1411,6 +1455,7 @@ _benitoAllocVoice:
 ;-----------------------------------------------------------
 _benitoVExpr:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_EXPR
 ;	Apply the expression value in valBenBuf0 + 2 to sounding voice
 ;	.X.  Split out of the controller so a POLY channel can run it
 ;	over every voice it owns.
@@ -1457,6 +1502,10 @@ _benitoVExpr:
 		PLA
 
 		RTS
+
+
+;-----------------------------------------------------------
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -1550,14 +1599,23 @@ _benitoCalcBFrq:
 		ASL
 		TAY
 
+	.if	DEF_EFF_BEND
 		LDA	valBenPBOf0, Y
 		STA	valBenTmp1
 		LDA	valBenPBOf0 + 1, Y
 		STA	valBenTmp2
+	.else
+;	The glide below ADDS to this, so it has to start at zero
+;	rather than at whatever the last call left behind.
+		LDA	#$00
+		STA	valBenTmp1
+		STA	valBenTmp2
+	.endif
 
 ;	And the glide rides on the bend.  Both are offsets in 256ths of
 ;	a semitone, so they add - which is the entire reason the bend
 ;	was put in these units.
+	.if	DEF_EFF_PORTA
 		CLC
 		LDA	valBenTmp1
 		ADC	valBenVPrL0, X
@@ -1565,6 +1623,7 @@ _benitoCalcBFrq:
 		LDA	valBenTmp2
 		ADC	valBenVPrH0, X
 		STA	valBenTmp2
+	.endif
 
 ;	Sign extend the whole semitones before adding them to the key
 		LDA	#$00
@@ -1675,6 +1734,7 @@ _benitoCalcBFrq:
 ;-----------------------------------------------------------
 _benitoVPrtStep:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_PORTA
 ;	Step SID voice .X's glide and rebuild its frequency if it moved.
 ;
 ;	The write happens HERE rather than being left to the vibrato,
@@ -1714,6 +1774,7 @@ _benitoVPrtStep:
 		JMP	_benitoWrSIDFrq
 
 @exit:
+	.endif
 		RTS
 
 

@@ -994,9 +994,11 @@ reneSetTimer:
 ;	programs.  So the increment is a constant rather than
 ;	something rebuilt from the tempo, which is what
 ;	benitoSetLFORate was for.
+	.if	DEF_EFF_VIB
 		LDA	#<VAL_SYN_MODINC
 		LDX	#>VAL_SYN_MODINC
 		JSR	benitoSetLFOStep
+	.endif
 
 		RTS
 

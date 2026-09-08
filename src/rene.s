@@ -207,8 +207,21 @@ init:
 ;	Disable ROM write-protect
 		LDA	#$70
 		STA	$D640
-;	This is required as part of the hypervisor interface
-		NOP
+;	The trap needs the instruction slot after it.  CLV rather than
+;	NOP, because NOP is the 45GS02's 32 bit prefix and would attach
+;	itself to whatever came next.
+		CLV
+
+;	And the base page, before anything reads or writes one.  Under
+;	the SEI deliberately: an interrupt arriving between here and the
+;	TAB would run on the wrong page.
+;
+;	Emits nothing at all when the page is zero, which is the
+;	hardware default and the shipping build.
+	.if	DEF_SYN_ZPPAGE
+		LDA	#DEF_SYN_ZPPAGE
+		TAB
+	.endif
 
 ;	Clear the input buffer, and the byte that stands in for it.
 ;	A key poked in before the program was ready to read one is
@@ -398,8 +411,11 @@ main:
 		CMP	#'t'
 		BNE	@tstF1
 
+ ;	The CPU PORT, not zero page - $0000 and $0001 are intercepted by
+;	the processor itself.  a: forces absolute so they cannot follow
+;	the base page, which is exactly what must not happen here.
 		LDA	#64
-		STA	$00
+		STA	a:$00
 
 		LDA	#' '
 		JMP	@testspc
@@ -2199,13 +2215,16 @@ initIRQ:
 		STA	VEC_CPU_NMI + 1
 
 ;	make sure that the IO port is set to output
-		LDA	$00
+;	The CPU PORT, not zero page - $0000 and $0001 are intercepted by
+;	the processor itself.  a: forces absolute so they cannot follow
+;	the base page, which is exactly what must not happen here.
+		LDA	a:$00
 		ORA	#$07
-		STA	$00
+		STA	a:$00
 
 ;	Now, exclude BASIC + KERNAL from the memory map
 		LDA	#$1D
-		STA	$01
+		STA	a:$01
 
 ;	Unset all CIA#1 IRQ sources
 		LDA	#%01111111

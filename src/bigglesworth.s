@@ -162,16 +162,16 @@ _bigglesOpenFile:
 
 		LDA	#$34
 		STA	$D640
-		NOP
+		CLV
 		BCC	@fail
 
 		LDA	#$00
 		STA	$D640
-		NOP
+		CLV
 
 		LDA	#$18
 		STA	$D640
-		NOP
+		CLV
 
 		LDA	#$00
 		STA	flgBigglesErr
@@ -257,7 +257,7 @@ _bigglesReadSect:
 
 		LDA	#$1A
 		STA	$D640
-		NOP
+		CLV
 
 ;@halt:
 ;		INC	$D020
@@ -296,7 +296,7 @@ _bigglesSetFN:
 
 		LDA	#$2E				; dos_setname Hypervisor trap
 		STA	$D640				; Do hypervisor trap
-		NOP
+		CLV
 		BCS	@ok
 
 		LDA	#$01
@@ -318,7 +318,7 @@ _bigglesCloseAll:
 ;-----------------------------------------------------------
 		LDA	#$22
 		STA	$D640
-		NOP
+		CLV
 
 		LDA	#$00
 		STA	flgBigglesErr

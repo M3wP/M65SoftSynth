@@ -106,8 +106,8 @@ DEF_SND_USEALARM	=	1
 ;A 32 bit pointer of our own.  $88 to $8F sits between
 ;benito's A32/B32 pair and its patch bank pointers, and is
 ;unclaimed - see the equates in austin.s and benito.s.
-ptrSndSrc			=	$88
-ptrSndDst			=	$8C
+ptrSndSrc			=	VAL_SYN_ZPBASE + $08
+ptrSndDst			=	VAL_SYN_ZPBASE + $0C
 
 
 ;-----------------------------------------------------------

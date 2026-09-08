@@ -241,12 +241,14 @@ valHrbPC00:
 ;It runs from old - new toward ZERO, so the pitch heard on the tick
 ;a legato note arrives is still the note that was already sounding
 ;and the movement starts from there.
+	.if	DEF_EFF_PORTA
 valHrbPrF0:
 	.res	VAL_BEN_NUMOVCE, $00
 valHrbPrL0:
 	.res	VAL_BEN_NUMOVCE, $00
 valHrbPrH0:
 	.res	VAL_BEN_NUMOVCE, $00
+	.endif
 
 ;Held past its note off by the sustain pedal.  The key is cleared
 ;either way, because the note is logically over and a new one may
@@ -1162,11 +1164,18 @@ _herbieChanAtt:
 ;	No overflow: three table entries cap at 63 each and
 ;	_herbieAtten adds at most another 63 on top, which is 252.
 ;	It then clamps, so anything past 63 is simply silence.
+	.if	DEF_EFF_EXPR
 		LDA	valBenExpr0, Y
 		AND	#$7F
 		LSR
 		LSR
 		TAX
+	.else
+;	No expression, so every channel sits where one nobody has
+;	touched sits - 127, the table's top entry, and no attenuation
+;	added from it.
+		LDX	#(127 >> 2)
+	.endif
 
 		CLC
 		LDA	valHrbVelT, X
@@ -1450,13 +1459,21 @@ _herbieVAdj:
 		ASL
 		TAY
 
+	.if	DEF_EFF_BEND
 		LDA	valBenPBOf0, Y
 		STA	valBenTmp1
 		LDA	valBenPBOf0 + 1, Y
 		STA	valBenTmp1 + 1
+	.else
+;	The glide and the swing ADD to this, so it starts at zero.
+		LDA	#$00
+		STA	valBenTmp1
+		STA	valBenTmp1 + 1
+	.endif
 
 ;	The glide.  Its fraction is below the 256ths and is the
 ;	stepper's business, so only the top two bytes are pitch.
+	.if	DEF_EFF_PORTA
 		CLC
 		LDA	valBenTmp1
 		ADC	valHrbPrL0, X
@@ -1464,14 +1481,17 @@ _herbieVAdj:
 		LDA	valBenTmp1 + 1
 		ADC	valHrbPrH0, X
 		STA	valBenTmp1 + 1
+	.endif
 
 ;	And the swing on top, if the wheel is up at all.  A channel
 ;	nobody has touched costs two loads and a branch.
+	.if	DEF_EFF_VIB
 		LDA	valBenMDep0, Y
 		ORA	valBenMDep0 + 1, Y
 		BEQ	@seat
 
 		JSR	_benitoDACSwing
+	.endif
 
 @seat:
 		LDA	valBenTmp1
@@ -1493,6 +1513,7 @@ _herbieVAdj:
 ;-----------------------------------------------------------
 _herbieOPrtStep:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_PORTA
 ;	Step OPL voice .X's glide.  Carry set means it MOVED and the
 ;	caller has a pitch to rebuild; carry clear means there was
 ;	nothing to do, which is the usual case.
@@ -1529,6 +1550,7 @@ _herbieOPrtStep:
 		RTS
 
 @nostep:
+	.endif
 		CLC
 		RTS
 
@@ -2197,9 +2219,11 @@ herbieVoiceOff:
 ;	otherwise leave the offset standing, and the next note on this
 ;	voice would start bent by however far the last one still had
 ;	to travel.
+	.if	DEF_EFF_PORTA
 		STA	valHrbPrF0, X
 		STA	valHrbPrL0, X
 		STA	valHrbPrH0, X
+	.endif
 
 		LDA	valHrbB0v0, X
 		AND	#(255 - $20)

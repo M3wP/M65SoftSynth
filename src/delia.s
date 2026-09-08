@@ -514,8 +514,21 @@ init:
 ;	Disable ROM write-protect
 		LDA	#$70
 		STA	$D640
-;	This is required as part of the hypervisor interface
-		NOP
+;	The trap needs the instruction slot after it.  CLV rather than
+;	NOP, because NOP is the 45GS02's 32 bit prefix and would attach
+;	itself to whatever came next.
+		CLV
+
+;	And the base page, before anything reads or writes one.  Under
+;	the SEI deliberately: an interrupt arriving between here and the
+;	TAB would run on the wrong page.
+;
+;	Emits nothing at all when the page is zero, which is the
+;	hardware default and the shipping build.
+	.if	DEF_SYN_ZPPAGE
+		LDA	#DEF_SYN_ZPPAGE
+		TAB
+	.endif
 
 ;	Clear the input buffer
 		LDX	#$00
@@ -535,16 +548,19 @@ init:
 	.endif
 
 ;	make sure that the IO port is set to output
-		LDA	$00
+;	The CPU PORT, not zero page - $0000 and $0001 are intercepted by
+;	the processor itself.  a: forces absolute so they cannot follow
+;	the base page, which is exactly what must not happen here.
+		LDA	a:$00
 		ORA	#$07
-		STA	$00
+		STA	a:$00
 
 ;	Exclude BASIC and KERNAL from the memory map.  Rene does this
 ;	inside initIRQ; Delia needs it much earlier, because Nigel's
 ;	frame buffers live at $EA00 and $F200 and the CPU has to see
 ;	RAM there rather than the KERNAL.
 		LDA	#$1D
-		STA	$01
+		STA	a:$01
 
 		JSR	initState
 		JSR	initScreen
@@ -1203,7 +1219,11 @@ _deliaChanRefresh:
 		PLX
 		PHX
 
+	.if	DEF_EFF_EXPR
 		LDA	valBenExpr0, X
+	.else
+		LDA	#$7F
+	.endif
 		STA	numConvVALUE
 		LDA	#$00
 		STA	numConvVALUE + 1
@@ -2137,13 +2157,15 @@ _deliaStartIRQ:
 
 		JSR	reneSetTimer
 
-;	AFTER reneSetTimer, which ends by calling benitoSetLFORate
-;	and sizing the increment from the millisecond it was just
-;	handed.  That is the right answer for a program whose pulse
-;	and whose timer are the same thing.  Delia's are not.
+;	AFTER reneSetTimer, which ends by seeding the increment for
+;	Rene in felicity.s.  That is the right answer for a program
+;	whose pulse and whose timer are the same thing.  Delia's are
+;	not, so it overwrites with its own.
+	.if	DEF_EFF_VIB
 		LDA	#<VAL_DEL_MODINC
 		LDX	#>VAL_DEL_MODINC
 		JSR	benitoSetLFOStep
+	.endif
 
 		CLI
 

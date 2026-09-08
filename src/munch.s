@@ -271,8 +271,11 @@ initAudio:
 initM65IOFast:
 ;-----------------------------------------------------------
 ;	Go fast, first attempt
+;	The CPU PORT, not zero page - $0000 and $0001 are intercepted by
+;	the processor itself.  a: forces absolute so they cannot follow
+;	the base page, which is exactly what must not happen here.
 		LDA	#65
-		STA	$00
+		STA	a:$00
 
 ;	Enable M65 enhanced registers
 		LDA	#$47

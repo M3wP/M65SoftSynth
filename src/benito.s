@@ -327,12 +327,12 @@ valBenSmpSz:
 	.word	$0000
 
 
-ptrBenitoA32	=	$80
-ptrBenitoB32	=	$84
+ptrBenitoA32	=	VAL_SYN_ZPBASE + $00
+ptrBenitoB32	=	VAL_SYN_ZPBASE + $04
 
 
-ptrBenitoPBDat32=	$90
-ptrBenitoPBDes16=	$94
+ptrBenitoPBDat32=	VAL_SYN_ZPBASE + $10
+ptrBenitoPBDes16=	VAL_SYN_ZPBASE + $14
 
 
 	.struct	BEN_PBHD_DESC
@@ -833,6 +833,7 @@ valBenNFH0:
 ;Bend is kept per MIDI channel in two forms - the raw 14 bit wheel, so
 ;a later change of range can be re-applied to it, and the offset that
 ;comes out of it in 256ths of a semitone.
+	.if	DEF_EFF_BEND
 valBenPBRw0:
 	.repeat	16
 	.word		8192
@@ -861,19 +862,24 @@ valBenRPNL0:
 	.repeat	16
 	.byte		$7F
 	.endrepeat
+	.endif
 
 ;Expression, CC 11, per MIDI channel.  Channel state that persists
 ;across notes, so a note starting while the fader is down starts down.
+	.if	DEF_EFF_EXPR
 valBenExpr0:
 	.repeat	16
 	.byte		$7F
 	.endrepeat
+	.endif
 
 ;Sustain pedal, CC 64, per MIDI channel.  Zero up, $FF down.
+	.if	DEF_EFF_PEDAL
 valBenPedal0:
 	.repeat	VAL_BEN_NUMMCHN
 	.byte		$00
 	.endrepeat
+	.endif
 
 ;Loop suppression, CC 67 or CC 80, per MIDI channel.  Zero off.
 ;
@@ -886,10 +892,12 @@ valBenPedal0:
 ;than a toggle: a loop that has been left cannot be rejoined, so
 ;lifting the pedal changes nothing that is already sounding - only
 ;what the next note on does.
+	.if	DEF_EFF_LOOPSUP
 flgBenSupp0:
 	.repeat	VAL_BEN_NUMMCHN
 	.byte		$00
 	.endrepeat
+	.endif
 
 ;Portamento, CC 65 on and off and CC 5 the time, per MIDI channel.
 ;
@@ -897,6 +905,7 @@ flgBenSupp0:
 ;note on is a compare and a store.  Zero is the top entry, which
 ;crosses a whole semitone in one tick - so portamento ON with a time
 ;of zero is a jump, which is what it should be.
+	.if	DEF_EFF_PORTA
 flgBenPort0:
 	.repeat	VAL_BEN_NUMMCHN
 	.byte		$00
@@ -906,17 +915,20 @@ valBenPTim0:
 	.repeat	VAL_BEN_NUMMCHN
 	.byte		$00
 	.endrepeat
+	.endif
 
 ;Set while any voice is still gliding.  Latched rather than counted:
 ;benitoModulate clears it and every voice that steps and has not
 ;arrived puts it back, so the walk stops costing anything on the tick
 ;after the last glide lands.
+	.if	DEF_EFF_PORTA
 flgBenPrt:
 	.byte		$00
 
 ;What flgBenPrt said when this tick started, since the tick clears it.
 valBenPrtWk:
 	.byte		$00
+	.endif
 
 ;The key a legato note is gliding FROM, held across _benitoDACKeep -
 ;which is what overwrites it.
@@ -933,11 +945,13 @@ valBenPrtK:
 ;This is also the arpeggio feature, and the reason there is not one:
 ;rapid note ons on a legato channel ARE a tracker arpeggio, driven
 ;from the file instead of an effect column.
+	.if	DEF_EFF_LEGATO
 	.export	flgBenLeg0
 flgBenLeg0:
 	.repeat	VAL_BEN_NUMMCHN
 	.byte		$00
 	.endrepeat
+	.endif
 
 ;CC 72, 73 and 75 - release, attack and decay, per MIDI channel.
 ;
@@ -1120,10 +1134,12 @@ valBenOBri0:
 ;Mod wheel depth, pre-scaled by VAL_BEN_MODFAC.  Per MIDI channel and
 ;not per voice: the wheel belongs to the channel, and under POLY one
 ;channel will be driving several voices from this one value.
+	.if	DEF_EFF_VIB
 valBenMFac0:
 	.repeat	VAL_BEN_NUMMCHN
 	.word		$0000
 	.endrepeat
+	.endif
 
 ;The same depth again, pre-scaled for the sample voices instead.
 ;
@@ -1133,10 +1149,12 @@ valBenMFac0:
 ;zero together, so flgBenMod covers the pair.
 ;
 ;Held as depth * 260 - see _benitoDACSwing for why 260 and not 520.
+	.if	DEF_EFF_VIB
 valBenMDep0:
 	.repeat	VAL_BEN_NUMMCHN
 	.word		$0000
 	.endrepeat
+	.endif
 
 ;The channel's current patch.  Program change writes it, note on reads
 ;it, and the wave table follows it live - which is why a program change
@@ -1154,10 +1172,12 @@ valBenVol0:
 	.byte		VAL_BEN_CHVOLDEF
 	.endrepeat
 
+	.if	DEF_EFF_PAN
 valBenPan0:
 	.repeat	VAL_BEN_NUMMCHN
 	.byte		VAL_BEN_DACPANCTR
 	.endrepeat
+	.endif
 
 ;Which device each MIDI channel drives, and which voice of it.
 ;
@@ -1240,6 +1260,7 @@ valBenCurDV:
 ;voice - voices wobbling together is both cheaper and the more usual
 ;sound, and it means the quadrant folding below is paid once a pulse
 ;instead of once a voice.
+	.if	DEF_EFF_VIB
 valBenLFOP0:
 	.word		$0000
 
@@ -1264,6 +1285,7 @@ valBenLFOS0:
 ;twelve channel lookups a call for the answer "no".  Now it pays a load.
 flgBenMod:
 	.byte		$00
+	.endif
 
 ;Fraction of a semitone as a frequency ratio:
 ;
@@ -1358,9 +1380,11 @@ valBenFrH0:
 ;Entry 0 crosses a whole semitone in a single tick, so portamento
 ;switched ON with a time of zero is a jump - which is what CC 5 of
 ;zero has to mean.
+	.if	DEF_EFF_PORTA
 valBenPSt0:
 	.word	$FFFF, $8000, $5555, $38E3, $2762, $1A41, $11F7, $0C0C
 	.word	$0820, $0572, $03AB, $027B, $01AC, $0120, $00C1, $0083
+	.endif
 
 ;Quarter sine, 0 to 127 in, 0 to 127 out:
 ;
@@ -1370,6 +1394,7 @@ valBenPSt0:
 ;sweep no longer dips about 3dB as it crosses centre.  Because
 ;cos(x) = sin(127 - x) the one table does both sides, and it sits in
 ;front of the multiply that was already there - no extra arithmetic.
+	.if	DEF_EFF_SINTBL
 valBenSinT0:
 	.byte	  0,   2,   3,   5,   6,   8,   9,  11
 	.byte	 13,  14,  16,  17,  19,  20,  22,  23
@@ -1387,10 +1412,53 @@ valBenSinT0:
 	.byte	122, 122, 123, 123, 124, 124, 124, 125
 	.byte	125, 125, 125, 126, 126, 126, 126, 126
 	.byte	127, 127, 127, 127, 127, 127, 127, 127
+	.endif
 
 
 valBenDbg0:
 	.byte	$00
+
+
+;-----------------------------------------------------------
+;The capability block
+;-----------------------------------------------------------
+;	What this build contains, readable at RUNTIME.  A game should be
+;	able to ASK rather than remember what it asked for - and a game
+;	handed the engine as a binary never knew in the first place.
+;
+;	SIZE FIRST, the same growth idiom BEN_CONFIG uses: a caller
+;	built against a six byte block keeps working against a nine byte
+;	one, because it reads the length and stops.
+;
+;	THE BIT ASSIGNMENTS ARE A PUBLISHED CONTRACT, the same as the
+;	voice numbering in DEVICEMAP.md.  A bit never moves; a new
+;	capability takes the next free one; reserved bits read zero.
+;
+;	Assembled from the RESOLVED symbols, so it cannot disagree with
+;	the build it sits in.  That is the whole reason it is here and
+;	not in a table somebody maintains.
+VAL_BEN_CAPSIZE		=	6
+
+recBenCaps:
+	.byte	VAL_BEN_CAPSIZE
+
+;	b0 SID, b1 DAC, b2 OPL.  b3 to b7 reserved for the per chip
+;	flags, which are a correctness feature and still to come.
+	.byte	DEF_DEV_SID | (DEF_DEV_DAC << 1) | (DEF_DEV_OPL << 2)
+
+;	b0 bend, b1 portamento, b2 vibrato, b3 pitch, b4 modulate clock.
+;	The last two are DERIVED and reported anyway - a caller cares
+;	whether the 250Hz clock is live and cannot deduce it.
+	.byte	DEF_EFF_BEND | (DEF_EFF_PORTA << 1) | (DEF_EFF_VIB << 2) | (DEF_EFF_PITCH << 3) | (DEF_EFF_MODCLK << 4)
+
+;	b0 filter, b1 wave table, b2 pulse table, b3 pulse clock.
+	.byte	DEF_EFF_FILTER | (DEF_EFF_WAVTBL << 1) | (DEF_EFF_PLSTBL << 2) | (DEF_EFF_PULSECLK << 3)
+
+;	b0 sample envelope, b1 loop suppression, b2 pan.
+	.byte	DEF_EFF_DACENV | (DEF_EFF_LOOPSUP << 1) | (DEF_EFF_PAN << 2)
+
+;	b0 expression, b1 sustain pedal, b2 legato, b3 envelope CCs.
+	.byte	DEF_EFF_EXPR | (DEF_EFF_PEDAL << 1) | (DEF_EFF_LEGATO << 2) | (DEF_EFF_ENVCC << 3)
 
 
 ;-----------------------------------------------------------
@@ -1690,10 +1758,12 @@ benitoEvent:
 		RTS
 
 @tstbend:
+	.if	DEF_EFF_BEND
 		CMP	#$E0
 		BNE	@exit
 
 		JSR	_benitoPitchBend
+	.endif
 
 @exit:
 		RTS
@@ -1702,8 +1772,11 @@ benitoEvent:
 ;-----------------------------------------------------------
 benitoPulse:
 ;-----------------------------------------------------------
-;	SID from here: the wave and pulse tables are its alone.
-	.if	DEF_DEV_SID
+;	SID from here: the wave and pulse tables are its alone, so
+;	PULSECLK rather than DEF_DEV_SID - with neither table built in,
+;	the whole of this is an RTS and the ENGINE has nothing to do on
+;	the tempo tick.  The player still needs its own tempo counter.
+	.if	DEF_EFF_PULSECLK
 	__SYN_RASTER	VAL_SYN_RASTSID
 
 ;	The LFO used to step at the top of this and the vibrato used
@@ -1775,6 +1848,7 @@ benitoPulse:
 		CMP	#$10
 		BNE	@next0
 
+	.if	DEF_EFF_WAVTBL
 		LDY	#BEN_VPCH_REF::wsiz
 		LDA	(ptrBenitoA32 + 2), Y
 		BEQ	@pulse0
@@ -1798,15 +1872,18 @@ benitoPulse:
 		STA	(ptrBenitoA32), Y
 
 		STA	valBenDbg0
+	.endif
 
 @pulse0:
 ;	The pulse table is stepped whether or not there is a wave table -
 ;	a patch may well modulate its width and leave its waveform alone.
+	.if	DEF_EFF_PLSTBL
 		LDY	#BEN_VPCH_REF::psiz
 		LDA	(ptrBenitoA32 + 2), Y
 		BEQ	@next0
 
 		JSR	_benitoProcPPls
+	.endif
 
 @next0:
 		INX
@@ -2287,12 +2364,15 @@ benitoModulate:
 ;	wheel pushed up joins the swing already in progress rather
 ;	than starting it from wherever it was abandoned.
 
+	.if	DEF_EFF_VIB
 		JSR	_benitoStepLFO
+	.endif
 
 ;	Portamento is latched and re-raised: cleared here, and every
 ;	voice that steps without arriving puts it back.  So the walk
 ;	stops costing anything on the tick after the last glide lands,
 ;	without anybody having to count how many are running.
+	.if	DEF_EFF_PORTA
 		LDA	flgBenPrt
 		BEQ	@prt0
 
@@ -2303,14 +2383,22 @@ benitoModulate:
 
 @prt0:
 		STA	valBenPrtWk
+	.endif
 
 ;	The wheel gates the SID walk only.  It used to gate both, which
 ;	was right while the rate was the only thing a tick moved.
 	.if	DEF_DEV_SID
 	__SYN_RASTER	VAL_SYN_RASTSID
 
+	.if	DEF_EFF_MODWALK
+	.if	DEF_EFF_VIB
 		LDA	flgBenMod
+	.if	DEF_EFF_PORTA
 		ORA	valBenPrtWk
+	.endif
+	.else
+		LDA	valBenPrtWk
+	.endif
 		BEQ	@dac
 
 		LDX	#$00
@@ -2322,14 +2410,19 @@ benitoModulate:
 ;	The glide first, because it moves the BASE the vibrato then
 ;	swings around.  Both write the frequency; the vibrato writing
 ;	second is what makes it the outer one.
+	.if	DEF_EFF_PORTA
 		JSR	_benitoVPrtStep
+	.endif
 
+	.if	DEF_EFF_VIB
 		JSR	_benitoApplyVib
+	.endif
 
 @next0:
 		INX
 		CPX	#VAL_BEN_NUMSVCE
 		BNE	@loop0
+	.endif
 	.endif
 
 @dac:
@@ -2344,9 +2437,27 @@ benitoModulate:
 ;	the RATE, an envelope that moves the LEVEL, and a glide that
 ;	moves the rate for a different reason.  A synth doing none of
 ;	them pays two loads, two ORAs and a branch.
+	.if	DEF_EFF_MODCLK
+;	Three reasons to walk and any of them may be absent, so the
+;	LOAD moves to whichever is still first in the chain while the
+;	branch stays put.  All on, this is the four instructions it
+;	always was.
+	.if	DEF_EFF_DACENV
 		LDA	flgBenEnv
+	.if	DEF_EFF_VIB
 		ORA	flgBenMod
+	.endif
+	.if	DEF_EFF_PORTA
 		ORA	valBenPrtWk
+	.endif
+	.elseif	DEF_EFF_VIB
+		LDA	flgBenMod
+	.if	DEF_EFF_PORTA
+		ORA	valBenPrtWk
+	.endif
+	.else
+		LDA	valBenPrtWk
+	.endif
 		BEQ	@opl
 
 		LDX	#$00
@@ -2355,25 +2466,32 @@ benitoModulate:
 		CMP	#$FF
 		BEQ	@next1
 
+	.if	DEF_EFF_DACENV
 		JSR	_benitoDACEnvStep
+	.endif
 
 ;	A glide rebuilds the rate itself when it moves, because the
 ;	wheel below may not be there to do it.
+	.if	DEF_EFF_PORTA
 		JSR	_benitoDPrtStep
+	.endif
 
 ;	The rate only wants rebuilding when something is swinging it.
 ;	An envelope has already written the level and left the pitch
 ;	alone, so it must not drag the whole rate calculation in with
 ;	it a thousand times a second.
+	.if	DEF_EFF_VIB
 		LDA	flgBenMod
 		BEQ	@next1
 
 		JSR	_benitoDACRate
+	.endif
 
 @next1:
 		INX
 		CPX	#VAL_BEN_NUMDVCE
 		BNE	@loop1
+	.endif
 	.endif
 
 @opl:
@@ -2387,8 +2505,15 @@ benitoModulate:
 ;	four writes with a PHZ/PLZ around each, and doing that nine
 ;	times a tick for a channel whose wheel is at rest is worth
 ;	the load and the branch to avoid.
+	.if	DEF_EFF_MODWALK
+	.if	DEF_EFF_VIB
 		LDA	flgBenMod
+	.if	DEF_EFF_PORTA
 		ORA	valBenPrtWk
+	.endif
+	.else
+		LDA	valBenPrtWk
+	.endif
 		BEQ	@exit
 
 		LDX	#$00
@@ -2400,9 +2525,12 @@ benitoModulate:
 ;	The glide first, because it moves the BASE the vibrato swings
 ;	around - though here both end up in one offset and one write,
 ;	so the ordering is arithmetic rather than audible.
+	.if	DEF_EFF_PORTA
 		JSR	_herbieOPrtStep
 		BCS	@move2
+	.endif
 
+	.if	DEF_EFF_VIB
 		LDY	valHrbChn0, X
 		CPY	#VAL_BEN_NUMMCHN
 		BCS	@next2
@@ -2414,6 +2542,9 @@ benitoModulate:
 		LDA	valBenMDep0, Y
 		ORA	valBenMDep0 + 1, Y
 		BEQ	@next2
+	.else
+		BRA	@next2
+	.endif
 
 @move2:
 		JSR	_herbieVPitch
@@ -2422,6 +2553,7 @@ benitoModulate:
 		INX
 		CPX	#VAL_BEN_NUMOVCE
 		BNE	@loop2
+	.endif
 	.endif
 
 @exit:
@@ -2435,6 +2567,7 @@ benitoModulate:
 ;-----------------------------------------------------------
 benitoSetLFOStep:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_VIB
 ;	Set the vibrato phase increment directly, low byte in .A and
 ;	high byte in .X.
 ;
@@ -2445,6 +2578,7 @@ benitoSetLFOStep:
 
 		STA	valBenLFOI0
 		STX	valBenLFOI0 + 1
+	.endif
 
 		RTS
 
@@ -2452,6 +2586,7 @@ benitoSetLFOStep:
 ;-----------------------------------------------------------
 _benitoModCheck:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_VIB
 ;	Recompute flgBenMod from the sixteen channel depths.
 ;
 ;	Called wherever a depth is written - the mod wheel, and the
@@ -2486,6 +2621,7 @@ _benitoModCheck:
 @done0:
 		PLX
 		PLA
+	.endif
 
 		RTS
 
@@ -3241,26 +3377,38 @@ _benitoCCChange:
 
 		LDA	valBenBuf0 + 1
 
+	.if	DEF_EFF_VIB
 		CMP	#$01
 		LBEQ	@modwhl
+	.endif
 
+	.if	DEF_EFF_BEND
 		CMP	#$06
 		LBEQ	@dataent
+	.endif
 
+	.if	DEF_EFF_EXPR
 		CMP	#$0B
 		LBEQ	@expr
+	.endif
 
+	.if	DEF_EFF_PEDAL
 		CMP	#$40
 		LBEQ	@pedal
+	.endif
 
+	.if	DEF_EFF_LEGATO
 		CMP	#$44
 		LBEQ	@legato
+	.endif
 
+	.if	DEF_EFF_PORTA
 		CMP	#$05
 		LBEQ	@porttim
 
 		CMP	#$41
 		LBEQ	@portsw
+	.endif
 
 ;	Two numbers, one control, the same way CC 74 and CC 16 both
 ;	reach the filter cutoff.  67 is the SOFT PEDAL, which this
@@ -3268,16 +3416,19 @@ _benitoCCChange:
 ;	foot already is; 80 is General Purpose 5, which is what a file
 ;	should send, because a file claiming 67 is claiming something
 ;	about una corda that it does not mean.
+	.if	DEF_EFF_LOOPSUP
 		CMP	#$43
 		LBEQ	@loopsup
 
 		CMP	#$50
 		LBEQ	@loopsup
+	.endif
 
 ;	The envelope controllers are device independent, because the
 ;	CHANNEL STATE is - both devices read the same byte and only the
 ;	application differs.  A SID seats it into $D405/$D406 at note
 ;	on; a sample voice steps a gain from it.
+	.if	DEF_EFF_ENVCC
 		CMP	#$48
 		LBEQ	@envrel
 
@@ -3286,6 +3437,7 @@ _benitoCCChange:
 
 		CMP	#$4B
 		LBEQ	@envdcy
+	.endif
 
 ;	Channel mode messages.  122 is Local Control and means nothing
 ;	here; 124 to 127 are the omni/mono/poly switches, which the
@@ -3302,11 +3454,13 @@ _benitoCCChange:
 		CMP	#$7B
 		LBCS	@allnote
 
+	.if	DEF_EFF_BEND
 		CMP	#$64
 		LBEQ	@rpnlsb
 
 		CMP	#$65
 		LBEQ	@rpnmsb
+	.endif
 
 		LDA	valBenBuf0
 		JSR	_benitoChanDev
@@ -3336,6 +3490,7 @@ _benitoCCChange:
 ;	Cutoff MSB.  CC 74 is what a DAW calls brightness; CC 16 is
 ;	General Purpose 1, whose defined LSB partner is CC 48, so a
 ;	sequencer emitting a proper 14 bit pair lands here too.
+	.if	DEF_EFF_FILTER
 		CMP	#$4A
 		BEQ	@fcutms
 
@@ -3362,6 +3517,7 @@ _benitoCCChange:
 		BNE	@tstvol
 
 		JMP	_benitoFMode
+	.endif
 
 ;	CC 7 is master volume, and it IS SID only by construction - a
 ;	DAC channel never reaches this chain, and answers CC 7 in its
@@ -3448,6 +3604,7 @@ _benitoCCChange:
 		BRA	@oplwalk
 	.endif
 
+	.if	DEF_EFF_ENVCC
 @envrel:
 		JMP	_benitoSRel
 
@@ -3456,6 +3613,7 @@ _benitoCCChange:
 
 @envdcy:
 		JMP	_benitoSDcy
+	.endif
 
 	.if	DEF_DEV_DAC
 @dac:
@@ -3466,6 +3624,7 @@ _benitoCCChange:
 		CMP	#$07
 		BEQ	@vol
 
+	.if	DEF_EFF_PAN
 		CMP	#$0A
 		BNE	@exit
 
@@ -3475,6 +3634,9 @@ _benitoCCChange:
 		STA	valBenPan0, Y
 
 		JMP	@setlvl
+	.else
+		BRA	@exit
+	.endif
 
 @vol:
 ;	CC 7, channel volume
@@ -3499,6 +3661,7 @@ _benitoCCChange:
 	.endif
 
 
+	.if	DEF_EFF_BEND
 @rpnmsb:
 		LDA	valBenBuf0
 		AND	#$0F
@@ -3545,10 +3708,12 @@ _benitoCCChange:
 ;	The wheel may already be off centre, so the standing bend has
 ;	to be re-derived against the range that just arrived
 		JSR	_benitoPBUpdate
+	.endif
 
 @exit2:
 		RTS
 
+	.if	DEF_EFF_PEDAL
 @pedal:
 ;	CC 64.  64 and up is "down" by convention.  The pedal is channel
 ;	state, so it is latched whatever the channel drives.
@@ -3569,7 +3734,9 @@ _benitoCCChange:
 		JSR	_benitoPedalUp
 
 		RTS
+	.endif
 
+	.if	DEF_EFF_LEGATO
 @legato:
 ;	CC 68, Legato Footswitch.  64 and up is on, the same
 ;	convention as the pedal above, and channel state for the same
@@ -3593,7 +3760,9 @@ _benitoCCChange:
 		STA	flgBenLeg0, X
 
 		RTS
+	.endif
 
+	.if	DEF_EFF_PORTA
 @portsw:
 ;	CC 65, Portamento On/Off.  A switch, so 64 and up, like the two
 ;	pedals above it.
@@ -3613,7 +3782,9 @@ _benitoCCChange:
 		STA	flgBenPort0, X
 
 		RTS
+	.endif
 
+	.if	DEF_EFF_LOOPSUP
 @loopsup:
 ;	CC 67 or CC 80, loop suppression.  A switch, so 64 and up, like
 ;	the pedals it sits among.
@@ -3659,7 +3830,9 @@ _benitoCCChange:
 
 @lsdone:
 		RTS
+	.endif
 
+	.if	DEF_EFF_PORTA
 @porttim:
 ;	CC 5, Portamento Time.  Scaled to the step table's four bits
 ;	here, so a note on is a compare and a store - the same trade the
@@ -3678,6 +3851,7 @@ _benitoCCChange:
 		STA	valBenPTim0, X
 
 		RTS
+	.endif
 
 @allsnd:
 ;	CC 120, All Sound Off - stop dead, no release
@@ -3710,6 +3884,7 @@ _benitoCCChange:
 
 		RTS
 
+	.if	DEF_EFF_EXPR
 @expr:
 ;	CC 11.  SID sustain is a ceiling the envelope can only fall to, so
 ;	expression pulls a sounding note down but can never lift it back -
@@ -3796,7 +3971,9 @@ _benitoCCChange:
 
 		JMP	@exloop
 	.endif
+	.endif
 
+	.if	DEF_EFF_VIB
 @modwhl:
 ;	CC 1, vibrato depth.  Scaling it here rather than in the pulse
 ;	loop is what keeps the per pulse cost at two multiplies.
@@ -3984,6 +4161,9 @@ _benitoCCChange:
 	.else
 		JMP	@exit2
 	.endif
+;	Closes DEF_EFF_VIB, opened at @modwhl - the wheel's whole branch
+;	including the three re-seat arms below it.
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -4154,12 +4334,16 @@ _benitoNoteOn:
 ;	the PATCH there and every sample plays at its own rate.  Legato
 ;	on a drum channel is a contradiction rather than a case to
 ;	handle.
+	.if	DEF_EFF_LEGATO
 		LDA	valBenBuf0
 		AND	#$0F
 		TAY
 
 		LDA	flgBenLeg0, Y
 		BEQ	@dacn0
+	.else
+		JMP	@dacn0
+	.endif
 
 ;	Tested through .Y as well, so the path that falls through to the
 ;	full note on leaves every register exactly as it found them.
@@ -4172,6 +4356,7 @@ _benitoNoteOn:
 ;	overwrites the old key.  Kept in its own byte rather than a
 ;	scratch one, because _benitoCalcSmpRate has already left its
 ;	answer in valBenTmp3 and DACKeep is about to read it.
+	.if	DEF_EFF_PORTA
 		STA	valBenPrtK
 
 		LDA	valBenBuf0
@@ -4203,7 +4388,11 @@ _benitoNoteOn:
 		STA	valBenDPrF0, Y
 		STA	valBenDPrL0, Y
 		STA	valBenDPrH0, Y
+	.endif
 
+;	Y is valBenCurDV on every path into here - set at the top of
+;	this block, and re-set by both arms above - which is what
+;	_benitoDACKeep wants.
 @dacp1:
 		JSR	_benitoDACKeep
 
@@ -4220,10 +4409,12 @@ _benitoNoteOn:
 @dacn0:
 ;	Not a continuation, so this note starts ON its own pitch.
 		LDY	valBenCurDV
+	.if	DEF_EFF_PORTA
 		LDA	#$00
 		STA	valBenDPrF0, Y
 		STA	valBenDPrL0, Y
 		STA	valBenDPrH0, Y
+	.endif
 
 ;	Keep what a live rate will be rebuilt from, before anything
 ;	below has a chance to reuse valBenTmp3.
@@ -4352,6 +4543,7 @@ _benitoNoteOn:
 ;	so .X borrows the job and the register offset goes on the
 ;	stack.  PLX sets the flags from what it pulled, which is why
 ;	the test below re-derives them from .A.
+	.if	DEF_EFF_LOOPSUP
 		PHX
 
 		LDA	valBenBuf0
@@ -4369,6 +4561,7 @@ _benitoNoteOn:
 		AND	#(VAL_BEN_ADCTL_LOOP ^ $FF)
 
 		BRA	@snd82
+	.endif
 
 @snd81:
 		LDA	valBenSmpCtl
@@ -4393,7 +4586,9 @@ _benitoNoteOn:
 ;	The envelope first, because _benitoSetDACLvl applies it - a
 ;	note with an attack has to arrive at zero rather than at full
 ;	and duck on the next tick.
+	.if	DEF_EFF_DACENV
 		JSR	_benitoDACEnvOn
+	.endif
 
 ;	Volume, velocity, expression and pan BEFORE the channel is
 ;	enabled rather than after, because sandyStart is what
@@ -4452,9 +4647,13 @@ _benitoNoteOn:
 ;
 ;	flgBenLeg0 is off until CC 68 turns it on, so an existing file
 ;	takes @opnew every time for two loads and two branches.
+	.if	DEF_EFF_LEGATO
 		LDY	valBenCurCh
 		LDA	flgBenLeg0, Y
 		BEQ	@opnew
+	.else
+		JMP	@opnew
+	.endif
 
 ;	Is this CHANNEL sounding anything?  Not "is the mapped voice
 ;	sounding" - under POLY the note to continue from may be on
@@ -4497,6 +4696,7 @@ _benitoNoteOn:
 ;
 ;	Whole semitones only, in the high byte - a key difference is
 ;	whole semitones by definition.
+	.if	DEF_EFF_PORTA
 		LDA	flgBenPort0, Y
 		BEQ	@opleg0
 
@@ -4521,6 +4721,7 @@ _benitoNoteOn:
 		STA	valHrbPrF0, X
 		STA	valHrbPrL0, X
 		STA	valHrbPrH0, X
+	.endif
 
 @opleg1:
 ;	The new key, then the pitch rebuilt through the same routine
@@ -4604,12 +4805,16 @@ _benitoNoteOn:
 ;	allocator looking at voice 12, which is bound to no channel, so it
 ;	returned carry set and every note on a legato channel was dropped.
 ;	Silence, and nothing to do with legato.
+	.if	DEF_EFF_LEGATO
 		LDA	valBenBuf0
 		AND	#$0F
 		TAY
 
 		LDA	flgBenLeg0, Y
 		BEQ	@vpch0
+	.else
+		JMP	@vpch0
+	.endif
 
 		LDY	#$00
 
@@ -4647,6 +4852,7 @@ _benitoNoteOn:
 ;
 ;	Whole semitones only, in the high byte, because a key
 ;	difference is whole semitones by definition.
+	.if	DEF_EFF_PORTA
 		LDA	valBenBuf0
 		AND	#$0F
 		TAY
@@ -4673,6 +4879,7 @@ _benitoNoteOn:
 		STA	valBenVPrF0, X
 		STA	valBenVPrL0, X
 		STA	valBenVPrH0, X
+	.endif
 
 @legs4:
 ;	The new key, then the frequency rebuilt from it through the
@@ -4738,10 +4945,12 @@ _benitoNoteOn:
 ;	That is portamento's trigger rule, and it is legato's rule
 ;	read twice - glide when the note continues, jump when it does
 ;	not.
+	.if	DEF_EFF_PORTA
 		LDA	#$00
 		STA	valBenVPrF0, X
 		STA	valBenVPrL0, X
 		STA	valBenVPrH0, X
+	.endif
 
 		LDA	valBenPP128
 		STA	valBenVCrpL0, X
@@ -4775,15 +4984,19 @@ _benitoNoteOn:
 		LDX	valBenCurVc
 
 		LDA	#$00
+	.if	DEF_EFF_PLSTBL
 		STA	valBenVPli0, X
 		STA	valBenVPlc0, X
 		STA	valBenVPsw0, X
 		STA	valBenVPfl0, X
+	.endif
 		STA	valBenVPwL0, X
 		LDA	#$08
 		STA	valBenVPwH0, X
+	.if	DEF_EFF_PLSTBL
 		LDA	#$0F
 		STA	valBenVPbn0, X
+	.endif
 
 		JMP	@nopulse
 
@@ -4812,9 +5025,11 @@ _benitoNoteOn:
 		LDA	(ptrBenitoA32 + 2), Y
 		STA	recBenSIDG + BEN_SIDC_GHOST::rel
 
+	.if	DEF_EFF_WAVTBL
 		LDY	#BEN_VPCH_REF::wsiz
 		LDA	(ptrBenitoA32 + 2), Y
 		BNE	@readwav
+	.endif
 
 @skipwav:
 		LDA	#VAL_BEN_DEFWAVFM + 1
@@ -4824,6 +5039,7 @@ _benitoNoteOn:
 
 		JMP	@tstpulse
 
+	.if	DEF_EFF_WAVTBL
 @readwav:
 		LDX	valBenCurVc
 
@@ -4832,6 +5048,7 @@ _benitoNoteOn:
 		STA	valBenVWtc0, X
 
 		JSR	_benitoProcPWav
+	.endif
 
 @tstpulse:
 ;	A new note starts the pulse table at the beginning, with nothing
@@ -4840,6 +5057,7 @@ _benitoNoteOn:
 ;	sensible, and one note's BOUNDS cannot leak into the next.
 		LDX	valBenCurVc
 
+	.if	DEF_EFF_PLSTBL
 		LDA	#$00
 		STA	valBenVPli0, X
 		STA	valBenVPlc0, X
@@ -4847,6 +5065,7 @@ _benitoNoteOn:
 		STA	valBenVPfl0, X
 		LDA	#$0F
 		STA	valBenVPbn0, X
+	.endif
 
 ;	The width itself is the patch's call - hrp's low nibble.  It
 ;	cannot be a table entry: the width is seated before the table
@@ -4882,6 +5101,7 @@ _benitoNoteOn:
 		STA	valBenVPwH0, X
 
 @pwdone:
+	.if	DEF_EFF_PLSTBL
 		LDY	#BEN_VPCH_REF::psiz
 		LDA	(ptrBenitoA32 + 2), Y
 		BEQ	@nopulse
@@ -4891,6 +5111,7 @@ _benitoNoteOn:
 		JSR	_benitoProcPPls
 
 		JMP	@updatesid
+	.endif
 
 @nopulse:
 		JSR	_benitoPWWrite
@@ -4959,6 +5180,7 @@ _benitoNoteOn:
 ;	arriving while the fader is down starts down.  It scales the value
 ;	velocity just seated, never the patch, so the two do not compound
 ;	on a second message.
+	.if	DEF_EFF_EXPR
 		PHA
 		LDY	valBenCurCh
 		LDA	valBenExpr0, Y
@@ -4967,6 +5189,12 @@ _benitoNoteOn:
 		JSR	_benitoScaleSus
 
 		STA	recBenSIDG + BEN_SIDC_GHOST::sus
+	.else
+;	Expression at rest is 127, and scaling by 127/127 gives back
+;	what was handed in - so with no expression the sustain velocity
+;	just seated is the answer already.
+		STA	recBenSIDG + BEN_SIDC_GHOST::sus
+	.endif
 
 ;	Pack sustain and release while the record is still addressable -
 ;	expression has to rewrite this byte later without the ghost, and
@@ -5101,6 +5329,7 @@ _benitoNoteOff:
 ;	Word for word the SID's rule, including the consequence - a
 ;	held voice stops following the wheel, because the modulation
 ;	walk tests the key.
+	.if	DEF_EFF_PEDAL
 		LDY	valBenCurCh
 		LDA	valBenPedal0, Y
 		BEQ	@oplrel
@@ -5110,6 +5339,7 @@ _benitoNoteOff:
 		STA	valHrbHld0, X
 
 		LBRA	@exit
+	.endif
 
 @oplrel:
 		JMP	herbieVoiceOff
@@ -5153,6 +5383,7 @@ _benitoNoteOff:
 ;	SID side has always matched on the key - but changing it is a
 ;	change to how every existing file behaves, and that is not what
 ;	this is.
+	.if	DEF_EFF_LEGATO
 		LDY	valBenDChn0, X
 		CPY	#$FF
 		BEQ	@dleg0
@@ -5165,8 +5396,10 @@ _benitoNoteOff:
 		BEQ	@dleg0
 
 		RTS
+	.endif
 
 @dleg0:
+	.if	DEF_EFF_DACENV
 		LDY	valBenDChn0, X
 		CPY	#$FF
 		BEQ	@dstop
@@ -5190,21 +5423,32 @@ _benitoNoteOff:
 		STA	valBenDKey0, X
 
 		RTS
+	.endif
 
 @dstop:
 ;	Nothing sounding, so a bend arriving before the next note on
 ;	has nothing to rebuild and must not write a rate to a voice
 ;	that has been stopped.
+;
+;	With no envelope built in this is the ONLY path: a note off
+;	stops the channel where it would otherwise have started a
+;	release.  Audible, and intended.
 		JSR	sandyStop
 
+	.if	DEF_EFF_DACENV
 		LDA	#$00
 		STA	valBenDEPh0, X
+	.endif
 
 		LDA	#$FF
 		STA	valBenDKey0, X
 		STA	valBenDBas0, X
 
+	.if	DEF_EFF_DACENV
 		JMP	_benitoEnvCheck
+	.else
+		RTS
+	.endif
 
 	.else
 		JMP	@exit
@@ -5232,6 +5476,7 @@ _benitoNoteOff:
 ;	cleared either way, because the note is logically over and a new
 ;	one may take the voice - the hold flag is what remembers that
 ;	something is still sounding.
+	.if	DEF_EFF_PEDAL
 		LDY	valBenCurCh
 		LDA	valBenPedal0, Y
 		BEQ	@release
@@ -5240,6 +5485,7 @@ _benitoNoteOff:
 		STA	valBenVHld0, X
 
 		RTS
+	.endif
 
 @release:
 ;	Clear GATE only, so the voice runs its release phase.  The
@@ -5259,6 +5505,7 @@ _benitoNoteOff:
 ;-----------------------------------------------------------
 _benitoPedalUp:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_PEDAL
 ;	Lift the sustain pedal on channel X and release whatever it was
 ;	holding.  Called from CC 64 and from Reset All Controllers.
 
@@ -5344,6 +5591,7 @@ _benitoPedalUp:
 
 @exit:
 		PLX
+	.endif
 
 		RTS
 
@@ -5391,6 +5639,7 @@ _benitoChanSilence:
 ;	the ring loaded and the alarm armed, which is exactly what
 ;	note off stopped doing when sandyStop arrived - this was
 ;	simply missed at the time.
+	.if	DEF_EFF_DACENV
 		LDA	valBenTmp3
 		BNE	@dstop
 
@@ -5412,18 +5661,25 @@ _benitoChanSilence:
 		STA	valBenDKey0, X
 
 		RTS
+	.endif
 
 @dstop:
 		JSR	sandyStop
 
+	.if	DEF_EFF_DACENV
 		LDA	#$00
 		STA	valBenDEPh0, X
+	.endif
 
 		LDA	#$FF
 		STA	valBenDKey0, X
 		STA	valBenDBas0, X
 
+	.if	DEF_EFF_DACENV
 		JMP	_benitoEnvCheck
+	.else
+		RTS
+	.endif
 
 	.else
 		JMP	@exit
@@ -5439,6 +5695,7 @@ _benitoChanSilence:
 ;	The vibrato has nothing left to swing around.  That is channel
 ;	state rather than voice state, so it happens once whether the
 ;	channel has one voice or twelve.
+	.if	DEF_EFF_VIB
 		LDA	valBenCurCh
 		ASL
 		TAY
@@ -5450,6 +5707,7 @@ _benitoChanSilence:
 		STA	valBenMDep0 + 1, Y
 
 		JSR	_benitoModCheck
+	.endif
 
 		LDX	#$FF
 @loop0:
@@ -5522,9 +5780,13 @@ _benitoResetCtrl:
 ;	sustain once it has settled.
 
 		LDA	#$7F
+	.if	DEF_EFF_EXPR
 		STA	valBenExpr0, X
+	.endif
+	.if	DEF_EFF_BEND
 		STA	valBenRPNM0, X
 		STA	valBenRPNL0, X
+	.endif
 
 ;	The envelope controllers go back to "never told", which puts the
 ;	patch's own attack, decay and release back.  Channel volume is
@@ -5550,24 +5812,35 @@ _benitoResetCtrl:
 ;	that is switched on again later starts from a jump rather than
 ;	from whatever was standing.
 		LDA	#$00
+	.if	DEF_EFF_LEGATO
 		STA	flgBenLeg0, X
+	.endif
+	.if	DEF_EFF_PORTA
 		STA	flgBenPort0, X
 		STA	valBenPTim0, X
+	.endif
+	.if	DEF_EFF_LOOPSUP
 		STA	flgBenSupp0, X
+	.endif
 
+	.if	DEF_EFF_PEDAL
 		JSR	_benitoPedalUp
+	.endif
 
 		TXA
 		ASL
 		TAY
 
+	.if	DEF_EFF_BEND
 		LDA	#<8192
 		STA	valBenPBRw0, Y
 		LDA	#>8192
 		STA	valBenPBRw0 + 1, Y
+	.endif
 
 ;	Mod wheel to zero before the re-seat, so the note ends up on its
 ;	unbent pitch rather than wherever the last swing left it
+	.if	DEF_EFF_VIB
 		LDA	#$00
 		STA	valBenMFac0, Y
 		STA	valBenMFac0 + 1, Y
@@ -5575,8 +5848,11 @@ _benitoResetCtrl:
 		STA	valBenMDep0 + 1, Y
 
 		JSR	_benitoModCheck
+	.endif
 
+	.if	DEF_EFF_BEND
 		JSR	_benitoPBUpdate
+	.endif
 
 		RTS
 
@@ -5584,6 +5860,7 @@ _benitoResetCtrl:
 ;-----------------------------------------------------------
 benitoSetLFORate:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_VIB
 ;	Rebuild the vibrato phase increment from the current tempo.
 ;
 ;		inc = us_per_pulse * 5.5 * 65536 / 1000000
@@ -5618,12 +5895,14 @@ benitoSetLFORate:
 		STA	valBenLFOI0
 
 @exit:
+	.endif
 		RTS
 
 
 ;-----------------------------------------------------------
 _benitoStepLFO:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_VIB
 ;	Advance the shared vibrato LFO one pulse and fold the phase
 ;	into a magnitude and a sign.
 ;
@@ -5676,6 +5955,7 @@ _benitoStepLFO:
 @look0:
 		LDA	valBenSinT0, X
 		STA	valBenLFOV0
+	.endif
 
 		RTS
 
@@ -6277,6 +6557,7 @@ _benitoBindVoices:
 ;-----------------------------------------------------------
 _benitoPrtStep:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_PORTA
 ;	Walk one glide toward zero by the step standing on channel .Y.
 ;
 ;	The offset is the signed 24 bit [valBenTmp0, +1, +2], and comes
@@ -6356,6 +6637,7 @@ _benitoPrtStep:
 ;	Still travelling, so the walk is wanted again next tick
 		LDA	#$FF
 		STA	flgBenPrt
+	.endif
 
 		SEC
 		RTS
@@ -6368,6 +6650,7 @@ _benitoPrtStep:
 ;-----------------------------------------------------------
 _benitoDACSwing:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_VIB
 ;	Add the shared LFO's current swing to the offset already in
 ;	valBenTmp1, for the channel whose depth sits at .Y.
 ;
@@ -6439,6 +6722,7 @@ _benitoDACSwing:
 		LDA	valBenTmp1 + 1
 		SBC	#$00
 		STA	valBenTmp1 + 1
+	.endif
 
 		RTS
 
@@ -6446,6 +6730,7 @@ _benitoDACSwing:
 ;-----------------------------------------------------------
 _benitoSAtk:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_ENVCC
 ;	CC 73, attack.  Scaled to the SID's four bits here, so note on
 ;	is a compare and a store.  See valBenAtk0 for why these set
 ;	rather than scale, and why $FF is the resting value.
@@ -6514,9 +6799,13 @@ _benitoSRel:
 
 
 ;-----------------------------------------------------------
+	.endif
+
+
+;-----------------------------------------------------------
 _benitoApplyVib:
 ;-----------------------------------------------------------
-	.if	DEF_DEV_SID
+	.if	DEF_DEV_SID & DEF_EFF_VIB
 ;	Swing a sounding voice around its base frequency by the shared
 ;	LFO.  .X is the voice and survives, so benitoPulse can call this
 ;	in the middle of its loop.
@@ -6622,6 +6911,7 @@ _benitoApplyVib:
 ;-----------------------------------------------------------
 _benitoPBUpdate:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_BEND
 ;	Turn the raw wheel on channel X into an offset in 256ths of a
 ;	semitone and re-seat whatever the channel is sounding.
 ;
@@ -6789,12 +7079,14 @@ _benitoPBUpdate:
 	.endif
 
 @exit:
+	.endif
 		RTS
 
 
 ;-----------------------------------------------------------
 _benitoPitchBend:
 ;-----------------------------------------------------------
+	.if	DEF_EFF_BEND
 ;	$E0.  Latch the 14 bit wheel and re-seat the channel.
 
 		LDA	valBenBuf0
@@ -6814,6 +7106,7 @@ _benitoPitchBend:
 		STA	valBenPBRw0, Y
 
 		JSR	_benitoPBUpdate
+	.endif
 
 		RTS
 
@@ -6831,6 +7124,7 @@ _benitoInitCtrl:
 		ASL
 		TAY
 
+	.if	DEF_EFF_BEND
 		LDA	#<8192
 		STA	valBenPBRw0, Y
 		LDA	#>8192
@@ -6842,28 +7136,39 @@ _benitoInitCtrl:
 
 		LDA	#VAL_BEN_PBRNGDEF
 		STA	valBenPBRg0, X
+	.endif
 
 		LDA	#$7F
+	.if	DEF_EFF_BEND
 		STA	valBenRPNM0, X
 		STA	valBenRPNL0, X
+	.endif
+	.if	DEF_EFF_EXPR
 		STA	valBenExpr0, X
+	.endif
 
 		LDA	#$00
+	.if	DEF_EFF_PEDAL
 		STA	valBenPedal0, X
+	.endif
+	.if	DEF_EFF_VIB
 		STA	valBenMFac0, Y
 		STA	valBenMFac0 + 1, Y
 		STA	valBenMDep0, Y
 		STA	valBenMDep0 + 1, Y
+	.endif
 
 		DEX
 		BPL	@loop0
 
+	.if	DEF_EFF_VIB
 		LDA	#$00
 		STA	valBenLFOP0
 		STA	valBenLFOP0 + 1
 		STA	valBenLFOV0
 		STA	valBenLFOS0
 		STA	flgBenMod
+	.endif
 
 		RTS
 

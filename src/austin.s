@@ -19,8 +19,73 @@
 ;===========================================================
 
 
-ptrPatchData		=	$B0
-ptrPatchTemp		=	$B4
+;===========================================================
+;The zero page map
+;===========================================================
+;
+;THE WHOLE OF IT, in one place, because it is spread over five files
+;and an embedder has to be told all of it.  There is no ZEROPAGE
+;segment - nothing declares one and the linker's comes out empty - so
+;every one of these is an absolute equate.
+;
+;	THE ENGINE'S, 34 bytes.  These are what george links and what
+;	an embedder loses:
+;
+;		$80  ptrBenitoA32		benito, 4
+;		$84  ptrBenitoB32		benito, 4
+;		$88  ptrSndSrc			sandy, 4
+;		$8C  ptrSndDst			sandy, 4
+;		$90  ptrBenitoPBDat32		benito, 4
+;		$94  ptrBenitoPBDes16		benito, 2
+;		$A4  ptrSynOPL32		quincy and herbie, 4
+;		$B0  ptrPatchData		the loaders, 4
+;		$B4  ptrPatchTemp		the loaders, 4
+;
+;	THE PLAYERS', which george does not link:
+;
+;		$98  ptrRenSong32		rene, 4
+;		$9E  valSynStat			poked from outside
+;		$9F  valRenKeyIn		poked from outside
+;		$A0  ptrNigChk			nigel, 2
+;		$A2  ptrNigCpy			nigel, 2
+;		$A8  ptrMusOpt			mustafa, 2
+;		$AA  ptrFoxMid			foxxy, 2
+;		$B8  ptrScoDat			scott, 4
+;		$BC  ptrFrauQ			frau, 2
+;		$C2  numConv*			the display, 6
+;		$C8  ptrScreen			the display, 4
+;		$CC  ptrTemp0			the display, 4
+;		$DE  bigglesworth or minime, whichever loader is built
+;
+;NOTHING HERE IS EVER USED AS A VALUE.  No immediate takes one, no DMA
+;job descriptor holds one, and the hypervisor traps in bigglesworth
+;pass their arguments in .X and .Y rather than through zero page.  That
+;is what makes the base page safe to move: everything that reads these
+;reads them as an ADDRESS, so B carries them all.
+;
+;And nothing reaches page zero by ABSOLUTE addressing, which would not
+;follow B.  Checked, and worth re-checking after any sweep.
+
+;The page the engine's zero page lives on, chosen at RUN time with TAB.
+;
+;Zero is the hardware default and emits no code at all, so the default
+;build is byte for byte what it was without this.  Set it non zero to
+;prove the mechanism on hardware - and note that valSynStat and
+;valRenKeyIn move with it, so a monitor poking keys in has to follow.
+	.ifndef	DEF_SYN_ZPPAGE
+DEF_SYN_ZPPAGE		=	$00
+	.endif
+
+;Where the engine's own block starts within that page.  The symbols
+;below must stay inside $00 to $FF or ca65 stops emitting base page
+;addressing and the relocation silently stops working.
+VAL_SYN_ZPBASE		=	$80
+
+	.assert	VAL_SYN_ZPBASE >= $02 && VAL_SYN_ZPBASE <= $DB, error, "VAL_SYN_ZPBASE leaves the base page"
+
+
+ptrPatchData		=	VAL_SYN_ZPBASE + $30
+ptrPatchTemp		=	VAL_SYN_ZPBASE + $34
 
 ;The last key read from $D610, held rather than acted on.
 ;
@@ -51,7 +116,7 @@ ptrRenSong32		=	$98
 ;Shared by quincy and herbie, which is why it is not named for
 ;either of them.  They never run at the same time and each sets it
 ;before use.
-ptrSynOPL32			=	$A4
+ptrSynOPL32			=	VAL_SYN_ZPBASE + $24
 
 ;What the program is DOING, for anything driving it from outside.
 ;
@@ -203,6 +268,116 @@ DEF_DEV_OPL		=	1
 	.endif
 
 
+;===========================================================
+;Effect flags
+;===========================================================
+;
+;These cut DIFFERENTLY from the device flags above, and the difference
+;is the whole design.  A device flag wraps a whole .include and there
+;is not one .if inside amy.s, robbie.s or herbie.s.  An effect is a
+;thread running through the core AND through all three device modules
+;at once, so these put guards inside them for the first time.
+;
+;What an embedder gets for turning the lot off is note on, note off
+;and nothing else - about 3,400 bytes, which is 11% of Rene on top of
+;whatever the device flags already took.
+;
+;Three more are DERIVED at the bottom of this file and are never
+;requested: PITCH, MODCLK and PULSECLK.  Deriving beats forcing,
+;because forcing lets somebody set DEF_EFF_PITCH=1 with nothing above
+;it and buy an empty layer.
+;
+;WHAT A MISSING EFFECT DOES TO A PATCH: nothing.  A SID voice patch
+;carrying a pulse table loads exactly as it does today on a build with
+;no DEF_EFF_PLSTBL - the record is valid, the fields are there, and
+;the walker simply never runs.  Unlike a missing DEVICE, which is
+;accepted and dropped, this needs no loader change at all.
+;
+;CC 120, CC 123 and CC 121 are NOT here and never will be.  All Sound
+;Off, All Notes Off and Reset All Controllers are panic controls; a
+;build that ignores them hangs notes on with no way to get them back.
+
+;The pitch family.  All three reduce to one offset in 256ths of a
+;semitone, which is why they add rather than compose - but the devices
+;consume that offset in two different shapes.  The DAC and the OPL sum
+;all three (_benitoDACRate, _herbieVAdj); the SID bakes bend and glide
+;into the base frequency and swings it at write time, so
+;_benitoApplyVib is purely vibrato.
+	.ifndef	DEF_EFF_BEND
+DEF_EFF_BEND		=	1
+	.endif
+
+	.ifndef	DEF_EFF_PORTA
+DEF_EFF_PORTA		=	1
+	.endif
+
+;	Reaches OUTSIDE the engine, alone among these: delia.s calls
+;	benitoSetLFOStep directly and benitoSetLFORate is reached from
+;	reneSetTimer.  Both programs have sites, not just benito.
+	.ifndef	DEF_EFF_VIB
+DEF_EFF_VIB		=	1
+	.endif
+
+;The SID's three.  Inside robbie.s and benitoPulse.
+;
+;	FILTER does NOT own _benitoFBase or the valBenFMod0 shadow.
+;	_benitoSVol - CC 7, master volume - calls the one and read
+;	modify writes the other, because the volume nibble and the
+;	filter mode nibble are the same $D418 byte and a SID cannot be
+;	read back.  Guard the whole filter block and CC 7 goes with it,
+;	and the build still assembles: it just plays at whatever volume
+;	the chip powered up with.
+	.ifndef	DEF_EFF_FILTER
+DEF_EFF_FILTER		=	1
+	.endif
+
+	.ifndef	DEF_EFF_WAVTBL
+DEF_EFF_WAVTBL		=	1
+	.endif
+
+	.ifndef	DEF_EFF_PLSTBL
+DEF_EFF_PLSTBL		=	1
+	.endif
+
+;The DAC's three.  Inside amy.s.
+;
+;	DACENV off CHANGES BEHAVIOUR AUDIBLY and is not a bug: a sample
+;	note off cuts instead of releasing.
+	.ifndef	DEF_EFF_DACENV
+DEF_EFF_DACENV		=	1
+	.endif
+
+;	PAN alone drops CC 10 and the pan half of _benitoSetDACLvl.  The
+;	128 byte quarter sine goes only when VIB is off too - see
+;	DEF_EFF_SINTBL below.
+	.ifndef	DEF_EFF_PAN
+DEF_EFF_PAN		=	1
+	.endif
+
+	.ifndef	DEF_EFF_LOOPSUP
+DEF_EFF_LOOPSUP		=	1
+	.endif
+
+;The channel controllers.  All four live in _benitoCCChange,
+;_benitoNoteOn, _benitoNoteOff, _benitoInitCtrl and _benitoResetCtrl,
+;and nowhere else.
+	.ifndef	DEF_EFF_EXPR
+DEF_EFF_EXPR		=	1
+	.endif
+
+	.ifndef	DEF_EFF_PEDAL
+DEF_EFF_PEDAL		=	1
+	.endif
+
+	.ifndef	DEF_EFF_LEGATO
+DEF_EFF_LEGATO		=	1
+	.endif
+
+	.ifndef	DEF_EFF_ENVCC
+DEF_EFF_ENVCC		=	1
+	.endif
+
+
 ;TIMES puts two numbers on the screen: the WORST interrupt entry
 ;seen, in microseconds, and how many entries ran past a whole tick.
 ;
@@ -342,6 +517,152 @@ DEF_SYN_EVTEST		=	0
 	.if	.not DEF_SYN_TIMES
 	.error	"DEF_SYN_DMABENCH REQUIRES FEATURE: DEF_SYN_TIMES"
 	.endif
+	.endif
+
+;	Six effects exist for one device only.  A device that is off
+;	does NOT silently take them with it - it ERRORS, for the reason
+;	DMABENCH established: a flag that appears to work is worse than
+;	one that fails.
+	.if	DEF_EFF_FILTER
+	.if	.not DEF_DEV_SID
+	.error	"DEF_EFF_FILTER REQUIRES FEATURE: DEVICE SID"
+	.endif
+	.endif
+
+	.if	DEF_EFF_WAVTBL
+	.if	.not DEF_DEV_SID
+	.error	"DEF_EFF_WAVTBL REQUIRES FEATURE: DEVICE SID"
+	.endif
+	.endif
+
+	.if	DEF_EFF_PLSTBL
+	.if	.not DEF_DEV_SID
+	.error	"DEF_EFF_PLSTBL REQUIRES FEATURE: DEVICE SID"
+	.endif
+	.endif
+
+	.if	DEF_EFF_DACENV
+	.if	.not DEF_DEV_DAC
+	.error	"DEF_EFF_DACENV REQUIRES FEATURE: DEVICE DAC"
+	.endif
+	.endif
+
+	.if	DEF_EFF_LOOPSUP
+	.if	.not DEF_DEV_DAC
+	.error	"DEF_EFF_LOOPSUP REQUIRES FEATURE: DEVICE DAC"
+	.endif
+	.endif
+
+	.if	DEF_EFF_PAN
+	.if	.not DEF_DEV_DAC
+	.error	"DEF_EFF_PAN REQUIRES FEATURE: DEVICE DAC"
+	.endif
+	.endif
+
+
+;-----------------------------------------------------------
+;The derived flags
+;-----------------------------------------------------------
+;	Computed, never requested, and every .if in the code tests
+;	these rather than working the graph out at the site.  Without
+;	one resolution pass a dependency is a link error found one at a
+;	time by whoever picked the unlucky combination.
+
+;	The offset summation in _benitoDACRate and _herbieVAdj, and
+;	_herbieVPitch's modulation call.  All three sources land in the
+;	same 256ths of a semitone, so the arithmetic is worth carrying
+;	for any one of them and worth nothing for none.
+DEF_EFF_PITCH		=	DEF_EFF_BEND | DEF_EFF_PORTA | DEF_EFF_VIB
+
+;	Whether benitoModulate's SID and OPL loops have any reason to
+;	walk.  Exactly two things move a sounding voice on a tick - a
+;	swing and a glide - and with neither of them the loop is twelve
+;	iterations of nothing.
+DEF_EFF_MODWALK		=	DEF_EFF_VIB | DEF_EFF_PORTA
+
+;	Whether benitoModulate is anything but an RTS.  If it is not,
+;	THE 250Hz CLOCK IS NOT NEEDED AT ALL - which george has to know,
+;	because it is what decides whether the divider gets programmed.
+;
+;	The walk plus the sample envelope, which is the third thing the
+;	clock exists for and the only one that is not a pitch.
+DEF_EFF_MODCLK		=	DEF_EFF_MODWALK | DEF_EFF_DACENV
+
+;	And whether benitoPulse is.  It is ENTIRELY the SID tables, so
+;	a build without them has an engine with nothing to do on the
+;	tempo tick.  The PLAYER still needs its own tempo counter; the
+;	engine does not need this call.
+DEF_EFF_PULSECLK	=	DEF_DEV_SID & (DEF_EFF_WAVTBL | DEF_EFF_PLSTBL)
+
+;	valBenSinT0, the 128 byte quarter sine, is read by
+;	_benitoSetDACLvl for the constant power pan AND by
+;	_benitoStepLFO for the vibrato shape.  It is maths, not device
+;	state, and it goes only when neither wants it.
+DEF_EFF_SINTBL		=	DEF_EFF_PAN | DEF_EFF_VIB
+
+
+	.if	DEF_EFF_BEND
+	.out	"  EFFECT bend"
+	.endif
+
+	.if	DEF_EFF_PORTA
+	.out	"  EFFECT portamento"
+	.endif
+
+	.if	DEF_EFF_VIB
+	.out	"  EFFECT vibrato"
+	.endif
+
+	.if	DEF_EFF_FILTER
+	.out	"  EFFECT filter"
+	.endif
+
+	.if	DEF_EFF_WAVTBL
+	.out	"  EFFECT wave table"
+	.endif
+
+	.if	DEF_EFF_PLSTBL
+	.out	"  EFFECT pulse table"
+	.endif
+
+	.if	DEF_EFF_DACENV
+	.out	"  EFFECT sample envelope"
+	.endif
+
+	.if	DEF_EFF_PAN
+	.out	"  EFFECT pan"
+	.endif
+
+	.if	DEF_EFF_LOOPSUP
+	.out	"  EFFECT loop suppression"
+	.endif
+
+	.if	DEF_EFF_EXPR
+	.out	"  EFFECT expression"
+	.endif
+
+	.if	DEF_EFF_PEDAL
+	.out	"  EFFECT sustain pedal"
+	.endif
+
+	.if	DEF_EFF_LEGATO
+	.out	"  EFFECT legato"
+	.endif
+
+	.if	DEF_EFF_ENVCC
+	.out	"  EFFECT envelope controllers"
+	.endif
+
+;	The clocks are reported because a caller cannot work them out
+;	from the effects without knowing the graph, and because an
+;	embedder wiring up an interrupt needs to know which of them has
+;	anything behind it.
+	.if	DEF_EFF_MODCLK
+	.out	"  CLOCK modulate, 250Hz"
+	.endif
+
+	.if	DEF_EFF_PULSECLK
+	.out	"  CLOCK pulse, tempo"
 	.endif
 
 	.out	"END FEATURES"
