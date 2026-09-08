@@ -1128,6 +1128,27 @@ It earns its place three times:
 A proper Austin Powers throwaway, and unlike amy, robbie and herbie the name
 carries nothing but the convention - which is right for what it is.
 
+### The engine tick must not be gated by playback - found 2026-09-09
+
+M3wP spotted it the moment the event queue landed: **it only drains while a
+song is playing.**
+
+In Rene the CIA timer runs from startup, so the interrupt is always there - but
+`benitoDrainEvents`, `benitoPulse` and `benitoModulate` all sit after `@skip0`,
+and a stopped player takes `LBPL @finish` and never reaches it. Queue an event
+with the music stopped and it sits there for ever; and even if it fired, a
+sample note would never envelope or release, because `benitoModulate` is behind
+the same gate.
+
+**Not a fault in Rene** - it plays a file and has nothing to sound while
+stopped, which is why nobody noticed. It is a fault in the CONTRACT george
+publishes, where a game with the music stopped still fires effects.
+
+So in george: **the engine tick runs whenever the interrupt fires**, and only
+the song's own event dispatch is gated by playback. The drain, the pulse and
+the modulation walk are the engine's, not the player's - which is the same
+division the jump table already makes by having no TICK entry at all.
+
 ### The resolution pass, and why it is not optional
 
 Each `DEF_EFF_*` is a raw request; a block below them in `austin.s` ORs in what
