@@ -2454,19 +2454,50 @@ benitoAcceptPBPage:
 ;-----------------------------------------------------------
 		LDY	#$00
 		LDA	(ptrBenitoPBDes16), Y
+
+;	A record for a device this build does not have is TAKEN AND
+;	DISCARDED rather than refused, so a bank written for a full
+;	machine still loads on a reduced one - minus the patches it
+;	could not have used anyway.
+;
+;	Refusing would also have behaved two ways: felicity skips a
+;	refused record and carries on, scott answers SCO_NAK_ENGINE and
+;	fails the transfer.  The same file loading from the card and
+;	being rejected over the wire is a bug report waiting to happen.
 		CMP	#$10
+	.if	DEF_DEV_SID
 		LBEQ	@tstcore
+	.else
+		LBEQ	@shed
+	.endif
 
 		CMP	#$20
+	.if	DEF_DEV_DAC
 		BEQ	@tstsamp
+	.else
+		BEQ	@shed
+	.endif
 
 		CMP	#$30
+	.if	DEF_DEV_OPL
 		LBEQ	@tstopl
+	.else
+		LBEQ	@shed
+	.endif
 
 @fail:
 		SEC
 		RTS
 
+	.if	.not (DEF_DEV_SID & DEF_DEV_DAC & DEF_DEV_OPL)
+@shed:
+;	Took it, did nothing with it.  Carry clear is what tells the
+;	loader to move on to the next record.
+		CLC
+		RTS
+	.endif
+
+	.if	DEF_DEV_OPL
 @tstopl:
 ;	One page, one fixed size, and no table to follow it - which
 ;	makes this simpler than either of the others.  A voice patch
@@ -2521,7 +2552,9 @@ benitoAcceptPBPage:
 		BPL	@oplcp0
 
 		JMP	@accept
+	.endif
 
+	.if	DEF_DEV_DAC
 @tstsamp:
 		TAZ
 
@@ -2818,8 +2851,9 @@ benitoAcceptPBPage:
 
 
 		JMP	@accept
+	.endif
 
-
+	.if	DEF_DEV_SID
 @tstcore:
 		TAZ
 
@@ -2953,6 +2987,7 @@ benitoAcceptPBPage:
 		LDA	#$00
 		ADC	ptrBenitoPBDat32 + 3
 		STA	ptrBenitoPBDat32 + 3
+	.endif
 
 @accept:
 		CLC
@@ -2973,6 +3008,7 @@ _benitoInitPB:
 ;		LDA	#$00
 ;		STA	$D020
 
+	.if	DEF_DEV_SID
 		LDA	idxBenVPc0
 		STA	ptrBenitoA32
 		LDA	idxBenVPc0 + 1
@@ -2998,8 +3034,10 @@ _benitoInitPB:
 		INX
 		CPX	#$40
 		BNE	@loop0
+	.endif
 
 
+	.if	DEF_DEV_OPL
 		LDA	idxBenOPc0
 		STA	ptrBenitoA32
 		LDA	idxBenOPc0 + 1
@@ -3025,8 +3063,10 @@ _benitoInitPB:
 		INX
 		CPX	#VAL_BEN_NUMOPCH
 		BNE	@loop4
+	.endif
 
 
+	.if	DEF_DEV_DAC
 		LDA	idxBenSPc0
 		STA	ptrBenitoA32
 		LDA	idxBenSPc0 + 1
@@ -3052,6 +3092,7 @@ _benitoInitPB:
 		INX
 		CPX	#$20
 		BNE	@loop2
+	.endif
 
 
 		RTS
