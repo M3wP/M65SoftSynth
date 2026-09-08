@@ -269,6 +269,21 @@ DEF_DEV_OPL		=	1
 ;real and reachable through the device map.
 	.define		DEF_SYN_OPLTEST		0
 
+;EVTEST puts a note on Q and its note off on W, queued from the MAIN
+;LOOP through benitoQueueEvent while the song plays from the tick.
+;
+;That context is the one benitoQueueEvent exists for and the one that
+;used to be unsafe, so it is the only place the queue can actually be
+;tested.  Channel 9 key 38, which is a snare on any kit that follows
+;the drum map.
+;	GUARDED rather than .define'd, so `ca65 -D DEF_SYN_EVTEST=1`
+;	turns it on without editing this file.  A .define cannot be
+;	overridden that way, which is why every new flag takes this
+;	shape and why the DEF_SYN_ ones above are still to convert.
+	.ifndef	DEF_SYN_EVTEST
+DEF_SYN_EVTEST		=	0
+	.endif
+
 
 ;-----------------------------------------------------------
 ;What this build contains

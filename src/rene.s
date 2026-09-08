@@ -363,6 +363,34 @@ main:
 		LDX	#$00
 		STX	valRenKeyIn
 
+	.if	DEF_SYN_EVTEST
+		CMP	#'q'
+		BNE	@tstevoff
+
+;	Note on, channel 9, key 38, velocity 100.  Queued rather than
+;	dispatched: this is the main loop, and the tick may be inside
+;	benitoEvent for the song at this exact moment.
+		LDX	#38
+		LDY	#100
+		LDA	#$99
+		JSR	benitoQueueEvent
+
+		JMP	@next0
+
+@tstevoff:
+		CMP	#'w'
+		BNE	@tstevx
+
+		LDX	#38
+		LDY	#$00
+		LDA	#$89
+		JSR	benitoQueueEvent
+
+		JMP	@next0
+
+@tstevx:
+	.endif
+
 		CMP	#'t'
 		BNE	@tstF1
 
@@ -1751,6 +1779,8 @@ plyrIRQ:
 		STA	cntRenNEvt + 3
 
 @skip0:
+		JSR	benitoDrainEvents
+
 		JSR	benitoPulse
 
 ;	The modulation clock, which is NOT the tick.

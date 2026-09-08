@@ -1517,6 +1517,138 @@ benitoStop:
 
 
 ;-----------------------------------------------------------
+;The event queue
+;-----------------------------------------------------------
+;	What lets an embedder call benitoQueueEvent from a main
+;	loop, a raster interrupt, or anywhere else, while the
+;	engine's own tick is dispatching a song.
+;
+;	Sixteen messages.  A game firing a burst of effects while a
+;	dense bar plays is the case to survive, and sixteen is two
+;	ticks' worth at any tempo anybody uses.
+VAL_BEN_EVRING		=	16
+
+;	How many to take in one tick.  Bounded for the same reason
+;	every other loop in here is: an interrupt with no ceiling on
+;	its work is a late tick waiting to happen.
+VAL_BEN_EVBURST		=	8
+
+valBenEvSt0:
+	.res	VAL_BEN_EVRING, $00
+valBenEvD10:
+	.res	VAL_BEN_EVRING, $00
+valBenEvD20:
+	.res	VAL_BEN_EVRING, $00
+
+cntBenEvHd:
+	.byte		$00
+cntBenEvTl:
+	.byte		$00
+
+
+;-----------------------------------------------------------
+benitoQueueEvent:
+;-----------------------------------------------------------
+;	Put a MIDI message on the queue.  Status in .A, the two data
+;	bytes in .X and .Y.  Carry set means the queue was full and
+;	the message was DROPPED - which is the right answer for a
+;	sound effect and the wrong one to hide.
+;
+;	Callable from anywhere.  PHP/SEI/PLP rather than SEI/CLI: a
+;	caller who already had interrupts off must not get them back
+;	on underneath itself.
+
+		PHP
+		SEI
+
+		PHA
+		PHX
+		PHY
+
+;	Full is head+1 meeting tail.  One slot is spent to tell full
+;	from empty, which is cheaper than a count both sides have to
+;	agree about.
+		LDA	cntBenEvHd
+		CLC
+		ADC	#$01
+		AND	#(VAL_BEN_EVRING - 1)
+
+		CMP	cntBenEvTl
+		BEQ	@full
+
+		LDX	cntBenEvHd
+
+		PLA
+		STA	valBenEvD20, X
+		PLA
+		STA	valBenEvD10, X
+		PLA
+		STA	valBenEvSt0, X
+
+;	The data first and the head LAST, so a drain running in the
+;	middle of this sees the slot as not yet written rather than as
+;	written and empty.
+		LDA	cntBenEvHd
+		CLC
+		ADC	#$01
+		AND	#(VAL_BEN_EVRING - 1)
+		STA	cntBenEvHd
+
+		PLP
+		CLC
+		RTS
+
+@full:
+		PLA
+		PLA
+		PLA
+
+		PLP
+		SEC
+		RTS
+
+
+;-----------------------------------------------------------
+benitoDrainEvents:
+;-----------------------------------------------------------
+;	Everything queued since the last tick, up to a burst.  Runs
+;	in the engine's own interrupt, which is what keeps it from
+;	colliding with the song's events or with benitoPulse.
+
+		LDY	#VAL_BEN_EVBURST
+
+@loop0:
+		LDA	cntBenEvHd
+		CMP	cntBenEvTl
+		BEQ	@exit
+
+		PHY
+
+		LDX	cntBenEvTl
+		LDA	valBenEvSt0, X
+		STA	valBenBuf0
+		LDA	valBenEvD10, X
+		STA	valBenBuf0 + 1
+		LDA	valBenEvD20, X
+		STA	valBenBuf0 + 2
+
+		INX
+		TXA
+		AND	#(VAL_BEN_EVRING - 1)
+		STA	cntBenEvTl
+
+		JSR	benitoEvent
+
+		PLY
+
+		DEY
+		BNE	@loop0
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
 benitoEvent:
 ;-----------------------------------------------------------
 ;@halt:

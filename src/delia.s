@@ -1773,6 +1773,8 @@ deliaIRQ:
 		ADC	valDelPulse + 1
 		STA	cntDelPulse + 1
 
+		JSR	benitoDrainEvents
+
 		JSR	benitoPulse
 
 @mod0:
