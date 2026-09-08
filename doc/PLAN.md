@@ -990,10 +990,159 @@ each device's code is contiguous.
    `_benitoCalcBFrq`, `_benitoCalcSIDFreq`, `_benitoVExpr`,
    `_benitoScaleSus`, the wave and pulse table walkers, `_benitoVPrtStep`,
    `_benitoAllocVoice`, `_benitoNextVoice`, and the `valBenV*` state.
-4. **Device flags** - one per device, and the state arrays go with the code.
-   A flag that drops a device but leaves `valHrb*` or `valBenD*` standing has
-   saved code and no RAM, which is the half of it that matters least.
-5. **Effect flags**, last.
+4. **Device flags** - `DEF_DEV_SID`, `DEF_DEV_DAC`, `DEF_DEV_OPL`, named for
+   the `VAL_BEN_DEV_*` constants `devscan.py` already keys on.
+5. **Effect flags**, `DEF_EFF_*`, last.
+
+### What the measurement says, 2026-09-09
+
+**The modules, measured with exported markers and the `.lbl` rather than
+estimated** - an exported label costs no bytes, so it does not perturb what it
+measures:
+
+| | bytes | of Rene |
+|---|---|---|
+| `amy.s` | 2,833 | 10% |
+| `robbie.s` | 4,279 | 14% |
+| `herbie.s` | 5,623 | 19% |
+| **all three** | **12,735** | **43%** |
+
+**There is no BSS.** `m65.cfg` declares only `ZEROPAGE` and `CODE`, and nothing
+in the tree declares a segment, so every state array is initialised data inside
+the program image. Two consequences, and the first retires a worry this entry
+used to carry:
+
+- **Code and state come out together, automatically.** A device flag wraps the
+  whole `.include` and that is the entire module - routines, voice state, patch
+  records. There is no separate RAM question and there are **no `.if`s inside
+  the device modules at all**.
+- The saving is therefore known in advance: it is the row in the table.
+
+**The work is fifteen routines, not ninety-seven references.** The core names
+97 symbols across the three modules - DAC 20, SID 49, OPL 28 - but they
+cluster:
+
+| | |
+|---|---|
+| touch exactly one device | 7 routines, one `.if` around each, free |
+| touch **more than one** | **15 routines** - this is step 4 |
+
+The fifteen: `benitoInit`, `benitoModulate`, `benitoStop`,
+`benitoAcceptPBPage`, `_benitoInitPB`, `_benitoNoteOn`, `_benitoNoteOff`,
+`_benitoNotePatch`, `_benitoPrgChange`, `_benitoCCChange`, `_benitoPedalUp`,
+`_benitoChanSilence`, `_benitoBindVoices`, `_benitoPBUpdate`, and
+`_deliaChanRefresh`.
+
+### Do all three devices in ONE pass, not one device at a time
+
+**This corrects the order suggested earlier.** Every device flag has to edit
+the same fifteen routines, so taking one device end to end visits all fifteen
+three times over. The DAC looked like the easy start on reference count and is
+the opposite on entanglement: **no routine touches only the DAC**, so every one
+of its twenty references is inside a routine shared with another device.
+
+So: pick `_benitoNoteOn`, do all three devices in it, get M3wP's eye on the
+idiom, then sweep the other fourteen with it settled.
+
+### Three layers of device flag, and what each is actually worth
+
+**Per chip and per channel at the bottom**: `DEF_DEV_SID0` to `SID3`,
+`DEF_DEV_DAC0` to `DAC3`, `DEF_DEV_OPL`.
+
+**Pairs above them, and the pairing looks wrong on purpose.** The four SIDs are
+wired `R, R, L, L` and the four DAC channels `L, L, R, R`, so adjacent chips
+are the SAME side and a pair of them is mono. The stereo pairs are therefore
+**A = 0 and 2, B = 1 and 3** for both devices. `DEF_DEV_SIDPAIRA` forces `SID0`
+and `SID2` on.
+
+**A whole-device flag above that**, which is the one that saves bytes.
+
+**Only the whole-device flag is a size win, and the layers below it are not.**
+Worth stating so nobody is disappointed:
+
+| | what it is for |
+|---|---|
+| `DEF_DEV_SID` off | **size**, the whole of `robbie.s` - 4,279 bytes |
+| `SID0`-`SID3` | **correctness on a smaller machine** - do not allocate a voice that makes no sound, do not write to a chip that is not there |
+
+Most per-chip code is a loop bound rather than instructions, so dropping a chip
+changes a constant and not much else.
+
+**AND A FLAG MUST NEVER RENUMBER VOICES.** `DEVICEMAP.md` puts the voice number
+in the wire format - byte 1, bits 3-0, and WIDE lets a spread reach voice 11 -
+so an existing `.mma` names SID voice 7 absolutely. Renumbering on a build
+option would make that bank play somewhere else. **The per-voice state arrays
+stay twelve wide in every configuration**; a sparse set of chips could not
+compact them anyway, since pair A is 0 and 2.
+
+### The build says what it contains - M3wP's, and it replaces size checking
+
+An expected-bytes table goes stale the first time anyone adds a routine, and a
+check that cries wolf is a check nobody reads. So the build reports its own
+feature list instead, and there is nothing to maintain:
+
+    FEATURES LIST:
+      DEVICE SID 0, 2
+      DEVICE DAC 0, 1, 2, 3
+      EFFECT pitch control
+    END FEATURES
+
+**And a missing dependency fails in the same vocabulary**, which is the half
+that earns it - the error names the line to add rather than the symbol that did
+not link:
+
+    Error: User error: REQUIRES FEATURE: EFFECT pitch control
+
+Both are plain ca65 and both are tested: `.out` prints during assembly, and
+`.error` fails the build with a non-zero exit.
+
+**Flags are overridable from the command line**, so neither the harness nor an
+embedder ever edits our source. Declared guarded:
+
+        .ifndef DEF_DEV_SID
+    DEF_DEV_SID = 1
+        .endif
+
+then `ca65 -D DEF_DEV_SID=0` wins. Tested by md5 on two object files. The
+existing flags use `.define`, which **cannot** be overridden this way, so
+converting them is part of step 4.
+
+What is left for a script is only *did every combination build*, and
+`devscan.py --strict` staying green.
+
+## george - the minimal embedder, and the third build target
+
+**Not started.** M3wP's, 2026-09-09. `rene` plays a file and `delia` takes a
+network; george does neither. It is the smallest program that links the engine,
+prints its `FEATURES LIST` and makes a sound.
+
+It earns its place three times:
+
+- it is what the flag combinations are actually built against, without dragging
+  in the MIDI file reader or the network stack
+- it is the worked example `FORIMPLEMENTERS.md` needs, and an example that
+  compiles cannot go stale the way prose does
+- it is where an embedder starts, instead of reading six thousand lines of
+  `rene.s`
+
+A proper Austin Powers throwaway, and unlike amy, robbie and herbie the name
+carries nothing but the convention - which is right for what it is.
+
+### The resolution pass, and why it is not optional
+
+Each `DEF_EFF_*` is a raw request; a block below them in `austin.s` ORs in what
+each requires, and every `.if` in the code tests the **resolved** symbol.
+Without it a dependency is a link error found one at a time by whoever picked
+the unlucky combination.
+
+**Pitch is the layer under three of them.** Portamento, vibrato and bend all
+reduce to one offset in 256ths of a semitone and are consumed by
+`_benitoWrSIDFrq`, `_benitoDACRate` and `_herbieVPitch` - one per device. So
+`DEF_EFF_PITCH` is a real layer, and each device's consumer belongs to that
+device's flag as well as to pitch.
+
+A device flag that is off must also force off any effect that exists only for
+it. That is the same pass, in the other direction.
 
 ### How steps 1 to 3 were checked
 
