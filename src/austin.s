@@ -163,8 +163,12 @@ ADDR_SCREEN			=	$E000
 ;machine, and it runs in the main loop rather than the tick.  They
 ;are off because scaffolding does not ship, not because they cost
 ;anything.
-	.define		DEF_SYN_RASTDBG		1
-	.define		DEF_SYN_BEATS		1
+	.ifndef	DEF_SYN_RASTDBG
+DEF_SYN_RASTDBG		=	1
+	.endif
+	.ifndef	DEF_SYN_BEATS
+DEF_SYN_BEATS		=	1
+	.endif
 
 
 ;===========================================================
@@ -220,13 +224,17 @@ DEF_DEV_OPL		=	1
 ;outlasted anything, and CIA#1's Timer A latch is the tempo so the
 ;composite cannot be read as one number at all.
 ;
-	.define		DEF_SYN_TIMES		1
+	.ifndef	DEF_SYN_TIMES
+DEF_SYN_TIMES		=	1
+	.endif
 
 ;Dump every entry's raw timer readings into bank 5 - see
 ;benitoTimeOut.  Sixteen bytes a tick, 256 ticks, wrapping, so the
 ;buffer always holds the last few seconds.  For finding out what the
 ;timers are actually doing rather than what they ought to be.
-	.define		DEF_SYN_TLOG		0
+	.ifndef	DEF_SYN_TLOG
+DEF_SYN_TLOG		=	0
+	.endif
 
 ;Price one DMA job on this machine - see quincyDMABench, reached
 ;with 'd' in Rene.
@@ -243,7 +251,9 @@ DEF_DEV_OPL		=	1
 ;Needs DEF_SYN_TIMES: it reads CIA#2 through _benitoTimeRd, which
 ;is the same clock valBenTPolW is measured on, so a number from the
 ;bench and a number from the poll compare directly.
-	.define		DEF_SYN_DMABENCH	1
+	.ifndef	DEF_SYN_DMABENCH
+DEF_SYN_DMABENCH		=	1
+	.endif
 
 ;Quincy measures the OPL's sample rate as well as the CIA and the
 ;SID.  It matters because the FM's F-number table scales with it
@@ -260,14 +270,18 @@ DEF_DEV_OPL		=	1
 ;The timers are believed unimplemented in the core, which does NOT
 ;make this pointless: its failure is the answer, and if a later
 ;core implements them the measurement is already written.
-	.define		DEF_SYN_OPLCAL		0
+	.ifndef	DEF_SYN_OPLCAL
+DEF_SYN_OPLCAL		=	0
+	.endif
 
 ;Herbie, the minimal OPL driver, and rene's O / P / I keys that
 ;sound it.  Separate from OPLCAL because they do not have the same
 ;life: quincy's measurement stays useful the day a core implements
 ;the timers, while these keys come out the moment the driver is
 ;real and reachable through the device map.
-	.define		DEF_SYN_OPLTEST		0
+	.ifndef	DEF_SYN_OPLTEST
+DEF_SYN_OPLTEST		=	0
+	.endif
 
 ;EVTEST puts a note on Q and its note off on W, queued from the MAIN
 ;LOOP through benitoQueueEvent while the song plays from the tick.
@@ -317,6 +331,16 @@ DEF_SYN_EVTEST		=	0
 	.if	DEF_SYN_OPLTEST
 	.if	.not DEF_DEV_OPL
 	.error	"DEF_SYN_OPLTEST REQUIRES FEATURE: DEVICE OPL"
+	.endif
+	.endif
+
+;	The bench reads CIA#2 through _benitoTimeRd, whose state lives
+;	behind DEF_SYN_TIMES.  quincy.s has asserted this all along and
+;	never got to say it: an undefined symbol in the same file fires
+;	first.  Stated HERE it wins, because austin is included first.
+	.if	DEF_SYN_DMABENCH
+	.if	.not DEF_SYN_TIMES
+	.error	"DEF_SYN_DMABENCH REQUIRES FEATURE: DEF_SYN_TIMES"
 	.endif
 	.endif
 

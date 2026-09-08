@@ -9,7 +9,9 @@
 	.setcpu		"4510"
 
 ;	Determine whether patch loading is from D81 or SDC.
-	.define		DEF_RENE_USEMINI	0
+	.ifndef	DEF_RENE_USEMINI
+DEF_RENE_USEMINI		=	0
+	.endif
 
 ;	Where the address comes from.  1 asks a server for one, 0
 ;	stands on the fixed address compiled into nigel.s.
@@ -27,7 +29,9 @@
 ;	participant by address rather than resolving the name again -
 ;	rtpMIDI among them - is left pointing at a machine that has
 ;	moved, and shows the same synth twice.
-	.define		DEF_DELIA_USEDHCP	1
+	.ifndef	DEF_DELIA_USEDHCP
+DEF_DELIA_USEDHCP		=	1
+	.endif
 
 	.feature	leading_dot_in_identifiers, loose_string_term
 
@@ -1021,6 +1025,7 @@ _deliaChanRefresh:
 		DEX
 		BPL	@gate0
 
+	.if	DEF_DEV_SID
 		LDX	#$00
 
 @gate1:
@@ -1039,9 +1044,11 @@ _deliaChanRefresh:
 		INX
 		CPX	#VAL_BEN_NUMSVCE
 		BNE	@gate1
+	.endif
 
 ;	The DAC voices keep their own gate - a sample that ends in
 ;	hardware never says so, and $D720 does not read back.
+	.if	DEF_DEV_DAC
 		LDX	#$00
 
 @gate3:
@@ -1059,6 +1066,7 @@ _deliaChanRefresh:
 		INX
 		CPX	#VAL_SND_NUMCHAN
 		BNE	@gate3
+	.endif
 
 ;	And the OPL, which had no pass here at all - an FM channel
 ;	looked silent however hard it was playing.
@@ -1067,6 +1075,7 @@ _deliaChanRefresh:
 ;	no such flag and neither does the driver: herbieVoiceOff
 ;	writes $FF into valHrbKey0 and that is the only "nothing is
 ;	sounding here" this device has.
+	.if	DEF_DEV_OPL
 		LDX	#$00
 
 @gate5:
@@ -1111,6 +1120,7 @@ _deliaChanRefresh:
 		INX
 		CPX	#$06
 		BNE	@gate7
+	.endif
 
 		LDX	#$00
 

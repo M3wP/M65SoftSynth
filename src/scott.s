@@ -1282,6 +1282,7 @@ _scottSet:
 		LDA	valScoPage
 		BNE	@page0
 
+	.if	DEF_DEV_OPL
 		LDA	valScoSize + 1
 		BNE	@size0
 		LDA	valScoSize
@@ -1295,10 +1296,9 @@ _scottSet:
 		LDA	(ptrScoDat), Z
 
 		SEI
-	.if	DEF_DEV_OPL
 		JSR	herbieSetGlob
-	.endif
 		CLI
+	.endif
 
 		JMP	_scottKept
 

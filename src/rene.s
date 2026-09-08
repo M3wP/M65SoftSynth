@@ -9,12 +9,16 @@
 	.setcpu		"4510"
 
 ;	Determine whether MID loading is from D81 or SDC.
-	.define		DEF_RENE_USEMINI	0
+	.ifndef	DEF_RENE_USEMINI
+DEF_RENE_USEMINI		=	0
+	.endif
 
 ;Print the player counters and SID parameters to the screen from
 ;inside the IRQ.  Scaffolding from bringing the player up, off by
 ;default - it costs up to seven decimal conversions on every tick.
-	.define		DEF_RENE_IRQDBG		0
+	.ifndef	DEF_RENE_IRQDBG
+DEF_RENE_IRQDBG		=	0
+	.endif
 
 	.feature	leading_dot_in_identifiers, loose_string_term
 
