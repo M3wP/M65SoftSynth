@@ -1396,7 +1396,9 @@ valBenDbg0:
 ;-----------------------------------------------------------
 benitoInit:
 ;-----------------------------------------------------------
+	.if	DEF_DEV_SID
 		JSR	_benitoCalcSIDFreq
+	.endif
 
 ;	The OPL FIRST, because herbieInit is what sets the port
 ;	pointer - without it every register write goes through a
@@ -1414,15 +1416,21 @@ benitoInit:
 ;
 ;	Nothing in herbieInit needs the binding.  The SID and DAC
 ;	inits do, and they are still below it.
+	.if	DEF_DEV_OPL
 		JSR	herbieInit
+	.endif
 
 ;	Before the device inits - they need to know which channel
 ;	owns each voice
 		JSR	_benitoBindVoices
 
+	.if	DEF_DEV_SID
 		JSR	_benitoInitSIDs
+	.endif
 
+	.if	DEF_DEV_DAC
 		JSR	_benitoInitDACs
+	.endif
 
 	.if	DEF_SYN_TIMES
 ;	CIA#2's own pair, chained, for the interrupt timing and
@@ -1467,7 +1475,9 @@ benitoInit:
 ;-----------------------------------------------------------
 benitoStop:
 ;-----------------------------------------------------------
+	.if	DEF_DEV_SID
 		JSR	_benitoInitSIDs
+	.endif
 
 		JSR	_benitoInitCtrl
 
@@ -1479,12 +1489,14 @@ benitoStop:
 		STA	flgBenTLHv
 	.endif
 
+	.if	DEF_DEV_DAC
 ;	Silence the four audio DMA channels as well
 		LDA	#$00
 		STA	$D720
 		STA	$D730
 		STA	$D740
 		STA	$D750
+	.endif
 
 ;	And the FM chip, which this did not do for as long as it
 ;	existed - stopping playback left nine voices and five drums
@@ -1493,8 +1505,13 @@ benitoStop:
 ;	Worth naming why it was missed, because it is the third time:
 ;	this routine has no device BRANCH to audit.  It is a list of
 ;	registers, and a device that is absent from a list is invisible
-;	to any sweep that looks for a test naming the wrong set.
+;	to any sweep that looks for a test naming the wrong set.  Which is
+;	also why devscan.py cannot see this routine and the cross-reference
+;	sweep can - the flags here were placed from the second, not the
+;	first.
+	.if	DEF_DEV_OPL
 		JSR	herbieSilence
+	.endif
 
 		RTS
 
@@ -2155,6 +2172,7 @@ benitoModulate:
 
 ;	The wheel gates the SID walk only.  It used to gate both, which
 ;	was right while the rate was the only thing a tick moved.
+	.if	DEF_DEV_SID
 	__SYN_RASTER	VAL_SYN_RASTSID
 
 		LDA	flgBenMod
@@ -2178,8 +2196,10 @@ benitoModulate:
 		INX
 		CPX	#VAL_BEN_NUMSVCE
 		BNE	@loop0
+	.endif
 
 @dac:
+	.if	DEF_DEV_DAC
 	__SYN_RASTER	VAL_SYN_RASTDAC
 
 ;	And the sample voices.  There is one ring per audio DMA
@@ -2220,8 +2240,10 @@ benitoModulate:
 		INX
 		CPX	#VAL_BEN_NUMDVCE
 		BNE	@loop1
+	.endif
 
 @opl:
+	.if	DEF_DEV_OPL
 	__SYN_RASTER	VAL_SYN_RASTOPL
 
 ;	And the OPL's nine, under the same gate as the other two.
@@ -2266,6 +2288,7 @@ benitoModulate:
 		INX
 		CPX	#VAL_BEN_NUMOVCE
 		BNE	@loop2
+	.endif
 
 @exit:
 ;	Back to the tick's own colour, so whatever the caller does
@@ -5791,17 +5814,26 @@ _benitoBindVoices:
 @loop2:
 		LDA	valBenChDev0, X
 
+	.if	DEF_DEV_SID
 		CMP	#VAL_BEN_DEV_SID
 		BEQ	@sid
+	.endif
 
+	.if	DEF_DEV_DAC
 		CMP	#VAL_BEN_DEV_DAC
 		BEQ	@dac
+	.endif
 
+	.if	DEF_DEV_OPL
 		CMP	#VAL_BEN_DEV_OPL
 		BEQ	@opl
+	.endif
 
+;	The no-match is an explicit JMP, so the three tests above guard
+;	on their own - there is nothing for a dropped one to fall into
 		JMP	@next
 
+	.if	DEF_DEV_OPL
 @opl:
 ;	A PERKEY OPL channel is a drum kit, and rhythm mode takes
 ;	voices 6, 7 and 8 for its five percussion voices.  Claim all
@@ -5841,7 +5873,9 @@ _benitoBindVoices:
 		STA	valHrbChn0, Y
 
 		JMP	@next
+	.endif
 
+	.if	DEF_DEV_SID
 @sid:
 		LDA	valBenChVce0, X
 		CMP	#VAL_BEN_NUMSVCE
@@ -5852,7 +5886,9 @@ _benitoBindVoices:
 		STA	valBenVChn0, Y
 
 		JMP	@next
+	.endif
 
+	.if	DEF_DEV_DAC
 @dac:
 		LDA	valBenChVce0, X
 		CMP	#VAL_BEN_NUMDVCE
@@ -5861,6 +5897,7 @@ _benitoBindVoices:
 		TAY
 		TXA
 		STA	valBenDChn0, Y
+	.endif
 
 @next:
 		INX
@@ -6295,6 +6332,7 @@ _benitoPBUpdate:
 		SBC	valBenTmp1 + 1
 		STA	valBenTmp1 + 1
 
+	.if	DEF_DEV_OPL
 @opl0:
 ;	The offset is already seated above; this is what makes a
 ;	SOUNDING note follow it.  herbieVoiceOn reads it at note on,
@@ -6307,6 +6345,7 @@ _benitoPBUpdate:
 ;
 ;	_benitoChanDev left the voice in .X.
 		JMP	_herbieVPitch
+	.endif
 
 
 @sign0:
@@ -6330,12 +6369,17 @@ _benitoPBUpdate:
 		JSR	_benitoChanDev
 		BCS	@exit
 
+	.if	DEF_DEV_DAC
 		CMP	#VAL_BEN_DEV_DAC
 		BEQ	@dac0
+	.endif
 
+	.if	DEF_DEV_OPL
 		CMP	#VAL_BEN_DEV_OPL
 		BEQ	@opl0
+	.endif
 
+	.if	DEF_DEV_SID
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
@@ -6361,12 +6405,17 @@ _benitoPBUpdate:
 		JSR	_benitoWrSIDFrq
 
 		JMP	@loop0
+	.else
+		JMP	@exit
+	.endif
 
+	.if	DEF_DEV_DAC
 @dac0:
 ;	One sample voice to a channel, and _benitoChanDev has just
 ;	handed it over in .X.  No loop to walk: a DAC channel cannot
 ;	be POLY, because there is one ring per audio DMA channel.
 		JSR	_benitoDACRate
+	.endif
 
 @exit:
 		RTS
