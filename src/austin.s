@@ -166,6 +166,67 @@ ADDR_SCREEN			=	$E000
 	.define		DEF_SYN_RASTDBG		1
 	.define		DEF_SYN_BEATS		1
 
+
+;===========================================================
+;Device flags
+;===========================================================
+;
+;Declared GUARDED rather than .define'd, so `ca65 -D DEF_DEV_SID=0`
+;wins.  That is the whole point: an embedder configures from their
+;own build line and never edits this file.  The DEF_SYN_ flags above
+;are .define and cannot be overridden that way; converting them is
+;its own change.
+;
+;Dropping a device drops its module whole - code, voice state and
+;patch records together - because there is no BSS and every array is
+;initialised data in the image.  robbie.s is 4,279 bytes, herbie.s
+;5,623, amy.s 2,833.
+;
+;A FLAG MUST NEVER RENUMBER VOICES.  DEVICEMAP.md puts the voice
+;number in the wire format, so an existing bank names SID voice 7
+;absolutely.  The per-voice arrays stay twelve wide whatever is off.
+
+	.ifndef	DEF_DEV_SID
+DEF_DEV_SID		=	1
+	.endif
+
+	.ifndef	DEF_DEV_DAC
+DEF_DEV_DAC		=	1
+	.endif
+
+	.ifndef	DEF_DEV_OPL
+DEF_DEV_OPL		=	1
+	.endif
+
+
+;-----------------------------------------------------------
+;What this build contains
+;-----------------------------------------------------------
+;	Printed at assembly rather than checked against a table of
+;	expected sizes.  A size table goes stale the first time
+;	anybody adds a routine, and a check that cries wolf is one
+;	nobody reads.  This cannot go stale: it IS the flags.
+
+	.out	"FEATURES LIST:"
+
+	.if	DEF_DEV_SID
+	.out	"  DEVICE SID"
+	.endif
+
+	.if	DEF_DEV_DAC
+	.out	"  DEVICE DAC"
+	.endif
+
+	.if	DEF_DEV_OPL
+	.out	"  DEVICE OPL"
+	.endif
+
+	.if	.not (DEF_DEV_SID | DEF_DEV_DAC | DEF_DEV_OPL)
+	.error	"REQUIRES FEATURE: at least one DEVICE"
+	.endif
+
+	.out	"END FEATURES"
+
 ;TIMES puts two numbers on the screen: the WORST interrupt entry
 ;seen, in microseconds, and how many entries ran past a whole tick.
 ;

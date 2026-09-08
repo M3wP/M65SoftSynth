@@ -3696,10 +3696,14 @@ _benitoCCChange:
 		LDA	valBenTmp3
 
 ;DEVSCAN: OPL and DAC are named; SID is @zsid, reached by falling past
-;	both.  DEF_DEV_SID must therefore take `BNE @zsid` with the arm
-;	and send the no-match to @exit2 instead - dropping only the arm
-;	would leave a DAC channel running the SID's frequency write.
-;	Dropping the OPL or the DAC is a pair each and touches nothing.
+;	both.
+;
+;	Flagged 2026-09-09, and not the way the note proposed.  @zsid
+;	KEEPS ITS LABEL and only its body is guarded, so every branch
+;	that lands there is right in every combination and the all-on
+;	build does not move.  Prefer that shape wherever another arm
+;	branches to a label.
+	.if	DEF_DEV_OPL
 		CMP	#VAL_BEN_DEV_OPL
 		BNE	@ztstdac
 
@@ -3725,6 +3729,9 @@ _benitoCCChange:
 		RTS
 
 @ztstdac:
+	.endif
+
+	.if	DEF_DEV_DAC
 		CMP	#VAL_BEN_DEV_DAC
 		BNE	@zsid
 
@@ -3734,8 +3741,10 @@ _benitoCCChange:
 		JSR	_benitoDACRate
 
 		RTS
+	.endif
 
 @zsid:
+	.if	DEF_DEV_SID
 		LDA	valBenVKey0, X
 		CMP	#$FF
 		LBEQ	@exit2
@@ -3748,6 +3757,9 @@ _benitoCCChange:
 		JSR	_benitoWrSIDFrq
 
 		RTS
+	.else
+		JMP	@exit2
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -3761,12 +3773,17 @@ _benitoPrgChange:
 		JSR	_benitoChanDev
 		BCS	@exit
 
+	.if	DEF_DEV_DAC
 		CMP	#VAL_BEN_DEV_DAC
 		BEQ	@tstdacs
+	.endif
 
+	.if	DEF_DEV_OPL
 		CMP	#VAL_BEN_DEV_OPL
 		BEQ	@tstopls
+	.endif
 
+	.if	DEF_DEV_SID
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
@@ -3792,7 +3809,11 @@ _benitoPrgChange:
 		STA	valBenPPtr0 + 1, Y
 
 		RTS
+	.else
+		JMP	@exit
+	.endif
 
+	.if	DEF_DEV_DAC
 @tstdacs:
 		LDY	valBenCurCh
 		LDA	valBenChFlg0, Y
@@ -3812,10 +3833,12 @@ _benitoPrgChange:
 		STA	valBenPPtr0, Y
 		LDA	idxBenSPc0 + 1, X
 		STA	valBenPPtr0 + 1, Y
+	.endif
 
 @exit:
 		RTS
 
+	.if	DEF_DEV_OPL
 @tstopls:
 		LDY	valBenCurCh
 		LDA	valBenChFlg0, Y
@@ -3837,6 +3860,7 @@ _benitoPrgChange:
 		STA	valBenPPtr0 + 1, Y
 
 		RTS
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -3856,12 +3880,20 @@ _benitoNoteOn:
 		JSR	_benitoChanDev
 		LBCS	@drop0
 
+	.if	DEF_DEV_SID
 		CMP	#VAL_BEN_DEV_SID
 		LBEQ	@tstvpch
+	.endif
 
+	.if	DEF_DEV_OPL
 		CMP	#VAL_BEN_DEV_OPL
 		LBEQ	@tstopch
+	.endif
 
+;	The DAC is last, so ITS test is the one that sends a no-match
+;	away.  Without the .else the fall-through lands on @drop, which
+;	pops two where only one was pushed - and assembles.
+	.if	DEF_DEV_DAC
 		CMP	#VAL_BEN_DEV_DAC
 		LBNE	@drop0
 
@@ -3877,7 +3909,7 @@ _benitoNoteOn:
 
 		LDA	#VAL_BEN_DEV_DAC
 		JSR	_benitoNotePatch
-		LBCS	@drop
+		LBCS	@ddrop
 
 
 ;	Work out the playback rate for this note from the patch's
@@ -3976,7 +4008,7 @@ _benitoNoteOn:
 ;	Build the control byte before touching the hardware, so an
 ;	unsupported patch leaves the channel exactly as it was.
 		JSR	_benitoCalcSmpCtrl
-		LBCS	@drop
+		LBCS	@ddrop
 
 		PLA
 		ASL
@@ -4169,15 +4201,23 @@ _benitoNoteOn:
 		PLA
 		RTS
 
-@drop:
-;	Unsupported patch - drop the note, channel untouched
+@ddrop:
+;	Unsupported patch - drop the note, channel untouched.  The
+;	voice was pushed as well as the key, so this unwinds both.
 		PLA
+		PLA
+		RTS
+
+	.else
+		JMP	@drop0
+	.endif
 
 @drop0:
 ;	The channel drives nothing at all
 		PLA
 		RTS
 
+	.if	DEF_DEV_OPL
 @tstopch:
 ;	OPL voice, index in .X.
 ;
@@ -4281,7 +4321,7 @@ _benitoNoteOn:
 
 		LDA	#VAL_BEN_DEV_OPL
 		JSR	_benitoNotePatch
-		LBCS	@drop
+		LBCS	@odrop
 
 ;	Percussion?  On a PERKEY channel the key chose the patch and
 ;	the patch carries its role.  Role 0 is melodic and falls
@@ -4293,7 +4333,7 @@ _benitoNoteOn:
 		BEQ	@opmel
 
 		CMP	#$06
-		BCS	@drop
+		BCS	@odrop
 
 		JSR	herbieDrumOn
 
@@ -4316,6 +4356,14 @@ _benitoNoteOn:
 		PLA
 		RTS
 
+@odrop:
+;	As @ddrop, for the OPL - the voice and the note both unwind
+		PLA
+		PLA
+		RTS
+	.endif
+
+	.if	DEF_DEV_SID
 @tstvpch:
 ;	Legato: the first voice of this channel that is still sounding
 ;	takes the new pitch, and its gate is never touched - so the
@@ -4764,6 +4812,7 @@ _benitoNoteOn:
 		STA	(ptrBenitoA32), Y
 
 		RTS
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -4775,6 +4824,7 @@ _benitoNoteOff:
 
 		BRA	@dev0
 
+	.if	DEF_DEV_OPL
 @opl:
 ;	A drum first.  Its key is one of five rather than one of
 ;	nine, and scanning them is both cheaper than looking the
@@ -4839,15 +4889,23 @@ _benitoNoteOff:
 
 @oplrel:
 		JMP	herbieVoiceOff
+	.endif
 
 @dev0:
 
+	.if	DEF_DEV_SID
 		CMP	#VAL_BEN_DEV_SID
 		LBEQ	@voice
+	.endif
 
+	.if	DEF_DEV_OPL
 		CMP	#VAL_BEN_DEV_OPL
 		LBEQ	@opl
+	.endif
 
+;	Last again, so the .else is what stops a no-match falling into
+;	@voice and releasing a SID voice for a sample channel
+	.if	DEF_DEV_DAC
 		CMP	#VAL_BEN_DEV_DAC
 		LBNE	@exit
 
@@ -4924,6 +4982,11 @@ _benitoNoteOff:
 
 		JMP	_benitoEnvCheck
 
+	.else
+		JMP	@exit
+	.endif
+
+	.if	DEF_DEV_SID
 @voice:
 ;	Find the voice sounding this key.  A MONO channel owns one, so
 ;	this is the old "is it the sounding key" test; a POLY channel
@@ -4963,6 +5026,7 @@ _benitoNoteOff:
 		STA	valBenTmp3
 
 		JSR	_benitoWrSIDCtl
+	.endif
 
 @exit:
 		RTS
@@ -4989,10 +5053,19 @@ _benitoPedalUp:
 ;	absent on purpose rather than by elimination - the pedal does
 ;	nothing at all on a sample channel, because no DAC note off
 ;	consults valBenPedal0, so there is never anything held for this
-;	to release.  Either flag is a pair each and nothing follows.
+;	to release.
+;
+;	Flagged 2026-09-09.  The note above had the shape right and the
+;	risk understated: the SID arm falls through from its own test,
+;	so with DEF_DEV_SID off the fall past the OPL test lands INSIDE
+;	@opl0 and a sample channel walks the OPL's held voices.  The
+;	.else is what stops it.
+	.if	DEF_DEV_OPL
 		CMP	#VAL_BEN_DEV_OPL
 		BEQ	@opl0
+	.endif
 
+	.if	DEF_DEV_SID
 		CMP	#VAL_BEN_DEV_SID
 		BNE	@exit
 
@@ -5017,7 +5090,11 @@ _benitoPedalUp:
 		JSR	_benitoWrSIDCtl
 
 		JMP	@loop0
+	.else
+		JMP	@exit
+	.endif
 
+	.if	DEF_DEV_OPL
 @opl0:
 ;	Every OPL voice the channel is holding.  Each note off was
 ;	consumed when the pedal caught it, so this is where their
@@ -5039,6 +5116,7 @@ _benitoPedalUp:
 		JSR	herbieVoiceOff
 
 		BRA	@oplped
+	.endif
 
 @exit:
 		PLX
@@ -5063,15 +5141,21 @@ _benitoChanSilence:
 		JSR	_benitoChanDev
 		LBCS	@exit
 
+	.if	DEF_DEV_SID
 		CMP	#VAL_BEN_DEV_SID
 		BEQ	@voice
+	.endif
 
+	.if	DEF_DEV_OPL
 		CMP	#VAL_BEN_DEV_OPL
 		BNE	@tstdac
 
 		JMP	_herbieSilenceChan
 
 @tstdac:
+	.endif
+
+	.if	DEF_DEV_DAC
 		CMP	#VAL_BEN_DEV_DAC
 		LBNE	@exit
 
@@ -5117,6 +5201,11 @@ _benitoChanSilence:
 
 		JMP	_benitoEnvCheck
 
+	.else
+		JMP	@exit
+	.endif
+
+	.if	DEF_DEV_SID
 @voice:
 ;	The mode has to outlive the loop, and valBenTmp3 cannot hold it -
 ;	_benitoWrSIDCtl takes its byte from there.
@@ -5187,6 +5276,7 @@ _benitoChanSilence:
 		JSR	_benitoWrSIDCtl
 
 		JMP	@loop0
+	.endif
 
 @exit:
 		RTS
@@ -5592,14 +5682,22 @@ _benitoNotePatch:
 		LDY	valBenTmp2
 
 ;DEVSCAN: OPL and SID are named; the DAC is @samp, reached by falling
-;	past both.  DEF_DEV_DAC must take `BNE @samp` with the arm and
-;	send the no-match to @none instead - dropping only the arm would
-;	leave an OPL kit reading the sample patch table.
+;	past both.
+;
+;	Flagged 2026-09-09, and the note above missed the harder case:
+;	with the SID and the DAC BOTH out, the fall past the OPL test
+;	lands in @opch and an unmapped channel reads the OPL patch
+;	table.  @nosid answers both - it sits exactly where @samp was,
+;	so with everything on this is the same branch to the same
+;	address and the build does not move.
+	.if	DEF_DEV_OPL
 		CPY	#VAL_BEN_DEV_OPL
 		BEQ	@opch
+	.endif
 
+	.if	DEF_DEV_SID
 		CPY	#VAL_BEN_DEV_SID
-		BNE	@samp
+		BNE	@nosid
 
 		AND	#$3F
 		ASL
@@ -5613,6 +5711,10 @@ _benitoNotePatch:
 		CLC
 		RTS
 
+@nosid:
+	.endif
+
+	.if	DEF_DEV_DAC
 @samp:
 		AND	#$1F
 		ASL
@@ -5625,7 +5727,11 @@ _benitoNotePatch:
 
 		CLC
 		RTS
+	.else
+		JMP	@none
+	.endif
 
+	.if	DEF_DEV_OPL
 @opch:
 		AND	#$1F
 		ASL
@@ -5638,6 +5744,7 @@ _benitoNotePatch:
 
 		CLC
 		RTS
+	.endif
 
 @none:
 		SEC
