@@ -13,6 +13,14 @@
 ;The audio DMA device: four sample voices, their rates, their
 ;levels and their envelopes.
 ;
+;NAMED FOR THE HARDWARE, like robbie and herbie, and not to
+;be renamed to something functional.  Amy was an early Amiga
+;codename, and the sample path is Amiga heritage throughout -
+;VAL_BEN_CHVOLDEF was 64 because that is the Amiga nominal
+;full volume, valBenDPan0 documents L, R, R, L hard panning
+;as the thing the opposite-side volume was always used to
+;fake, and VAL_BEN_DEFSKEY is 60 to suit the material.
+;
 ;Cut out of benito.s, which was nine and a half thousand lines
 ;of every device at once.  What is here is everything only a
 ;sample voice reads - so a build that wants no DAC can one day

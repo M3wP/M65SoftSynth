@@ -14,6 +14,11 @@
 ;registers, their filters, and the wave and pulse tables that
 ;are the only place this synth is a tracker.
 ;
+;NAMED FOR THE HARDWARE, like amy and herbie, and not to be
+;renamed to something functional.  Rob Hubbard, or Bob Yannes
+;who designed the chip - and the tables above are why either
+;fits: this is the tracker end of the engine.
+;
 ;Cut out of benito.s alongside amy.s, and for the same reason
 ;- a game that wants the DAC and nothing else should be able
 ;to drop both this file and the RAM its voice state costs.

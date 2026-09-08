@@ -65,8 +65,19 @@ into the middle of it - which is why the ethernet buffers are DMAed to and from
 | `frau.s` | Bonjour, so it can be found by name rather than by address |
 | `scott.s` | The device - map and patch bank - over MIDI system exclusive |
 
-The names are in one convention and are free to change; none of them means
-anything.
+The names are in one convention, and most of them are throwaways from it -
+but **the three device modules are not, and are not to be renamed.** Each is
+named for the hardware it stands in for:
+
+| module | for |
+|---|---|
+| `amy.s` | **Amy**, an early Amiga codename. The sample path is Amiga heritage throughout - `VAL_BEN_CHVOLDEF` was 64 because that is the Amiga's nominal full volume, `valBenDPan0` documents Amiga style L, R, R, L hard panning as the thing the opposite-side volume was always used to fake, and `VAL_BEN_DEFSKEY` is 60 to suit the material |
+| `robbie.s` | **Rob Hubbard**, or **Bob Yannes** who designed the chip - the SID module is the one carrying the wave and pulse tables, which is the tracker end of this engine |
+| `herbie.s` | **Herbie Hancock**, for the Yamaha FM chip |
+
+`dacIntrf`, `sidIntrf`, `udp`, `sdCard` and the rest of that family are
+exactly what these are not. The character is deliberate and it is worth more
+than the two seconds a functional name would save a stranger.
 
 `austin.s` and `felicity.s` came out of `rene.s` so that both programs could use
 them, and `basil.s` and `munch.s` came out of its tail during the earlier

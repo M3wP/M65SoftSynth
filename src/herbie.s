@@ -13,6 +13,10 @@
 ;The OPL2 device.  Nine melodic voices, thirty two patches out
 ;of the bank, rhythm mode's five drums, and the chip globals.
 ;
+;NAMED FOR THE HARDWARE, like amy and robbie, and not to be
+;renamed to something functional.  Herbie Hancock, for the
+;Yamaha FM chip.
+;
 ;It began as a measurement rig - one channel, one hard coded
 ;patch, one note at a time - and the header said so for far
 ;longer than it was true.  What is here now:
