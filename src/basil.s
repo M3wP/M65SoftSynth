@@ -279,7 +279,7 @@ numConvT10H:
 ;cannot be shared, being another language and a separate build.
 ;It tracks this by hand.
 strSynVersion:
-	.defPStr	"V0.01.98B BETA"
+	.defPStr	"V0.02.00B BETA"
 
 
 

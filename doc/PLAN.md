@@ -42,37 +42,44 @@ correct and `L, L, R, R` is now heard rather than inferred. The sweep was
 which is the constant-power pan confirmed as well. `demo1`'s hats at CC 10 = 80
 no longer need a special listen.
 
+**Cleared 2026-09-08: the envelope fixtures.** `env1`, `svol1` and `denv1`
+all played and all fine, so the fixtures are now verified as well as the
+controllers they test.
+
+**Not doing: the plain `.mid` load route.** M3wP's call - René is not to load a
+MIDI file without its bank at this time. It was on this list only because it
+had never been run.
+
 | | what to listen for |
 |---|---|
-| `test/env1`, `test/svol1` | the controllers themselves are verified; these fixtures are not |
-| `test/denv1` | new, and the first thing that ever tested the SAMPLE envelope. Part 3 is the one that matters - see below |
-| `EDIT BEGIN`, and the `.mid` load route | never exercised on hardware |
+| `EDIT BEGIN` | never exercised on hardware, and it is the transaction InsDesigner will use most |
 
-## Order
+## Order - A, C, B, then D
 
-Stated once here rather than as numbers on the headings, which is where the
-last two reorderings had to be applied eight times.
+M3wP's shape, 2026-09-08. **The optimisation moves ahead of version 1**, which
+is the change from every ordering before it.
 
-1. ~~**Chunk alignment**~~ - DONE, and measured on hardware rather than
-   heard. What is left of the old item 1 is the loop unroll, which is item 4.
-2. ~~**The late ticks**~~ - DONE. The track is buffered into chip RAM and
-   the sample note-on DMA is out of the interrupt. `robot` now plays four
-   minutes without a late tick. What is left is below, under **The residual**.
-3. ~~**Start per-note clocks when the voice sounds**~~ - DONE. A PENDING
-   envelope phase, promoted by the modulation walk when the voice actually
-   sounds. Portamento is unblocked, and the promotion point is where it
-   hooks - see below. Building the fixture for it turned up a second fault
-   and that is fixed too: **René's modulation clock was the MIDI tick**, so
-   every envelope time scaled with the tempo. It runs at a true 250Hz now,
-   measured. See `STRUCTURE.md`, "The clock under it".
-4. ~~**The remaining controllers**~~ - DONE. Legato, portamento and loop
-   suppression, with `test/leg1`, `test/port1` and `test/loop1`.
-5. **René's build knobs**, then the loaders, then the panels.
-6. **Loop expansion**, whenever. It is an optimisation and nothing waits on
-   it - only on the record field being reserved for it.
+| | | what is in it |
+|---|---|---|
+| **A** | Finish features for v1 | the pulse table |
+| **C** | Optimise | **the build flags**, the loaders, file play |
+| **B** | Tidy up for v1 | the documentation and comment sweep, and `FORIMPLEMENTERS.md` - then 1.0 is called |
+| **D** | New features | mixer config, chorus config, pulse width on a controller, the pitch table, GoatTracker import |
 
-Nothing in the wire format changes for any of this, which is what stopped
-the alignment blocking content the way it first looked like it would.
+**The build flags are in C, and that is the call worth recording.** They read
+like a feature - device flags, effect flags, René's knobs - and they are not.
+An embedder's complaint is size and CPU, and every flag exists to answer it, so
+they belong beside the loaders rather than in D. They are also **required for
+release**: an application embedding this has to be able to drop what it does not
+use, and offering it as a later addition means shipping 1.0 as a fork magnet.
+
+**B sits after C for a second reason worth writing down.** Optimising the
+loaders rewrites the comments in `felicity`, `scott` and `sandy`, so a sweep run
+before it would be tidying prose that is about to be replaced. The flags being
+in C makes that sharper still - they put an `.if` around a great deal of
+`benito.s`, and those are comments the sweep would otherwise write twice.
+
+Nothing in the wire format changes for any of this.
 
 ## The late ticks - what it actually was
 
@@ -354,7 +361,7 @@ always matched on the key, non-legato DAC channels still do not, and the same
 argument applies to them. It was left alone because changing it changes how
 every existing file behaves, which is a different job from adding a controller.
 
-### Portamento, CC 5 and CC 65
+### ~~Portamento, CC 5 and CC 65~~ - DONE
 
 There is no portamento anywhere - for SID either, not just the sample
 channels. Both ends need the same three things: a target pitch, a current
@@ -544,10 +551,11 @@ note.
 | pitch bend | fixed time, ~200Hz | a performance control off a wheel; stepping is audible |
 | vibrato, CC 1 | fixed time, ~200Hz | `STRUCTURE.md` forbids tempo locking it |
 
-The two fixed-time rows are settled and built. Portamento is the row still to
-do, and its placement in this table is the decision above.
+All four rows are built. Portamento's placement in this table was the decision,
+and it went the other way in the end - see the section above for why the clock
+change turned tempo locking from the free option into the surprising one.
 
-## René should be configurable
+## René should be configurable - C
 
 If applications are to embed René, they need to trim what they do not use.
 There are five build switches today - `DEF_RENE_USEMINI`, `DEF_RENE_IRQDBG`,
@@ -775,11 +783,120 @@ with, so their placement is a mixer question or it is nothing. `bal1` runs
 into this every time: judging three sources against each other is harder when
 one of them is hard right and cannot be moved.
 
+## Chorus configuration - the dual voice
+
+**Designed in [OPL.md](OPL.md)**, under "Dual voice, which is our chorus". Not
+started, and it had no entry here at all until M3wP noticed the gap - the
+design lives in the FM document because that is where it was worked out, but it
+is not an FM feature.
+
+A dual voiced channel claims **two voices on its own device** and detunes the
+second, and the beating between them is the chorus. It goes in the **device
+map** beside `POLY` and `PERKEY` rather than in the patch, so any patch becomes
+dual without a second patch being authored, and the map names a second patch
+index with `$FF` meaning the same patch again.
+
+Three things make it cheap. The detune is an addend on `valBenPBOf0`, which is
+the array bend, vibrato and portamento already arrive through, so there is no
+new arithmetic. The motion that a delay line would give is instead the second
+voice's vibrato run 180 degrees out of phase, which is one bit per voice. And
+on the SID the second voice can sit on a **different chip**, so it is detuned
+and stereo for nothing - the OPL is mono and gets detune only.
+
+**The cost is polyphony and it is the real design work.** A dual voiced OPL
+channel plays four notes rather than nine, or three under rhythm mode, so voice
+stealing starts to matter in a way it does not today. Both halves have to be
+stolen together: a half stolen dual voice is a detuned note playing alone,
+which is worse than either outcome.
+
+**CC 93 is where it is exposed**, in its own device unit rather than the FM
+one, so it reaches every device.
+
+Two things to settle with it rather than after it: the map bytes it needs come
+out of the same spare space **bank select** wants, and note-on delay is
+reserved in the map and off - it thickens an attack and smears the transient,
+which on a percussive patch is the character.
+
+## Pulse width on a controller - CC 12 and CC 44
+
+**Not started.** M3wP's, 2026-09-08, and the reasoning is worth keeping because
+the first two answers to it were both wrong.
+
+**What it is for.** The pulse table is patch data - it says what the instrument
+IS. A controller is performance data - what the player DOES. No table can
+express "open the PWM across this phrase and close it again", because a table
+has no idea a phrase is happening. That gap does not close with more table
+features.
+
+**What it is NOT for.** Sweeping across several notes, which was the first
+answer and is already covered: `hrp` KEEP carries the width across a note on and
+the table re-establishes the same rate, so a drift continues through a phrase.
+`test/pulse2` part 5 is that.
+
+### An offset, not an override
+
+The second wrong answer was to have the controller take the width and suppress
+the table. That owes a sentinel, a precedence rule, a story for CC 121, and an
+answer for what a running sweep does underneath it.
+
+An addend owes none of them, and it is the shape this engine already uses:
+bend, vibrato and portamento all reduce to one signed offset that
+`_benitoWrSIDFrq` and `_benitoDACRate` consume. Two consequences fall straight
+out - **centre is zero**, so an untouched controller is bit for bit today's
+behaviour and no existing patch changes; and the documented trap of a `SET`
+being dragged off by a running sweep cannot arise, because the offset is not
+competing with the table for the same variable.
+
+The table keeps running inside its band untouched and the controller slides the
+whole band. A patch bouncing in `B48` with the controller forward bounces in
+`B8C` at the register.
+
+### The numbers
+
+**CC 12 with CC 44 as its LSB**, matching the CC 16 / CC 48 cutoff pair -
+`12 + 32 = 44`. CC 70 is NOT available; it is filter mode and routing.
+
+**Fourteen bits, and the reason is the register.** It is twelve bits wide, so a
+14 bit pair shifted right twice lands on it exactly, at unit resolution across
+the whole range. Seven bits would move the offset in steps of 32 while the
+table's own sweep moves in steps of 1, and a coarse pulse width step is exactly
+where a SID zippers.
+
+Centre is **8192**, like pitch bend and unlike most controller pairs, because
+the value is an offset and its neutral has to be mid scale. CC 121 restores
+8192, not zero. Range is then +/- 2048 of the register, half of it either way.
+
+### Where it goes
+
+`_benitoPWWrite` is the only routine that touches `$D402`/`$D403`, so the addend
+and its clamp go there and nowhere else. It takes a voice, so the channel comes
+from `valBenVChn0, X` - which is what that reverse map is for. Two bytes a
+channel for the pair, plus the LSB-remembering the cutoff already does for the
+same reason: an MSB alone has to rebuild the whole value and an LSB refining one
+has to know the MSB.
+
+**One behaviour to document rather than prevent:** the clamp is at the register,
+so pushing the controller hard flattens the top of a bounce against `$FFF` and
+the motion audibly squashes. That is what an offset control does.
+
+**And one thing it deliberately cannot do:** stop the table's motion. If a patch
+wants "static here, shimmering there" that is a table entry's job. Override was
+rejected for this and the trade is on purpose.
+
+`mkmidi.py` already has `cc14` for the fixture.
+
 ## Version 1, then the documentation and comment sweep
 
-**Order: the pulse table changes, then version 1, then the sweep.** M3wP,
-2026-09-08 - this is the last thing before 1.0 is called and it is not to be
-started early.
+**This is B, and it runs after C.** The pulse table, then the loaders, then
+this - see **Order** at the top. It is the last thing before 1.0 is called and
+it is not to be started early.
+
+**This file is in scope.** M3wP could not find the outstanding work in it, and
+the reason is that it keeps everything: reasoning, measurements and struck
+through items sit beside the four or five things somebody could actually pick
+up. The sweep empties it - the history summarised into
+[HISTORY.md](HISTORY.md), and what is left here **actionable items only**, the
+way its own opening line already claims.
 
 The brief, verbatim:
 
@@ -808,7 +925,41 @@ the last claimant win. One sentence each, not a paragraph.
 of the problem** - `amy.s`, `robbie.s`, `benito.s` and `herbie.s` are all long
 form, and the `;DEVSCAN:` notes are the shape to aim for instead.
 
-## Split benito by device, then flag the engine
+## FORIMPLEMENTERS.md - the guide to embedding the engine
+
+**Not started.** M3wP's, 2026-09-09. Pairs with `FORTESTERS.md`: that one is
+for somebody driving the synth, this one is for somebody putting it in their
+own program.
+
+**It is B, and it cannot be written before C.** What an implementer is allowed
+to configure *is* the build flags, so writing it first means writing it twice.
+
+### What it has to carry, and why each is a gap now
+
+- **A memory map, for both programs.** [DELIA.md](DELIA.md) has the only one in
+  the tree and it is Delia's; Rene has none. It has to cover the parts nothing
+  currently writes down together: the pages below the program (`$0300`
+  bigglesworth's file name, `$0400-$05FF` its sector buffer, `$0200-$02FF` and
+  `$0600-$07FF` free), the program itself at `$0801-$CFFF`, and high memory
+  above the screen.
+- **What claims memory by EQUATE rather than by the linker**, which is the part
+  that will bite somebody. `ADDR_NIG_RXFRM` and `ADDR_NIG_TXFRM` are `$EA00`
+  and `$F200`, 1514 bytes each, and the linker knows nothing about either -
+  they are legal only because `$01` is `$1D`. An implementer who puts their own
+  data there gets no error, just a corrupted frame.
+- **What is NOT Benito.** The ethernet buffers, bigglesworth's two pages and
+  the screen belong to modules an implementer may or may not take. The engine's
+  own footprint has to be separable from theirs or the flags are pointless.
+- **Zero page.** Which locations the engine claims and which are free.
+- **The entry points and the tick contract** - what to call, and that modulation
+  wants a true 250Hz rather than a MIDI tick. Rene got that wrong for months.
+- **The clock contract** - the four constants are a fallback and `quincyAutoCal`
+  overwrites two of them at startup. An implementer who skips the calibration
+  gets tuning that is right on one core and half a semitone out on another.
+- **The build flags themselves**, and the dependency graph the `austin.s`
+  resolution pass encodes.
+
+## Split benito by device, then flag the engine - C
 
 `benito.s` is the whole engine in one file and it no longer has to be.
 `herbie.s` already proved the pattern from the other end - the OPL came out
@@ -1071,37 +1222,30 @@ longest load this has ever done.
 Buffering and DMAing the block - the way `sandy` already moves 4K at a time -
 is the fix **if it proves slow enough to matter**. Measure before writing it.
 
-## `sandyShow` is dead code
+## `sandyShow` - decide it in the sweep
 
-The routine survives; nothing calls it. Remove it, or make it a proper panel.
+The routine survives and nothing calls it. **Left standing deliberately**: it
+is one of several pieces of debug scaffolding, and what to keep is one decision
+about all of them rather than a separate call on each. It belongs to B.
 
 If it becomes a panel, CTL can return as a column - `$D720` reads back after
 all, so the reason it was dropped was false. RAT keeps its place on its own
 merits rather than because CTL was useless.
 
-## Delia - a live channel page, F5
+## Delia panels - the EXPR column is all that is left
 
-Channel patch, trigger and expression levels, on a second page.
+~~The live channel page, F5, and headless mode, F7.~~ **Both built.**
 
-The point of it is that it answers the same question as InsDesigner's
-`BlockedBy` diagnostic from the opposite end: the editor says what the map
-*should* do, and this would say what it is actually doing with real data
-arriving. Between them, a map that behaves unexpectedly stops being a mystery.
+**What EXPR shows is not what it was for.** It wants to be the channel's
+current overall level - velocity, CC 7 and CC 11 combined - so that the column
+MOVES while a part is played and the page says at a glance which channels are
+sounding. It shows a controller value instead, which is static between
+messages.
 
-The MODE column is a free choice - `flgSndWhole0` answers "is a whole resident
-sample in this ring", `$D720` bit 7 answers "is the DMA enabled right now", and
-both work. Which is wanted depends on what the panel is for.
-
-## Delia - headless mode, F7
-
-Turn the status display off. **Only the DRAWING goes:** the millisecond tick
-has to keep running whatever happens, because the AppleMIDI session clock is
-derived from it and a peer notices drift long before an ear would. So it is
-`_deliaRefresh` that gets gated, not the IRQ.
-
-Most rows already guard on change - `valDelShown`, `valDelSess` and the rest -
-so the saving is mostly `_deliaEthRegs`, which reads the controller
-unconditionally every pass.
+That is a live figure the engine does not currently keep: the three are
+combined per NOTE, at the point a voice is written, and never per channel. So
+it is either a small computation in the refresh, or the number is kept as
+channel state when the controllers land.
 
 ## After 1.00.00
 
@@ -1131,28 +1275,16 @@ questions, no special case.
 Still not built. Decided so that the OPL record and anything else claiming
 bytes is designed around it rather than into it.
 
-### OPL2 support
+### ~~OPL2 support~~ - BUILT
 
-The MEGA65's FM chip, as a third patch type beside voice and sample.
+`herbie.s` is the device: nine melodic voices, thirty two patches, rhythm
+mode's five drums, the chip globals, expression and channel volume. The `$30`
+and `$50` records are in the format and InsDesigner authors both.
 
-**Designed in [OPL.md](OPL.md)** - the register reference, the record layout,
-the note table and the four format decisions, all derived from the working
-driver in `_OLD/OPL/benito.s`. Read that before starting.
-
-**The blocker is authoring the patch data and the driver**, not the format.
-This used to say an FM patch is a much larger thing than an ADSR plus a wave
-table; it is more structured and it is *smaller* - eleven bytes against a SID
-voice patch's twenty-three. The cost is the InsDesigner page and the driver.
-
-The register write delay looked like it would decide how hard the driver is,
-and it does not: the working driver's waits are stubs. See **Write timing** in
-`OPL.md`.
-
-The format is already ready for it: `benitoAcceptPBPage` dispatches on the
-descriptor's **type** byte (`$10` voice, `$20` sample), and every patch carries
-a **page** number, so an FM type at `$30` spread over several pages fits
-without a format change. The device map's class nibble already has a value for
-it, so an OPL channel is just another entry in the same table.
+**What is left is Stage 5 of [OPLDESIGNER.md](OPLDESIGNER.md)** - the FM tree
+icon, the `LIT_INS_VERSION` bump, InsDesigner into `mkdistro.py`'s `MAKE_TOOLS`
+and `TOOLS.md`, an FM section in `FORTESTERS.md`, and the brochure. Plus the
+UHD icon rebuild.
 
 ## Known issue: the InsDesigner drum map
 
