@@ -1223,17 +1223,23 @@ So: **listed as not supported, under investigation.** It goes in
 `FORIMPLEMENTERS.md` in those words, with the reasons, so nobody spends a
 weekend discovering the same three dead ends.
 
-## george - DONE, and the blob it embeds
+## george - DONE, and it LOADS the engine
 
 **Built and heard, 2026-09-09.** `rene` plays a file and `delia` takes a
-network; george does neither. It is the smallest program that links the engine
-and makes a sound.
+network; george does neither. It is the smallest program that embeds the engine
+and makes a sound - and since tony, it does not contain the engine at all.
 
 `make blob` produces **`obj/benito.bin`** - the engine with no program around
 it, linked at `$2000` with a sixteen slot jump table at its first byte.
-`make george` produces **`obj/george.prg`**, which `.incbin`s the blob, calls
-`INIT` and plays an A minor scale through `EVENT` with no bank, no song and no
-file. Neither is part of `make all`; rene and delia are the products.
+`make george` produces **`obj/george.prg`**, **2,090 bytes with no engine in
+it**, and **`obj/george.mdt`**, the blob wrapped in an MDTF. george calls
+`tonyLoad` before it touches anything else; the engine arrives at run time,
+and then `INIT` and an A minor scale through `EVENT` with no bank, no song and
+no file. Neither is part of `make all`; rene and delia are the products.
+
+That is the point of it. **An embedder ships a small program and places the
+engine where their own map has room**, which is not something a linked-in blob
+can demonstrate.
 
 `src/benito.inc` is the published contract. An embedder includes that, places
 the blob, and needs no symbol table.
@@ -1257,7 +1263,12 @@ else.
 | blob, everything in | 20,862 |
 | blob, no DAC | 14,522 |
 | blob, `DEF_SYN_CLOCK=2` | +1,900 |
-| george.prg, blob included | 27,007 |
+| george.prg, engine LOADED | 2,090 |
+| george.mdt | 20,927 |
+| tony, in george | 1,502 |
+| tony, `DEF_TNY_SEGM=0` | 1,170 |
+
+george was 27,007 with the blob linked in.
 
 ### `DEF_SYN_CLOCK` - the note table is TUNING
 
@@ -1340,10 +1351,103 @@ It sizes the mapping from **`BEN_CAP_END`** at startup rather than from
 whatever it was built against - three segments at the moment - so a reflagged
 blob needs no phyllis rebuild.
 
+**Everything else it needs already exists.** `BEN_TICK` and `BEN_CFG_NOIRQ`
+for the vector, `BEN_CAP_END` for the size, and george's own handler is already
+the shape phyllis's has to be. The only build change is `GEORGEENG` in the
+Makefile, `002000` to `012000`.
+
+**A BASIC 65 program at `$2001` is NOT a collision**, which is M3wP's
+correction to a worry I raised. The trampoline being resident is what dissolves
+it: george at `$2001` calls phyllis at `$00F000`, phyllis maps benito over
+`$2000-$7FFF`, and the CPU does not care that the floor changed because it is
+executing at `$F000`. `JSR $2000`, unmap, `RTS` back into george, which is
+back in place by then. The stack is at `$0100`, below the window.
+
+**The constraint that IS real:** anything benito must READ has to live outside
+the mapped window. The `BEN_CONFIG` struct at `INIT`, a filename buffer, a
+caller's event data - if any of those sit in `$2000-$7FFF` they are invisible
+for the duration of the call. Either they live outside it, or phyllis copies
+them to a resident scratch first. That is a phyllis rule, not a benito one.
+
 **The far-call is a separate thing.** A `JSRFAR`-alike is useful to a game
 developer whether or not they use benito, which is the sign it wants to be its
 own tool rather than a feature of ours. phyllis may use it; benito needn't know
 it exists.
+
+### tony - the loader. DONE 2026-09-09
+
+`src/tony.s`, from M3wP's MDTF 0.03A, relicensed. A file of sized, self
+describing blocks; each says where it belongs in the 28 bit address space.
+Nothing is written to its destination directly - a kilobyte at a time goes into
+a **staging buffer the CPU can reach** and is then DMAd out, which is what lets
+a `$0801` program place an engine at `$012000` without a single MAP.
+
+    every block   magic[4] size:u32 version:u16 intent[16] local:u16   28 bytes
+    MDTF header   + format:u8 addrLoadBuffer:u32                       33
+    BLKM          + addrDestination:u32, then the data                 32
+    SEGM          sparse 1K segments, for tiles - `DEF_TNY_SEGM`
+
+`size` counts from `version` onward, payload included: the block's length less
+the 8 bytes of magic and size themselves.
+
+**It does not ask the file system where the end is, and that is the whole
+design.** The original looped on `miniEOF`. Bigglesworth has no EOF call - it
+is hypervisor traps and there is not one among them - so an EOF driven loader
+works on the minime half of the project and nowhere else. Every block already
+carries its size and the header's covers the whole file, so the FORMAT knows.
+Counting down costs a four byte subtract per block and works over either
+loader unchanged.
+
+That also retires a listed limitation: an unrecognised block used to end the
+load, and is now skipped by its own size. A file written for a later tony
+still loads whatever this one understands.
+
+Two other changes from the original. The per byte `STA $D020` is gone - it was
+in the `.else` arm rather than under `DEF_DEBUGOUTPUT`, so every byte read
+flickered the border. And the loader choice is wrapped once in `tonyReadByte` /
+`tonyOpen` / `tonyClose` rather than `.if`d at each of six read sites.
+
+**minime gained `miniEOF`** to go with it, from M3wP's newer copy. The routine
+cannot arrive alone: the EOF predicate had to move off the sticky
+`datCurrLen = $FF`, which only gets stamped by a read that has already run off
+the end, onto a stateless *no next sector and this one consumed* - and
+`STX offsCurrIdx` in `@eof` is what keeps that comparison true once the flag is
+stamped. Miss that one line and `miniReadByte` reads past the end of the file.
+Callers cannot tell the difference; rene, delia and felicity are unchanged.
+
+### `tools/mkmdtf.py` - and why the Pascal linker could not be kept
+
+`mdtflinkcli` takes each block's destination from the **first four bytes of the
+input file**, so a block always lands where it was linked. `benito.bin` is
+linked at `$2000` and has to be placed elsewhere, and there is no way to say
+that. Here the destination is an argument.
+
+`--list` re-reads a file running **tony's own countdown arithmetic**, so a size
+mismatch fails on the desk instead of as a machine that loads nothing and
+reports success.
+
+One limit worth knowing: tony walks a block payload with a 16 bit counter, so
+`$FFFF` is the ceiling. demo1.mma is 59,687 - 91% of it - and austin's own note
+says a track can be fifty K.
+
+### Where the song lives - changed back 2026-09-09
+
+The buffered MIDI track is in **attic, 4MB in**, and the reason is M3wP's:
+**chip RAM is not the engine's to spend.** Banks 2 to 5 are where an embedder
+puts tiles and screen layers.
+
+Attic is slow RAM and the tick reads the track a byte at a time, so this IS the
+deadline and a dense track may not make it - which is why both bounds are
+guarded rather than constants. 4MB in, not at the bottom, because the patch
+bank starts at the bottom.
+
+**Rene declines it** and keeps `$00020000`. It owns the machine, has no tiles
+or screen layers to protect, and the track read is the tightest thing in its
+tick. Its binary is byte identical, md5 checked against a build from HEAD.
+
+george uses the same two halves the other way round: tony puts the raw MMA at
+`$8400000` and benito buffers it back down to `$8000000`, because george has no
+patch bank to protect.
 
 ### What the loader still has to solve
 
@@ -1353,12 +1457,9 @@ carry set. The moment a bank loader arrives in the blob that is the next
 `ringbase`-shaped gap. `benito.inc` says stored-not-used so nobody builds a
 layout around it meanwhile.
 
-M3wP's, 2026-09-09: **the loader may also be what puts the binaries in place**
-- blob and shim both - rather than them being baked into one image.
-
 ### Why george earns its place
 
-It is the smallest program that links the engine, and:
+It is the smallest program that embeds the engine, and:
 
 
 - it is what the flag combinations are actually built against, without dragging
