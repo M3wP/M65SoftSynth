@@ -426,8 +426,12 @@ DEF_SYN_TLOG		=	0
 ;Needs DEF_SYN_TIMES: it reads CIA#2 through _benitoTimeRd, which
 ;is the same clock valBenTPolW is measured on, so a number from the
 ;bench and a number from the poll compare directly.
+;	Defaulted to the DEVICE, not to 1.  The bench measures sandy's
+;	refill path, so without a DAC there is nothing for it to time -
+;	and an .error alone would fail every DAC-less build by default.
+;	Asking for it explicitly with no DAC still errors, below.
 	.ifndef	DEF_SYN_DMABENCH
-DEF_SYN_DMABENCH		=	1
+DEF_SYN_DMABENCH		=	DEF_DEV_DAC
 	.endif
 
 ;Quincy measures the OPL's sample rate as well as the CIA and the
@@ -517,6 +521,32 @@ DEF_SYN_EVTEST		=	0
 	.if	.not DEF_SYN_TIMES
 	.error	"DEF_SYN_DMABENCH REQUIRES FEATURE: DEF_SYN_TIMES"
 	.endif
+	.endif
+
+;	And the rings it copies into, which are sandy's and go with the
+;	DAC.  Reached only by asking for the bench explicitly, since the
+;	default above already follows the device.
+	.if	DEF_SYN_DMABENCH
+	.if	.not DEF_DEV_DAC
+	.error	"DEF_SYN_DMABENCH REQUIRES FEATURE: DEVICE DAC"
+	.endif
+	.endif
+
+;	Two base pages that can never be right, and the first one is
+;	why the proof build used $02 rather than $01.
+;
+;	Page 1 is the CPU STACK.  The engine's thirty four bytes would
+;	land straight through the return addresses, and the crash would
+;	arrive somewhere else entirely, minutes later.
+	.if	DEF_SYN_ZPPAGE = $01
+	.error	"DEF_SYN_ZPPAGE CANNOT BE $01 - page 1 is the CPU stack"
+	.endif
+
+;	And the I/O window.  The engine needs I/O banked in to reach the
+;	SIDs, the audio DMA and the OPL, so a zero page on top of it
+;	cannot work in any configuration.
+	.if	(DEF_SYN_ZPPAGE >= $D0) && (DEF_SYN_ZPPAGE <= $DF)
+	.error	"DEF_SYN_ZPPAGE CANNOT BE $D0 TO $DF - that is the I/O window"
 	.endif
 
 ;	Six effects exist for one device only.  A device that is off

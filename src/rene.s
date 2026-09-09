@@ -56,7 +56,9 @@ bootstrap:
 
 	.include	"felicity.s"
 
+	.if	DEF_DEV_DAC
 	.include	"sandy.s"
+	.endif
 
 	.if	DEF_DEV_DAC
 	.include	"amy.s"
@@ -285,7 +287,9 @@ init:
 		JSR	displayPString
 
 		JSR	benitoInit
+	.if	DEF_DEV_DAC
 		JSR	sandyInit
+	.endif
 
 		JSR	initIRQ
 
@@ -324,7 +328,9 @@ main:
 ;	Refill any sample that needs it.  This is a spin while the
 ;	song plays from the IRQ, so a chunk that comes due is
 ;	picked up within microseconds of coming due.
+	.if	DEF_DEV_DAC
 		JSR	sandyPoll
+	.endif
 
 	.if	DEF_SYN_BEATS
 ;	The beat, if it moved.  Out here rather than in the tick
@@ -1548,7 +1554,9 @@ plyrIRQ:
 ;	The audio DMA's alarm shares this line with Timer B, and
 ;	reading $DC0D below acknowledges only the CIA - so this
 ;	has to run whether or not the timer fired.
+	.if	DEF_DEV_DAC
 		JSR	sandyIRQ
+	.endif
 
 		LDA	$DC0D		;IRQ regs, timer b?
 		AND	#$02

@@ -165,7 +165,9 @@ bootstrap:
 
 	.include	"felicity.s"
 
+	.if	DEF_DEV_DAC
 	.include	"sandy.s"
+	.endif
 
 	.if	DEF_DEV_DAC
 	.include	"amy.s"
@@ -579,7 +581,9 @@ init:
 		JSR	quincyAutoCal
 
 		JSR	benitoInit
+	.if	DEF_DEV_DAC
 		JSR	sandyInit
+	.endif
 
 ;	Four and a half seconds of it, nearly all waiting for the
 ;	PHY, so say so first - silence that long is indistinguishable
@@ -623,7 +627,9 @@ main:
 
 		JSR	nigelPoll
 
+	.if	DEF_DEV_DAC
 		JSR	sandyPoll
+	.endif
 
 	.if	DEF_DELIA_USEDHCP
 		JSR	mustafaPoll
@@ -909,6 +915,7 @@ _deliaChanDraw:
 
 ;	And the four DAC numbers, which are MIDI channels 13 to 16
 ;	however they are addressed here.
+	.if	DEF_DEV_DAC
 		LDX	#$00
 
 @ring0:
@@ -936,6 +943,7 @@ _deliaChanDraw:
 		INX
 		CPX	#VAL_SND_NUMCHAN
 		BNE	@ring0
+	.endif
 
 		RTS
 
@@ -1263,10 +1271,17 @@ _deliaChanRefresh:
 		CPX	#VAL_BEN_NUMMCHN
 		LBNE	@chan0
 
+	.if	DEF_DEV_DAC
 ;	falls into the rings
+	.else
+;	With no rings there is nothing to fall into, and this is the
+;	end of the refresh.
+		RTS
+	.endif
 
 
 ;-----------------------------------------------------------
+	.if	DEF_DEV_DAC
 _deliaRingRefresh:
 ;-----------------------------------------------------------
 ;	What the four streaming rings are doing.
@@ -1406,6 +1421,7 @@ _deliaRingRefresh:
 		LBNE	@ring0
 
 		RTS
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -1590,7 +1606,9 @@ felicityIdle:
 
 		JSR	nigelPoll
 
+	.if	DEF_DEV_DAC
 		JSR	sandyPoll
+	.endif
 
 	.if	DEF_DELIA_USEDHCP
 		JSR	mustafaPoll
@@ -1697,7 +1715,9 @@ deliaIRQ:
 ;	must be acknowledged whether or not the CIA also fired -
 ;	an unacknowledged one re-enters for ever.  It is short: an
 ;	acknowledge, a flag, and the alarm moved on.
+	.if	DEF_DEV_DAC
 		JSR	sandyIRQ
+	.endif
 
 ;	Reading the control register both tells us the source and
 ;	acknowledges it
