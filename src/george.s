@@ -29,12 +29,22 @@
 ;alone makes sound - which is exactly the sound effect case.
 ;
 ;george knows NOTHING about the engine's layout.  It includes
-;benito.inc for the addresses and .incbin's the blob at $2000; the
-;engine can be rebuilt, reflagged and reordered underneath it without
-;george changing by a byte.
+;benito.inc for the addresses and LOADS the blob to $2000 with tony;
+;the engine can be rebuilt, reflagged and reordered underneath it
+;without george changing by a byte.
+;
+;There is no MAP here and no shim.  The blob goes to $002000, which
+;the CPU can address, so george calls it directly.  Putting it in a
+;bank is what needs phyllis.
 
 	.setcpu		"4510"
 	.feature	leading_dot_in_identifiers, loose_string_term
+
+;	Which file system tony reads through.  Zero is bigglesworth and
+;	the SD card, matching rene and delia; one is minime and a D81.
+	.ifndef	DEF_RENE_USEMINI
+DEF_RENE_USEMINI	=	0
+	.endif
 
 	.include	"benito.inc"
 
@@ -107,6 +117,17 @@ tabGeoScale:
 	.byte	57, 55, 53, 52, 50, 48, 47, 45
 VAL_GEO_NOTES		=	16
 
+;	The MDTF holding the engine.  LENGTH PREFIXED, with a spare byte
+;	after it: tony nulls that byte for bigglesworth and puts it back
+;	afterwards.
+;
+;	Three character extension, because the hypervisor's directory
+;	record is 8.3 and a longer one does not survive the round trip.
+strGeoFNam:
+		.byte	10
+		.byte	"GEORGE.MDT"
+		.byte	$20
+
 idxGeoNote:
 	.byte		$00
 
@@ -172,6 +193,33 @@ init:
 
 		LDA	#$1D
 		STA	a:$01
+
+;	Bigglesworth wants a page for its read buffer and a page for the
+;	file name.  $0400 and $0300 are both below george and free once
+;	BASIC is out of the map.
+;
+;	$0400 IS THE C64 SCREEN, and left there deliberately: george
+;	never touches the VIC, so the load scrambles the display while
+;	it runs and that is the only sign the machine is doing anything.
+;	Rene puts its buffer here too and does not show it, because its
+;	screen is at ADDR_SCREEN.  An embedder with a display of its own
+;	should pick a page it is not looking at.
+		LDA	#$04
+		STA	Z:ptrBigglesBufHi
+		LDA	#$03
+		STA	Z:ptrBigglesFNmHi
+
+;	THE ENGINE ARRIVES HERE.  Everything below this line calls into
+;	$2000, and until this returns there is nothing there but
+;	whatever the machine happened to have.
+;
+;	Still under SEI: the hypervisor traps are synchronous, and an
+;	interrupt of ours firing while the blob was half written would
+;	be jumping into a half written engine.
+		LDX	#<strGeoFNam
+		LDY	#>strGeoFNam
+		JSR	tonyLoad
+		LBCS	failload
 
 ;	OUR handler goes in FIRST.  The engine saves whatever it finds
 ;	and chains to it, so this is how an embedder keeps a raster of
@@ -262,6 +310,19 @@ main:
 
 
 ;-----------------------------------------------------------
+failload:
+;-----------------------------------------------------------
+;	Tony could not load the engine - no card, no GEORGE.MDT, or a
+;	file that is not one.  YELLOW, so it is not confused with a
+;	refusal from an engine that did arrive.
+		LDA	#$07
+		STA	$D020
+
+@halt0:
+		JMP	@halt0
+
+
+;-----------------------------------------------------------
 fail:
 ;-----------------------------------------------------------
 ;	INIT refused the config.  Red border, and stop - there is
@@ -312,17 +373,18 @@ georgeNOP:
 		RTI
 
 
-	.assert		* < BEN_BASE, error, "george has run into the engine"
-
-
 ;===========================================================
-;The engine, placed where benito.inc says it is
+;The loader
 ;===========================================================
 ;
-;	.incbin rather than a link: the blob is built separately, with
-;	its own flags, and george neither knows nor cares what is in
-;	it.  Swap the file and rebuild george and nothing here changes.
+;	Below BEN_BASE with george's own code, because it has to still
+;	be there after the engine lands on top of $2000.
 
-	.segment	"ENGINE"
+	.include	"bigglesworth.s"
+	.include	"tony.s"
 
-	.incbin		"../obj/benito.bin"
+
+;	BELOW the loader, not above it.  Where this used to sit it only
+;	covered george's own code, and tony crossing $2000 would have
+;	shown up as the blob landing on the loader that placed it.
+	.assert		* < BEN_BASE, error, "george has run into the engine"

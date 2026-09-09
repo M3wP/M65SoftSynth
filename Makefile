@@ -110,6 +110,16 @@ BLOB      = $(OBJDIR)/benito.bin
 BLOBOBJ   = $(OBJDIR)/benitolib.o
 GEORGE    = $(OBJDIR)/george.prg
 GEORGEOBJ = $(OBJDIR)/george.o
+GEORGEMDT = $(OBJDIR)/george.mdt
+
+# Where tony puts the engine.  $002000 while there is no shim: the
+# CPU has to be able to reach it, so it goes to its own link address
+# in the C64 map.  phyllis is what makes $012000 possible.
+GEORGEENG = 002000
+
+# 1K staging buffer tony reads through.  RAM once george has BASIC
+# and the KERNAL out of the map, and clear of the rings in bank 1.
+GEORGEBUF = E800
 
 BLOBSRC = \
 	$(SRCDIR)/benitolib.s \
@@ -123,7 +133,7 @@ BLOBSRC = \
 
 blob: $(BLOB)
 
-george: $(GEORGE)
+george: $(GEORGE) $(GEORGEMDT)
 
 $(BLOBOBJ): $(BLOBSRC)
 	@mkdir -p $(OBJDIR)
@@ -132,14 +142,23 @@ $(BLOBOBJ): $(BLOBSRC)
 $(BLOB): $(BLOBOBJ) $(SRCDIR)/benitolib.cfg
 	$(LDBIN) -C $(SRCDIR)/benitolib.cfg -o $(BLOB) $(BLOBOBJ)
 
-# george .incbin's the blob, so it is a real dependency and not
-# just an ordering one.
-$(GEORGEOBJ): $(SRCDIR)/george.s $(SRCDIR)/benito.inc $(BLOB)
+# The blob is NOT a source of the .prg any more - george loads it.
+# tony and bigglesworth are, because they are linked in.
+$(GEORGEOBJ): $(SRCDIR)/george.s $(SRCDIR)/benito.inc \
+		$(SRCDIR)/tony.s $(SRCDIR)/bigglesworth.s
 	@mkdir -p $(OBJDIR)
 	cd $(SRCDIR) && $(AS) -o ../$(GEORGEOBJ) george.s
 
 $(GEORGE): $(GEORGEOBJ) $(SRCDIR)/george.cfg
 	$(LDBIN) -C $(SRCDIR)/george.cfg -o $(GEORGE) $(GEORGEOBJ)
+
+# What george actually loads.  Put this on the SD card as
+# GEORGE.MDT - three characters, because the hypervisor's directory
+# record is 8.3 and a longer extension does not survive it.
+$(GEORGEMDT): $(BLOB) tools/mkmdtf.py
+	@mkdir -p $(OBJDIR)
+	python tools/mkmdtf.py -o $(GEORGEMDT) --intent george \
+		--buffer $(GEORGEBUF) --block $(BLOB)@$(GEORGEENG)
 
 
 #-----------------------------------------------------------

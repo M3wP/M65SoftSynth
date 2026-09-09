@@ -20,6 +20,23 @@ DEF_RENE_USEMINI		=	0
 DEF_RENE_IRQDBG		=	0
 	.endif
 
+;Where the MIDI track is buffered.  The engine defaults this to
+;attic, because chip RAM belongs to whoever embeds it - see the note
+;in austin.s.  RENE IS NOT AN EMBEDDER.  It owns the machine, has no
+;tiles or screen layers to protect, and the track read is the
+;tightest thing in its tick, so it takes the fast memory instead.
+;
+;Banks 2 to 5 have been free since the patch payloads moved to attic.
+;Bank 1 does not fit: sandy's rings hold $10000 to $17FFF and the C65
+;colour RAM mirror is at $1F800, leaving 30K against a track that can
+;be fifty.
+	.ifndef	VAL_REN_SONGSTRT
+VAL_REN_SONGSTRT		=	$00020000
+	.endif
+	.ifndef	VAL_REN_SONGEND
+VAL_REN_SONGEND			=	$00060000
+	.endif
+
 	.feature	leading_dot_in_identifiers, loose_string_term
 
 	.include	"austin.s"
@@ -989,11 +1006,10 @@ loadSong:
 ;	sitting on its first byte.  Take the whole thing into attic now,
 ;	so that nothing in the tick ever touches the card again.
 ;
-;	It goes in CHIP RAM at VAL_REN_SONGSTRT rather than after the
-;	patches in attic.  Attic is slow RAM, and a track read a byte at
-;	a time from inside the IRQ is exactly the wrong thing to put
-;	there - buffering into attic only got back to where the SD card
-;	already was.
+;	It goes at VAL_REN_SONGSTRT, which is in attic - see the note
+;	there.  Attic is slow RAM and this is read a byte at a time from
+;	inside the IRQ, so it is the tightest thing the engine does; it
+;	is in attic anyway because chip RAM belongs to whoever embeds us.
 		LDA	#$31
 		STA	valRenErr0
 

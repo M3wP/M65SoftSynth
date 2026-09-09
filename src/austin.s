@@ -814,17 +814,27 @@ VAL_REN_PBNKSTRT	=	$08000000
 ;thing worth checking is that the song still fits.
 VAL_REN_PBNKEND		=	$08800000
 
-;Where rene buffers the MIDI track.  CHIP RAM, and that is the whole
-;point of it - attic is slow RAM and the tick reads the track a byte
-;at a time, so which memory it sits in IS the deadline.
+;Where rene buffers the MIDI track.  ATTIC, above the patches, and
+;the reason is that chip RAM is not the engine's to spend - banks 2
+;to 5 are where an embedder puts tiles and screen layers.
 ;
-;Banks 2 to 5 have been free since the patch payloads moved to attic
-;and the old bank at $00050000 went with them.  Bank 1 was the
-;obvious first thought and does not fit: sandy's rings hold $10000 to
-;$17FFF and the C65 colour RAM mirror is at $1F800, which leaves 30K
-;against a track that can be fifty.
-VAL_REN_SONGSTRT	=	$00020000
-VAL_REN_SONGEND		=	$00060000
+;Attic is slow RAM and the tick reads the track a byte at a time, so
+;this IS the deadline, and a dense track may not make it.  That is
+;why it is a knob: a build with chip RAM to spare can have it back
+;with -D VAL_REN_SONGSTRT='$00020000' -D VAL_REN_SONGEND='$00060000',
+;which is where this sat until 2026-09-09.
+;
+;4MB IN, NOT AT THE BOTTOM.  The patch bank starts at the bottom, and
+;a song buffered there would land on the patches.  george has no
+;patch bank and puts its raw MMA here instead, buffering back down to
+;$08000000 - the same two halves in the opposite order, which is why
+;this is a knob and not a constant.
+	.ifndef	VAL_REN_SONGSTRT
+VAL_REN_SONGSTRT	=	$08400000
+	.endif
+	.ifndef	VAL_REN_SONGEND
+VAL_REN_SONGEND		=	$08800000
+	.endif
 
 ;Half a sample ring, and a pure LATENCY knob.
 ;

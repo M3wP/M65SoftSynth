@@ -105,10 +105,17 @@ miniReadByte:
 		PHY
 		PHZ
 
-		LDA	datCurrLen
-		CMP	#$FF
+;		LDA	datCurrLen
+;		CMP	#$FF
+;		BEQ	@error
+		LDA	datNextTrk
+		BNE	@read
+
+		LDA	offsCurrIdx
+		CMP	datCurrLen
 		BEQ	@error
 
+@read:
 		JSR	_miniReadByte
 	
 		LDX	offsCurrIdx
@@ -160,6 +167,7 @@ miniReadByte:
 @eof:
 		LDX	#$FF
 		STX	datCurrLen
+		STX	offsCurrIdx
 		
 		CLC
 		JMP	@exit
@@ -175,6 +183,30 @@ miniReadByte:
 		PLX
 		
 		RTS
+
+
+;-----------------------------------------------------------
+miniEOF:
+;	.ST_C	OUT	Set if EOF
+;-----------------------------------------------------------
+		LDA	datNextTrk
+		BNE	@notEOF
+
+;		LDA	datCurrLen
+;		CMP	#$FF
+;		BNE	@notEOF
+
+		LDA	offsCurrIdx
+		CMP	datCurrLen
+		BNE	@notEOF
+
+		SEC
+		RTS
+
+@notEOF:
+		CLC
+		RTS
+
 
 ;===========================================================
 
@@ -401,8 +433,8 @@ _miniChainSector:
 		
 		JSR	_miniReadByte
 		STA	datCurrLen
-		INC	datCurrLen
 
+		INC	datCurrLen
 ;dengland This is not required because the value is one
 ;	greater than the number used
 ;		INC	datCurrLen
