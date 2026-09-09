@@ -1316,6 +1316,16 @@ are written down.**
 Bank 0 is then I/O and core code. `fnmpage` and `bufpage` go unused in both -
 M3wP has their own loader.
 
+**As built the shim went higher than $00F000** - `$FC00`, hard against the
+CPU vectors at $FFFA - because it is 956 bytes and that is the least useful
+kilobyte in bank 0. It gives $F000-$FBFF back. `ld65 -D __SHIM__=` moves it
+if a layout wants it elsewhere; `PHY_BASE` has to agree.
+
+**As built the rings are still at $010000**, sandy's compiled default, which
+is the 8K immediately below the engine rather than the $01E000 above. george
+passes `ringbase` zero. Nothing collides, but the layout above wants the
+`ringbase` field it already honours.
+
 ### A banked engine cannot own the interrupt vector
 
 The vector would point inside the blob, and the moment the shim maps the blob
@@ -1338,10 +1348,132 @@ alarms need no mapping, against mapping for everything: 512 byte halves at
 quarter of one percent - and the faster split would also have put engine code
 in the shim. **Just MAP.**
 
-### phyllis - the shim. NOT STARTED
+### phyllis - the shim. DONE 2026-09-09
 
-Resident, owns `$FFFE`, maps benito in and out. Its handler is george's plus
-two lines:
+**Built and heard.** The engine runs from `$012000`, mapped over `$2000` for
+the length of each call. `src/phyllis.s`, **956 bytes**, resident at `$FC00` -
+the top of bank 0, under the CPU vectors at `$FFFA`, which is the cfg's
+ceiling so an overrun is a link error rather than a corrupted vector.
+
+`src/phyllis.inc` is the contract. The table mirrors benito's slot for slot,
+so **an embedder changes `BEN_` to `PHY_` and nothing else**.
+
+Each slot saves A/X/Y/Z - `MAP` takes its arguments in them - maps, restores
+the caller's arguments, `JSR`s the engine, `PHP`s the answer, unmaps, `PLP`s.
+So `BCS` on a `PHY_` call still means what it meant.
+
+**The MAP encoding**, from the manual and confirmed on hardware:
+
+    MAPLO = X:A     X = $s o1,  A = $o2 o3,  offset = o1o2o3 << 8
+    MAPHI = Z:Y     same again for $8000-$E000
+
+`$s` is the selection nibble, bit 0 being the block at `$0000`. Offset is a
+multiple of `$100` and tops out at `$FFF00` - **twenty bits, so MAP reaches
+the first megabyte and no further.** Attic cannot be mapped at all, which is
+why the song is copied rather than pointed at.
+
+Benito at `$012000` over `$2000` is offset `$010000` and blocks 1, 2 and 3:
+`A = $00, X = $E1`. Read back off the machine at `$FC35`.
+
+### The rule the shim exists to enforce
+
+**ANYTHING THE ENGINE READS MUST BE OUTSIDE `$2000-$7FFF`.** That range is the
+engine while a call runs; the caller's own bytes there are not visible to it.
+
+Phyllis handles the two cases it can see. The `BEN_CONFIG` is **copied** at
+INIT, so an embedder's record may live anywhere. `PHY_CAPS` hands back a
+pointer to a **copy** of the capability block - the engine's own pointer would
+address the caller's memory by the time they read it, which is a hole in the
+contract and not just an inconvenience.
+
+### MAP is a CPU thing, and two other addressing modes are not
+
+This is the part that bites and does not look like a shim fault.
+
+**DMA does not follow the MAP.** `_sandyRunDMA`'s job list lives inside the
+engine, and `$D705` fetches it from a **flat** address - `$0002xxx`, whatever
+the caller happens to have there. **`$D706` (ETRIGMAPD) is the same trigger
+with the list read through the current CPU map**, and is what the engine uses
+now. M3wP's, 2026-09-09. It would have broken every DAC voice the moment a
+sample played. Rene confirmed unaffected.
+
+**32 bit indirect addressing is flat too.** `NOP` `LDA (ptr), Z` takes a 28
+bit address and no map is applied. Any pointer the engine builds from one of
+its own link time labels is wrong the moment it is banked. Nothing does that
+today - `ptrBenitoPBDat32` and friends all point at caller supplied memory -
+but it is the same trap as the DMA one and worth checking before anything new
+takes an address of itself.
+
+### The interrupt, and why a flag alone is not enough
+
+Interrupts **run** during a call. A depth count means only the outermost maps
+or unmaps, so `PHY_INIT` does not hold them off for the two seconds a clock
+measurement takes.
+
+Only the **map-and-count** needs IRQs off, and it genuinely does. `INC` is
+atomic - the 6502 cannot take an interrupt mid instruction - but the window
+between mapping and counting is not. Set the flag first and an interrupt in
+between ticks an engine that is not mapped yet; set it after and an interrupt
+in between maps a second time and then unmaps, taking the engine away from the
+call still running inside it. Same crash, just rarer.
+
+The interrupt shares nothing else: it only ever calls `TICK`, which takes no
+arguments and answers in a carry it discards, so it needs neither the target
+patch nor the register scratch.
+
+**Not from an NMI handler.** NMI cannot be masked, so it can land in that
+window.
+
+### Phyllis has to be TOLD the caller's map
+
+The MAP registers are write only to the CPU, so the shim cannot restore
+"whatever was there" - four bytes in `PHY_CONFIG`, and they are what every
+call returns to.
+
+**The hypervisor can read them back**, with trap `$74`:
+
+        LDY  #page
+        LDA  #$74
+        STA  $D640
+        CLV
+
+which writes six bytes of MAP state to `page:00` through `page:05`. Hideously
+slow, so nowhere near a per-call option - but INIT happens once, and **that is
+where this should end up**, so an embedder does not have to know its own map
+and cannot get it wrong. Not built: the order of those six bytes is
+unconfirmed, and guessing it would put the caller back somewhere else.
+
+### What it cost, all silent, all worth knowing
+
+- **The slot stub tested `flgPhyUp` with `LDX`.** `EVENT` passes arguments in
+  A, X **and** Y, so every note on reached the engine with X = `$FF`: queued,
+  drained, dropped. **This was the silence**, and it survived a rebuild at
+  `$002000` - which is what proved it was the shim and not the banking.
+- **The bootstrap map used the block COUNT as the selection nibble.** 3 is
+  `%0011`, which maps everything except the address the engine is called at.
+  `tabPhyBlkSel` already held the right mask five lines further down.
+- **`.org` does not move the segment.** A four byte table above it landed at
+  `PHY_BASE` and pushed the jump table up. `.assert * = PHY_BASE + $30`
+  **cannot see this** - it measures from the org. The check that works is the
+  first three bytes of the linked binary being a `JMP`.
+- **The vector was taken before the engine's INIT ran.** George holds `SEI`
+  throughout so it could not bite there, but an embedder can.
+
+### How it was cornered, because the method transfers
+
+The monitor said the shim was healthy - map `$E1`, `flgPhyUp $FF`, three
+segments from `BEN_CAP_END`, vector chained to george's handler, `recPhyCaps`
+reading back `08 07 1F 0F 07 0F 7E 71`. George's own loop was advancing. The
+event queue's head and tail were **equal and moving**, so events were arriving
+and being drained - and `valBenVKey0` was `$FF` across all twelve voices,
+always.
+
+Events in, nothing out, everything in between healthy. That is what said the
+fault was in the DATA rather than the plumbing.
+
+### The old plan for this section, kept because it still holds
+
+Its handler is george's plus two lines:
 
         [map benito in]
         JSR  BEN_TICK
@@ -1349,25 +1481,19 @@ two lines:
 
 It sizes the mapping from **`BEN_CAP_END`** at startup rather than from
 whatever it was built against - three segments at the moment - so a reflagged
-blob needs no phyllis rebuild.
-
-**Everything else it needs already exists.** `BEN_TICK` and `BEN_CFG_NOIRQ`
-for the vector, `BEN_CAP_END` for the size, and george's own handler is already
-the shape phyllis's has to be. The only build change is `GEORGEENG` in the
-Makefile, `002000` to `012000`.
+blob needs no phyllis rebuild. It maps the maximum to bootstrap, asks `CAPS`,
+then narrows, because it cannot ask how big the engine is without the engine
+being there. A two segment blob leaves `$6000` to the caller.
 
 **A BASIC 65 program at `$2001` is NOT a collision**, which is M3wP's
 correction to a worry I raised. The trampoline being resident is what dissolves
-it: george at `$2001` calls phyllis at `$00F000`, phyllis maps benito over
+it: george at `$2001` calls phyllis at `$FC00`, phyllis maps benito over
 `$2000-$7FFF`, and the CPU does not care that the floor changed because it is
-executing at `$F000`. `JSR $2000`, unmap, `RTS` back into george, which is
+executing up at `$FC00`. `JSR $2000`, unmap, `RTS` back into george, which is
 back in place by then. The stack is at `$0100`, below the window.
 
-**The constraint that IS real:** anything benito must READ has to live outside
-the mapped window. The `BEN_CONFIG` struct at `INIT`, a filename buffer, a
-caller's event data - if any of those sit in `$2000-$7FFF` they are invisible
-for the duration of the call. Either they live outside it, or phyllis copies
-them to a resident scratch first. That is a phyllis rule, not a benito one.
+That is still the route to a BASIC 65 build, and nothing in the shim stands in
+its way.
 
 **The far-call is a separate thing.** A `JSRFAR`-alike is useful to a game
 developer whether or not they use benito, which is the sign it wants to be its
