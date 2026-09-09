@@ -934,6 +934,49 @@ own program.
 **It is B, and it cannot be written before C.** What an implementer is allowed
 to configure *is* the build flags, so writing it first means writing it twice.
 
+### `DEF_EFF_WAVTBL` needs a warning, not an entry - heard 2026-09-09
+
+The name says "wave table" and an embedder reads that as "remove waveform
+MOVEMENT for 213 bytes". It does not. **It removes the waveform entirely.**
+
+`BEN_VPCH_CORE` has no waveform field - `atk`, `dcy`, `sus`, `rel`, `hrt`,
+`hrp` and nothing else - so the ONLY source of a waveform byte is the wave
+table. With the walker gone every SID voice takes `@skipwav` and plays
+`VAL_BEN_DEFWAVFM + 1`, which is `$21`: a bare sawtooth with the gate on.
+
+**Sync, ring modulation, pulse, triangle and noise are all bits of that same
+byte, so all five go with it.** That is the part nobody would predict from the
+flag's name.
+
+`demo1` shows it twice over in one part. Its lead is a hard sync pair - channel
+1 carries the melody as a *silent modulator*, channel 0 is the audible carrier
+tuned a nineteenth above, and the timbre comes from the carrier's oscillator
+being restarted. Drop the wave table and the carrier loses sync and plays a raw
+sawtooth **a nineteenth above the tune**, while the modulator that was meant to
+be silent becomes audible. M3wP's word for it was "terrible", and it is
+correct.
+
+So `FORIMPLEMENTERS.md` states it as a warning: this flag is for a build that
+uses no SID timbres at all, not for one that wants static ones. **There is no
+way to ask for a static non-sawtooth waveform today** - if that is ever wanted
+it is a `wav` byte in `BEN_VPCH_CORE`, not a flag.
+
+### Both listening tests passed - 2026-09-09
+
+The effect flags went in on size evidence and a green matrix, neither of which
+can tell a removed branch that EXITS from one that falls THROUGH. Both ran on
+hardware, driven through the key buffer with nobody at the keyboard:
+
+- **All thirteen off, all three devices in.** Dead flat, as intended - no
+  wobble, no glide, no fade, and nothing moving inside a note. Timing and
+  arrangement unchanged. The build also printed **no `CLOCK` lines at all**:
+  `MODCLK` and `PULSECLK` both resolve to zero, so neither engine tick has
+  anything left to do, which is exactly the signal george needs.
+- **`DEF_EFF_DACENV=0` alone.** Drums "simpler, less character, no performance
+  issues" - they cut cleanly rather than fading, with no click at the end of a
+  hit and nothing disturbed on the SID side. The click is what would have meant
+  the release path came out without the gate closing behind it.
+
 ### What it has to carry, and why each is a gap now
 
 - **A memory map, for both programs.** [DELIA.md](DELIA.md) has the only one in
