@@ -293,10 +293,44 @@ _benLibInit:
 ;	And now the base page, before anything below reads or writes
 ;	one.  Page 1 is the CPU stack and would put the engine's
 ;	pointers through the return addresses.
+;	EVERY CHECK HAPPENS HERE, before the base page is switched and
+;	before anything is pushed.  A refusal that jumps out of a
+;	PHZ/PLZ region leaves the stack unbalanced and the RTS returns
+;	to garbage - which is not a refusal, it is a crash wearing one's
+;	clothes, and it tells the caller nothing at all.
 		LDA	valBlbZPPage
 		CMP	#$01
 		LBEQ	@fail0
 
+	.if	DEF_DEV_DAC
+;	The ring base, if one was given.  Zero means leave them where
+;	the build put them.
+		LDA	valBlbRingBase
+		ORA	valBlbRingBase + 1
+		ORA	valBlbRingBase + 2
+		ORA	valBlbRingBase + 3
+		BEQ	@rchk0
+
+;	$D714 takes a PAGE count, so a base with a low byte is not one
+;	the hardware can express.
+		LDA	valBlbRingBase
+		LBNE	@fail0
+
+;	And all four have to sit in ONE 64K bank: a channel's start and
+;	end share a 16 bit end register at $D727, so a fourth ring over
+;	the boundary would wrap to the bottom of the bank and play
+;	whatever lives there.
+		CLC
+		LDA	valBlbRingBase
+		ADC	#<((VAL_SND_NUMCHAN * VAL_SND_RING) - 1)
+		LDA	valBlbRingBase + 1
+		ADC	#>((VAL_SND_NUMCHAN * VAL_SND_RING) - 1)
+		LBCS	@fail0
+
+@rchk0:
+	.endif
+
+		LDA	valBlbZPPage
 		TAB
 
 ;	The mixer first - without it the machine is silent whatever
@@ -359,6 +393,65 @@ _benLibInit:
 		JSR	benitoInit
 
 	.if	DEF_DEV_DAC
+;	Where the rings go, if the caller had an opinion.  BEFORE
+;	sandyInit, which arms the hardware from this table.
+;
+;	Zero is "leave them where they were built" - what a caller with
+;	nothing to say gets, and what george passes.
+		LDA	valBlbRingBase
+		ORA	valBlbRingBase + 1
+		ORA	valBlbRingBase + 2
+		ORA	valBlbRingBase + 3
+		BEQ	@rngd0
+
+		LDA	valBlbRingBase
+		STA	valBlbTmp32
+		LDA	valBlbRingBase + 1
+		STA	valBlbTmp32 + 1
+		LDA	valBlbRingBase + 2
+		STA	valBlbTmp32 + 2
+		LDA	valBlbRingBase + 3
+		STA	valBlbTmp32 + 3
+
+		LDX	#$00
+		LDY	#$00
+
+@rng0:
+;	A running total rather than a multiply - each ring is one
+;	stride past the last.
+		LDA	valBlbTmp32
+		STA	valSndRingAdr0, X
+		LDA	valBlbTmp32 + 1
+		STA	valSndRingAdr0 + 1, X
+		LDA	valBlbTmp32 + 2
+		STA	valSndRingAdr0 + 2, X
+		LDA	valBlbTmp32 + 3
+		STA	valSndRingAdr0 + 3, X
+
+		CLC
+		LDA	valBlbTmp32
+		ADC	#<VAL_SND_RING
+		STA	valBlbTmp32
+		LDA	valBlbTmp32 + 1
+		ADC	#>VAL_SND_RING
+		STA	valBlbTmp32 + 1
+		LDA	valBlbTmp32 + 2
+		ADC	#$00
+		STA	valBlbTmp32 + 2
+		LDA	valBlbTmp32 + 3
+		ADC	#$00
+		STA	valBlbTmp32 + 3
+
+		INX
+		INX
+		INX
+		INX
+
+		INY
+		CPY	#VAL_SND_NUMCHAN
+		BNE	@rng0
+
+@rngd0:
 		JSR	sandyInit
 	.endif
 
@@ -439,6 +532,10 @@ _benLibCfgByte:
 
 valBlbTmp:
 	.byte		$00
+
+;	The running ring address while INIT places them.
+valBlbTmp32:
+	.dword		$00000000
 
 
 ;-----------------------------------------------------------

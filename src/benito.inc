@@ -159,6 +159,25 @@ BEN_CODE			=	BEN_BASE + $30
 		stagebase	.dword	; patch staging, in attic
 	.endstruct
 
+;	WHICH FIELDS DO ANYTHING TODAY, because a struct that promises
+;	more than it delivers is worse than a short one:
+;
+;	  zppage    HONOURED.  $01 and $D0-$DF are refused.
+;	  ringbase  HONOURED.  Zero leaves the rings where the build
+;	            put them.  Must be PAGE ALIGNED - $D714 takes a
+;	            page count - and all four rings must land in ONE
+;	            64K bank, because a channel's start and end share
+;	            a 16 bit end register.  Either is refused.
+;	  stagebase STORED, NOT YET USED.  Its consumers are the bank
+;	            loaders, and LOADBANK and LOADFILE both answer
+;	            carry set in this blob.
+;	  bufpage   STORED, NOT YET USED.  The disk loader's, and it
+;	  fnmpage   is not in this blob either.
+;
+;	The three stored ones are read from the struct and kept, so a
+;	build that gains the loaders gains them without an embedder
+;	changing anything.
+
 ;	THE ENGINE OWNS ITS BASE PAGE OUTRIGHT.  It uses 34 bytes of
 ;	the 256 and you should not use any of them, because there is
 ;	no way for either side to check.  Two pages can never be

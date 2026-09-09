@@ -46,6 +46,19 @@ VAL_GEO_ZPPAGE		=	$02
 ;	Frames between one note and the next, at about 50Hz.
 VAL_GEO_TEMPO		=	20
 
+;	Where the sample rings go.  ZERO leaves them where the engine
+;	was built to put them, which is what a program with no opinion
+;	passes - and george has none, since its demo is a SID voice.
+;
+;	Overridable so the placement can be exercised:
+;	    ca65 -D VAL_GEO_RINGBASE='$00012000'
+;
+;	Must be page aligned, and all four rings must land in one 64K
+;	bank.  INIT refuses either and george shows a red border.
+	.ifndef	VAL_GEO_RINGBASE
+VAL_GEO_RINGBASE	=	$00000000
+	.endif
+
 
 ;===========================================================
 ;BASIC interface
@@ -95,7 +108,7 @@ recGeoConfig:
 	.byte		VAL_GEO_ZPPAGE
 	.byte		$00			; bufpage - no file loading here
 	.byte		$00			; fnmpage - likewise
-	.dword		$00000000		; ringbase
+	.dword		VAL_GEO_RINGBASE	; ringbase
 	.dword		$00000000		; stagebase
 
 
