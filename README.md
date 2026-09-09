@@ -18,7 +18,7 @@ Two programs, one engine:
 
 An instrument built for one plays on the other.
 
-Start with **[the brochure](_press/Rene%20and%20Delia.pdf)** if you want to
+Start with **[the brochure](doc/Rene%20and%20Delia.pdf)** if you want to
 know what it does, and **[doc/FORTESTERS.md](doc/FORTESTERS.md)** if you want
 to run it.
 
@@ -117,7 +117,6 @@ because the upstream files do not.
     doc/            the documents below, and the brochure source
     tools/          Python tools, and InsDesigner in Free Pascal
     test/           instruments, banks and MIDI built by the tools
-    _press/         the brochure, rendered
 
 Modules are named after people, and the names are not arbitrary — `amy`,
 `robbie` and `herbie` are the sample, SID and FM interfaces respectively, and

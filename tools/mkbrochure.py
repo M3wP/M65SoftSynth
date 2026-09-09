@@ -3,7 +3,7 @@ Copyright (c) 2026 M3wP
 
 All rights reserved pending commercial terms.  See LICENSE.
 """
-"""Render doc/brochure.html to the press PDF in _press/.
+"""Render doc/brochure.html to the press PDF beside it in doc/.
 
 The brochure used to exist only as a published artifact, which made
 reissuing it at a version bump depend on fetching it back.  The source
@@ -39,7 +39,7 @@ import tempfile
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SRC = os.path.join(HERE, 'doc', 'brochure.html')
-OUT = os.path.join(HERE, '_press', 'Rene and Delia.pdf')
+OUT = os.path.join(HERE, 'doc', 'Rene and Delia.pdf')
 
 #   The ground the print stylesheet paints, as the render produces it.
 #   Checked at the four corners of every page: that is the bleed.

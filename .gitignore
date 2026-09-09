@@ -84,11 +84,11 @@ __pycache__/
 # would be committing a second copy of the build.
 /_distro/
 
-# The press PDF is TRACKED, unlike _distro.  It is generated - by
-# tools/mkbrochure.py from doc/brochure.html - but it is also the
-# thing people are pointed at, and a link in the README that only
-# works after somebody runs a build is not a link.  Rendering it
-# needs headless Chrome, which is a lot to ask of a reader.
+# doc/Rene and Delia.pdf is TRACKED, unlike anything in _distro.  It
+# is generated - by tools/mkbrochure.py from doc/brochure.html - but
+# it is also the thing people are pointed at, and a link in the
+# README that only works after somebody runs a build is not a link.
+# Rendering it needs headless Chrome, which is a lot to ask.
 
 # InsDesigner scratch copies.  Kept deliberately and not ours to
 # version - a git add of the tools directory swept them in twice
