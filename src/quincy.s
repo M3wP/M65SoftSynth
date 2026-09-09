@@ -105,6 +105,20 @@ VAL_QNC_OSC3SC		=	$00400000
 ;between two honest passes.
 VAL_QNC_SIDTOL		=	$04
 
+;The border while calibrating, for a build with no screen to report on.
+;
+;Two passes that must agree, then the answer: GREEN took the measurement,
+;RED fell back to the compiled constant and the tuning is then only as
+;good as whichever core that constant was written for.
+VAL_QNC_BRDP1		=	$0F		; light grey, first pass
+VAL_QNC_BRDP2		=	$0E		; light blue, second pass
+VAL_QNC_BRDOK		=	$05		; green, measured
+VAL_QNC_BRDNO		=	$02		; red, assumed
+
+;Frames per fade step, and how long the answer stays up.
+VAL_QNC_FADEHLD		=	2
+VAL_QNC_BRDHOLD		=	28
+
 ;How long a single half cycle of osc 3 may take before the readback
 ;is declared dead, in units of 65536 polls.  A real half cycle is
 ;about 32ms; fifteen of these is a good deal longer and still a
@@ -239,13 +253,30 @@ quincyAutoCal:
 		STA	valBenCalOK
 
 ;	Two seconds of nothing at boot is indistinguishable from a hang,
-;	so say what is going on before it starts
+;	so say what is going on before it starts.  A build with no
+;	screen has nowhere to say it and simply waits.
+	.if	DEF_SYN_SHOW
 		LDA	#<strQncCalW
 		STA	ptrTemp0
 		LDA	#>strQncCalW
 		STA	ptrTemp0 + 1
 
 		JSR	_quincyCalMsg
+	.else
+;	No screen to say it on, so say it on the BORDER.  $D020 is a
+;	fixed register - one of it, at one address, on every machine -
+;	where a screen is a pointer that could be anywhere or nowhere.
+;	That is the whole difference, and it is why the engine may use
+;	one and never the other.
+		LDA	$D020
+		STA	valQncBordSv
+
+		LDX	#$00
+		JSR	_quincyBordUp
+
+		LDA	#VAL_QNC_BRDP1
+		STA	$D020
+	.endif
 
 		LDA	#<(VAL_QNC_RATEB)
 		STA	valQncRate
@@ -263,6 +294,11 @@ quincyAutoCal:
 		LBEQ	@done
 
 		__REN_MOV_MEM32_MEM32	valQncFcD2, valQncFciaD
+
+	.if	.not DEF_SYN_SHOW
+		LDA	#VAL_QNC_BRDP2
+		STA	$D020
+	.endif
 
 		JSR	_quincyMeasDMA
 
@@ -323,6 +359,11 @@ quincyAutoCal:
 ;	And say how it went.  MEASURED means the clock came off this
 ;	machine; ASSUMED means the compiled fallback is running and the
 ;	tuning is only as good as whichever core it was written for.
+;
+;	Reporting only, and the one place quincyAutoCal reaches outside
+;	quincy - so a build with no screen keeps the measurement and
+;	loses the message.  valBenCalOK still says which happened.
+	.if	DEF_SYN_SHOW
 		LDA	valBenCalOK
 		BEQ	@assumed
 
@@ -350,6 +391,33 @@ quincyAutoCal:
 		STA	numConvHeapPtr + 1
 
 		JSR	numConvPRT32
+	.else
+		LDA	valBenCalOK
+		BEQ	@bass0
+
+		LDA	#VAL_QNC_BRDOK
+
+		BRA	@bshow0
+
+@bass0:
+		LDA	#VAL_QNC_BRDNO
+
+@bshow0:
+		STA	$D020
+
+		LDX	#VAL_QNC_BRDHOLD
+@bhold0:
+		PHX
+		JSR	_quincyWaitFrame
+		PLX
+		DEX
+		BNE	@bhold0
+
+		JSR	_quincyBordDn
+
+		LDA	valQncBordSv
+		STA	$D020
+	.endif
 
 		CLI
 
@@ -359,6 +427,7 @@ quincyAutoCal:
 ;-----------------------------------------------------------
 _quincyCalMsg:
 ;-----------------------------------------------------------
+	.if	DEF_SYN_SHOW
 ;	The pascal string at ptrTemp0 along the bottom line.
 
 		LDA	#<(ADDR_SCREEN + (80 * 24))
@@ -367,8 +436,14 @@ _quincyCalMsg:
 		STA	ptrScreen + 1
 
 		JMP	displayPString
+	.endif
 
 
+;-----------------------------------------------------------
+;	The interactive calibration report.  Needs basil to print and
+;	felicity's reneSetTimer to put the clock back, so it is a
+;	program's and not the engine's.
+	.if	DEF_SYN_SHOW
 ;-----------------------------------------------------------
 quincyCalibrate:
 ;-----------------------------------------------------------
@@ -488,6 +563,7 @@ quincyCalibrate:
 		CLI
 
 		RTS
+	.endif
 
 
 	.if	DEF_SYN_DMABENCH
@@ -792,6 +868,7 @@ _quincyDMATime:
 ;-----------------------------------------------------------
 _quincyBanner:
 ;-----------------------------------------------------------
+	.if	DEF_SYN_SHOW
 		LDA	#<(ADDR_SCREEN)
 		STA	ptrScreen
 		LDA	#>(ADDR_SCREEN)
@@ -805,6 +882,10 @@ _quincyBanner:
 		JSR	displayPString
 
 		RTS
+
+
+;-----------------------------------------------------------
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -880,6 +961,76 @@ _quincyElapsed:
 		STA	valQncTick + 3
 
 		RTS
+
+
+;-----------------------------------------------------------
+	.if	.not DEF_SYN_SHOW
+;-----------------------------------------------------------
+tabQncFade:
+;-----------------------------------------------------------
+;	The C64 grey ladder.  The palette has no intensity axis, so
+;	these five are the only ones that step evenly by luminance -
+;	which is why every demo faded through exactly these.
+	.byte	$00, $0B, $0C, $0F, $01
+VAL_QNC_FADEN		=	5
+
+
+;-----------------------------------------------------------
+_quincyBordUp:
+;-----------------------------------------------------------
+;	Up the ladder, a couple of frames a rung.
+
+		LDX	#$00
+
+@up0:
+		LDA	tabQncFade, X
+		STA	$D020
+
+		LDY	#VAL_QNC_FADEHLD
+@up1:
+		PHX
+		PHY
+		JSR	_quincyWaitFrame
+		PLY
+		PLX
+		DEY
+		BNE	@up1
+
+		INX
+		CPX	#VAL_QNC_FADEN
+		BNE	@up0
+
+		RTS
+
+
+;-----------------------------------------------------------
+_quincyBordDn:
+;-----------------------------------------------------------
+;	And back down it.
+
+		LDX	#VAL_QNC_FADEN
+
+@dn0:
+		DEX
+
+		LDA	tabQncFade, X
+		STA	$D020
+
+		LDY	#VAL_QNC_FADEHLD
+@dn1:
+		PHX
+		PHY
+		JSR	_quincyWaitFrame
+		PLY
+		PLX
+		DEY
+		BNE	@dn1
+
+		CPX	#$00
+		BNE	@dn0
+
+		RTS
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -1762,6 +1913,7 @@ _quincyMeasOPL:
 ;-----------------------------------------------------------
 _quincyRow:
 ;-----------------------------------------------------------
+	.if	DEF_SYN_SHOW
 ;	Label at ptrTemp0 on row .X, its value from valQncTmp32 at
 ;	column 24.
 
@@ -2133,6 +2285,14 @@ strQncOplN:
 	.defPStr	"  OPL TIMER PERIODS"
 	.endif
 
+
+	.endif
+
+	.if	.not DEF_SYN_SHOW
+;	The border as it was found, for the two seconds this borrows it.
+valQncBordSv:
+	.byte		$00
+	.endif
 
 valQncNow:
 	.dword		$00000000

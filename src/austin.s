@@ -491,6 +491,29 @@ DEF_SYN_EVTEST		=	0
 DEF_SYN_SHOW		=	1
 	.endif
 
+;How the engine learns the SID and CIA clock rates.
+;
+;THIS IS TUNING, NOT A DETAIL.  benitoInit's first act is
+;_benitoCalcSIDFreq, which builds the whole SID frequency table from
+;valBenSIDCS - so a PAL constant on an NTSC machine puts every note on
+;the wrong pitch, and the two standards are 3.9% apart.
+;
+;	0	ASSUME.  Whatever benito.s declares, which is PAL.
+;		For a build that knows its machine and wants the
+;		twenty bytes back.
+;	1	PROBE.  $D06F bit 7, set for NTSC, picks the pair.
+;		Exact for either standard as shipped.
+;	2	MEASURE.  quincyAutoCal times it against the raster.
+;		The only one that survives a core whose dividers are
+;		not the stock ones, and the only one needing quincy.
+;
+;Rene and Delia call quincyAutoCal at startup, so 2 is what they are and
+;what this defaults to.  benitolib.s defaults to 1 and refuses 2, since
+;quincy is not in the blob.
+	.ifndef	DEF_SYN_CLOCK
+DEF_SYN_CLOCK		=	2
+	.endif
+
 
 ;-----------------------------------------------------------
 ;What this build contains

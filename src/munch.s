@@ -298,6 +298,12 @@ initM65IOFast:
 ;-----------------------------------------------------------
 initState:
 ;-----------------------------------------------------------
+;	The VIC and the screen, which belong to whatever program is
+;	around the engine and not to the engine.  initState sets $D060
+;	to $D063 - where screen RAM lives - and initScreen writes to it.
+;	A blob has no business with either: an embedder's screen could
+;	be anywhere, or absent.
+	.if	DEF_SYN_SHOW
 ;	Prevent VIC-II compatibility changes
 		LDA	#$80
 		TRB	$D05D
@@ -413,5 +419,4 @@ initScreen:
 
 
 		RTS
-
-
+	.endif

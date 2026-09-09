@@ -67,7 +67,29 @@ DEF_SYN_TIMES		=	0
 DEF_SYN_DMABENCH	=	0
 	.endif
 
+;	The clock, and this one an embedder may well want to change.
+;	PROBE by default: a game engine writer should not have to know
+;	which standard the machine is running, and the note table is
+;	built from the answer.
+;
+;	MEASURE is refused rather than silently downgraded - quincy is
+;	not in the blob, and a build that thinks it calibrated and did
+;	not is worse than one that would not build.
+	.ifndef	DEF_SYN_CLOCK
+DEF_SYN_CLOCK		=	1
+	.endif
+
+	.if	DEF_SYN_CLOCK > 2
+	.error	"DEF_SYN_CLOCK must be 0 assume, 1 probe or 2 measure"
+	.endif
+
 	.include	"austin.s"
+
+;	The published contract - the jump table addresses, BEN_CONFIG
+;	and the capability bits.  Included rather than restated: two
+;	copies of a struct in two files is a drift waiting to happen,
+;	and the copy that drifts silently is the one an embedder reads.
+	.include	"benito.inc"
 
 
 ;===========================================================
@@ -80,7 +102,7 @@ DEF_SYN_DMABENCH	=	0
 ;	instead of running into whatever follows.
 
 	.code
-	.org		$2000
+	.org		BEN_BASE
 
 benitoTable:
 	JMP	_benLibInit			; $2000	 0  INIT
@@ -100,7 +122,7 @@ benitoTable:
 	JMP	_benLibNotImpl			; $202A	14  reserved
 	JMP	_benLibNotImpl			; $202D	15  reserved
 
-	.assert	* = $2030, error, "The jump table is not sixteen slots"
+	.assert	* = BEN_BASE + $30, error, "The jump table is not sixteen slots"
 
 
 ;===========================================================
@@ -113,15 +135,6 @@ benitoTable:
 ;	SIZE FIRST.  Nothing past the byte count is read, so a game
 ;	built against a five field struct keeps working against a
 ;	seven field one.
-
-	.struct	BEN_CONFIG
-		size		.byte	; sizeof, this byte included
-		zppage		.byte	; base page for the engine, NOT $01
-		bufpage		.byte	; sector buffer, 512 bytes, page aligned
-		fnmpage		.byte	; filename buffer, one page
-		ringbase	.dword	; sample rings, 28 bit
-		stagebase	.dword	; patch staging, in attic
-	.endstruct
 
 VAL_BLB_CFGMIN		=	2	; size and zppage are the minimum
 
@@ -158,8 +171,28 @@ flgBlbUp:
 ;	derive one from, so this is the default until SETTEMPO exists.
 VAL_BLB_PULSDIV		=	2
 
-;	CIA ticks per modulation step, from the PAL fallback clock.
-VAL_BLB_TIMER		=	VAL_BEN_CIAPALCS / VAL_SYN_MODHZ
+;	CIA ticks per modulation step, one per standard.  Worked out
+;	here rather than divided at run time: both are exact, and a
+;	32 bit divide to arrive at a number the assembler already knows
+;	is work for nothing.
+VAL_BLB_TIMERP		=	VAL_BEN_CIAPALCS / VAL_SYN_MODHZ
+VAL_BLB_TIMERN		=	VAL_BEN_CIANTSCS / VAL_SYN_MODHZ
+
+;	Which standard the probe found.  Also what picks the timer
+;	period below, so the two can never disagree.
+flgBlbNTSC:
+	.byte		$00
+
+	.if	DEF_SYN_CLOCK >= 1
+valBlbPALS:
+	.dword		VAL_BEN_SIDPALCS
+valBlbPALC:
+	.dword		VAL_BEN_CIAPALCS
+valBlbNTSCS:
+	.dword		VAL_BEN_SIDNTSCS
+valBlbNTSCC:
+	.dword		VAL_BEN_CIANTSCS
+	.endif
 
 cntBlbPulse:
 	.byte		VAL_BLB_PULSDIV
@@ -271,6 +304,57 @@ _benLibInit:
 		PHZ
 
 		JSR	initAudio
+
+	.if	DEF_SYN_CLOCK >= 1
+;	THE CLOCK BEFORE THE ENGINE, and the order is the whole point:
+;	benitoInit's first act is _benitoCalcSIDFreq, which builds the
+;	note table from valBenSIDCS.  Probing afterwards would leave
+;	every note tuned to the wrong standard.
+;
+;	$D06F bit 7 set is NTSC.  Both arms write, rather than the PAL
+;	arm relying on the declared values, so a second INIT after a
+;	first cannot inherit the wrong pair.
+		LDA	$D06F
+		AND	#$80
+		BEQ	@pal0
+
+		__REN_MOV_MEM32_MEM32	valBenSIDCS, valBlbNTSCS
+		__REN_MOV_MEM32_MEM32	valBenCIACS, valBlbNTSCC
+
+		LDA	#$FF
+		STA	flgBlbNTSC
+
+		BRA	@clk0
+
+@pal0:
+		__REN_MOV_MEM32_MEM32	valBenSIDCS, valBlbPALS
+		__REN_MOV_MEM32_MEM32	valBenCIACS, valBlbPALC
+
+		LDA	#$00
+		STA	flgBlbNTSC
+
+@clk0:
+	.endif
+
+	.if	DEF_SYN_CLOCK = 2
+;	And then MEASURE, which overwrites both clocks with what this
+;	machine actually runs at.  The probe above still ran, because
+;	the timer period below is one of two constants and picking
+;	between them wants the standard - so the TUNING is measured and
+;	the modulation period is picked.  A tenth of a percent on a
+;	250Hz clock is inaudible; 3.9% on the note table is two thirds
+;	of a semitone.
+;
+;	Two seconds, which is why this is a choice and not the default.
+;
+;	It ends with CLI - right for a program calling it at startup,
+;	wrong here, where everything below is still being set up.
+		PHZ
+		JSR	quincyAutoCal
+		PLZ
+
+		SEI
+	.endif
 
 		JSR	benitoInit
 
@@ -518,22 +602,42 @@ _benLibSetTimer:
 ;	high word.  Both halves have to be written or the period is
 ;	half whatever was there before.
 ;
-;	The count is an ASSEMBLY TIME CONSTANT and Rene's is measured.
-;	quincyAutoCal is what measures it and quincy is not in the
-;	blob, so this is the PAL fallback - the same value benito.s
-;	declares valBenCIACS as, so it matches an uncalibrated Rene
-;	exactly and runs about 4% out on the other core.  See the note
-;	in PLAN.md.
+;	Both counts are worked out at assembly time and the standard
+;	picks between them, so the timer and the note table can never
+;	disagree about which machine this is.
+;
+;	What this still does NOT do is MEASURE.  A core whose dividers
+;	are not the stock ones is out by however much they differ, and
+;	only quincyAutoCal catches that - DEF_SYN_CLOCK=2, which needs
+;	quincy linked in.
 
-		LDA	#<VAL_BLB_TIMER
+		LDA	flgBlbNTSC
+		BEQ	@pal1
+
+		LDA	#<VAL_BLB_TIMERN
 		STA	$DC04
-		LDA	#>VAL_BLB_TIMER
+		LDA	#>VAL_BLB_TIMERN
 		STA	$DC05
 
-		LDA	#<(VAL_BLB_TIMER >> 16)
+		LDA	#<(VAL_BLB_TIMERN >> 16)
 		STA	$DC06
-		LDA	#>(VAL_BLB_TIMER >> 16)
+		LDA	#>(VAL_BLB_TIMERN >> 16)
 		STA	$DC07
+
+		BRA	@tmr1
+
+@pal1:
+		LDA	#<VAL_BLB_TIMERP
+		STA	$DC04
+		LDA	#>VAL_BLB_TIMERP
+		STA	$DC05
+
+		LDA	#<(VAL_BLB_TIMERP >> 16)
+		STA	$DC06
+		LDA	#>(VAL_BLB_TIMERP >> 16)
+		STA	$DC07
+
+@tmr1:
 
 ;	Timer B counts Timer A underflows, force load, start
 		LDA	#%01010011
@@ -647,5 +751,12 @@ _benLibIRQ:
 ;	and setCoefficient is the only thing herbie reaches out of the
 ;	engine for.
 	.include	"munch.s"
+
+;	The calibration.  Seventeen measurement routines with no
+;	dependency outside themselves; everything in quincy that needs
+;	a screen is behind DEF_SYN_SHOW, which is off here.
+	.if	DEF_SYN_CLOCK = 2
+	.include	"quincy.s"
+	.endif
 
 	.assert	* < $C000, error, "The engine blob has run past $C000"

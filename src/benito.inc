@@ -26,16 +26,27 @@
 ;whatever follows it.  That is why the table is JMPs and not a list of
 ;addresses: the targets move on every build and the table does not.
 
+;	OVERRIDABLE.  ca65 -D BEN_BASE='$4000' moves the engine, and the
+;	linker has to be told the same with ld65 -D __ENGINE__='$4000'.
+;
+;	$2000 suits C64 mode.  It does NOT suit BASIC 65, whose program
+;	text starts at $2001 - put the engine somewhere else there.
+	.ifndef	BEN_BASE
 BEN_BASE			=	$2000
+	.endif
 
 ;	The machine's own vectors, here because BEN_INIT's contract is
 ;	meaningless without them: install YOUR handler at VEC_CPU_IRQ
 ;	before calling INIT and the engine saves it and chains to it.
 ;	They are RAM only once BASIC and the KERNAL are banked out,
 ;	which is the embedder's job - see george.s.
+;	Guarded, because austin.s declares the same three - benitolib.s
+;	includes both, and an embedder includes only this.
+	.ifndef	VEC_CPU_IRQ
 VEC_CPU_NMI			=	$FFFA
 VEC_CPU_RESET		=	$FFFC
 VEC_CPU_IRQ			=	$FFFE
+	.endif
 
 BEN_INIT			=	BEN_BASE + $00
 BEN_SHUTDOWN		=	BEN_BASE + $03
@@ -157,6 +168,42 @@ BEN_CODE			=	BEN_BASE + $30
 ;		$D0-$DF	the I/O window.  The engine needs I/O banked
 ;			in to reach the SIDs, the audio DMA and the OPL.
 ;
+;-----------------------------------------------------------
+;The clock, which is TUNING and not a detail
+;-----------------------------------------------------------
+;
+;	The engine builds its whole SID note table from the machine's
+;	clock - _benitoCalcSIDFreq is the first thing INIT does - so
+;	getting it wrong puts every note on the wrong pitch.  PAL and
+;	NTSC are 3.9% apart, which is two thirds of a semitone.
+;
+;	DEF_SYN_CLOCK, when you build the blob:
+;
+;	  0  ASSUME.  The compiled fallback, which is PAL.  For a
+;	     build that knows its machine.
+;	  1  PROBE.  $D06F bit 7 picks the pair.  Exact for either
+;	     standard as shipped, costs nothing, and is the default.
+;	  2  MEASURE.  Times the clock against the raster at INIT.
+;	     The only one that survives a core whose dividers are not
+;	     the stock ones.  About 1,900 bytes and TWO SECONDS at
+;	     INIT, which is why it is not the default.
+;
+;	In mode 2 the border changes colour for those two seconds and
+;	goes back afterwards.  Two seconds of silence at startup is
+;	indistinguishable from a hang, and the border is the only thing
+;	the engine can say it on - see below.
+;
+;	THE ENGINE NEVER TOUCHES A SCREEN.  Not in any build.  Your
+;	screen could be anywhere or absent, and a pointer to it is not
+;	something the engine can be told.  The BORDER is different -
+;	$D020 is one fixed register on every machine - so that is what
+;	it uses, and only when it has something to report.
+;
+;	Build with DEF_SYN_RASTDBG=1 and the engine paints the border
+;	while it works: one colour per device, so you can see where
+;	the tick's time actually goes.
+
+
 ;	Every jump table entry saves your base page, switches to the
 ;	engine's, and puts yours back - so you never have to think
 ;	about it, including in the interrupt, which is the one entry
