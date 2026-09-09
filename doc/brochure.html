@@ -515,7 +515,7 @@ footer .mono { color: var(--ink-2); }
 <header>
   <div class="eyebrow">
     <span class="legend">MEGA65 &middot; Software Synthesizer</span>
-    <span class="ver">V0.01.98B</span>
+    <span class="ver">V0.02.64B</span>
   </div>
 
   <h1>René<br>and Delia</h1>
@@ -820,6 +820,202 @@ footer .mono { color: var(--ink-2); }
 
 <section>
   <div class="sechead">
+    <span class="legend">Under the hood</span>
+    <h2>Benito, and how to put it in your own game</h2>
+    <p>One engine sits behind both programs, and it comes out. <span
+      class="mono">benito.bin</span> is that engine with no program around it
+      &mdash; a jump table at its first byte, sixteen slots, three bytes each.
+      You include one file for the addresses and you never link against a
+      symbol table. Swap the engine underneath and nothing in your code
+      changes.</p>
+  </div>
+
+  <div class="detail">
+    <div class="card sys">
+      <h3>It lives in a bank</h3>
+      <ul>
+        <li>The engine is built for <span class="mono">$2000</span> and
+          <strong>loaded wherever you have room</strong>. A shim maps it over
+          that window for the length of a call and takes it away again, so the
+          address space it occupies is yours the rest of the time.</li>
+        <li>The shim is <strong>956 bytes</strong>, resident at the top of bank
+          zero &mdash; the least useful kilobyte on the machine.</li>
+        <li>It owns the interrupt and <strong>chains to yours</strong>, so a
+          raster of your own keeps running underneath.</li>
+        <li>Interrupts stay live <em>during</em> an engine call. Only the
+          outermost call maps, and only the counting needs them held off
+          &mdash; a handful of cycles, not the length of the call.</li>
+        <li>It sizes the mapping from what the engine reports, so a smaller
+          build gives you back the blocks it does not need.</li>
+      </ul>
+    </div>
+
+    <div class="card sys">
+      <h3>It is only what you use</h3>
+      <ul>
+        <li><strong>Three device flags</strong> and <strong>thirteen effect
+          flags</strong>. Drop the sample engine and the streaming code goes
+          with it; drop vibrato and the low-frequency oscillator goes with
+          that.</li>
+        <li>A flag that cannot work <strong>fails the build</strong> rather
+          than quietly doing nothing. Ask for the filter without the SID and
+          you get told, by name.</li>
+        <li>Every combination that matters is built and compared on each
+          change, and the all-flags-on build is checked to be
+          <strong>byte-identical</strong> &mdash; which is what catches a guard
+          that removes something it should not.</li>
+        <li>The engine <strong>reports what it contains</strong> at run time.
+          Ask it, and it hands back the devices, the effects and how much of
+          the machine it occupies.</li>
+      </ul>
+    </div>
+
+    <div class="card sys">
+      <h3>What a note costs you</h3>
+      <ul>
+        <li>A note on for a channel with no instrument takes the engine's
+          default, so <strong>one call makes a sound</strong> &mdash; which is
+          the whole of the sound-effect case.</li>
+        <li>Everything is <strong>initialised data inside the image</strong>.
+          There is no uninitialised segment and nothing to clear, so loading
+          the engine again is a complete reset.</li>
+        <li>The clock is <strong>measured, not assumed</strong>. PAL and NTSC
+          differ by two-thirds of a semitone, and the note tables are built
+          from whatever the machine actually runs at.</li>
+        <li>Samples stream from attic RAM, so what you can play is not limited
+          by what the audio hardware can address.</li>
+      </ul>
+    </div>
+  </div>
+
+</section>
+
+<section>
+  <div class="sechead">
+    <span class="legend">Under the hood &middot; continued</span>
+    <h2>What it costs</h2>
+    <p>Measured off a build, not estimated. The engine is the same one both
+      programs use &mdash; these are not a cut-down version of it.</p>
+  </div>
+
+  <div class="scroller">
+    <table>
+      <thead>
+        <tr>
+          <th>Bytes</th>
+          <th>Build</th>
+          <th>What you get</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="grp"><td colspan="3">Everything on</td></tr>
+        <tr>
+          <td class="cc">20,862</td>
+          <td class="what">All three devices</td>
+          <td>Twelve SID voices, four sample channels, nine FM voices, and
+            every effect</td>
+        </tr>
+        <tr class="grp"><td colspan="3">By device</td></tr>
+        <tr>
+          <td class="cc">17,277</td><td class="what">No FM</td>
+          <td>SID and samples</td>
+        </tr>
+        <tr>
+          <td class="cc">14,522</td><td class="what">No samples</td>
+          <td>SID and FM &mdash; the streaming engine goes too</td>
+        </tr>
+        <tr>
+          <td class="cc">11,295</td><td class="what">Samples only</td>
+          <td>Four channels, panned and looped</td>
+        </tr>
+        <tr>
+          <td class="cc">10,935</td><td class="what">SID only</td>
+          <td>Twelve voices, filters, wave and pulse tables</td>
+        </tr>
+        <tr class="grp"><td colspan="3">Notes on and off, and nothing else</td></tr>
+        <tr>
+          <td class="cc">15,633</td><td class="what">All devices, no effects</td>
+          <td>Every voice, no bend, glide, vibrato or tables</td>
+        </tr>
+        <tr>
+          <td class="cc">7,426</td><td class="what">SID only, no effects</td>
+          <td>Twelve voices</td>
+        </tr>
+        <tr>
+          <td class="cc">6,499</td><td class="what">FM only, no effects</td>
+          <td>Nine voices and the drum kit</td>
+        </tr>
+        <tr class="grp"><td colspan="3">Around it</td></tr>
+        <tr>
+          <td class="cc">956</td><td class="what">The shim</td>
+          <td>Maps the engine in and out, owns the interrupt</td>
+        </tr>
+        <tr>
+          <td class="cc">1,502</td><td class="what">The loader</td>
+          <td>Places the engine, and anything else, anywhere in memory</td>
+        </tr>
+        <tr>
+          <td class="cc">2,101</td><td class="what">The worked example</td>
+          <td>A whole program that loads the engine and plays &mdash; with no
+            engine in it at all</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+</section>
+
+<section>
+  <div class="sechead">
+    <span class="legend">Under the hood &middot; continued</span>
+    <h2>Choosing what to leave out</h2>
+  </div>
+
+  <div class="notes">
+    <div class="note">
+      <span class="legend">Effects &middot; what each one costs</span>
+      <p>Measured, in bytes: vibrato 1,067 &middot; portamento 741 &middot;
+        pitch bend 536 &middot; sample envelopes 474 &middot; pulse tables 439
+        &middot; filter 258 &middot; wave tables 213 &middot; expression 155
+        &middot; sustain pedal 155 &middot; pan 95 &middot; loop suppression 92
+        &middot; legato 87 &middot; envelope controllers 72. All thirteen
+        together are <strong>5,229</strong>, and they come off in any
+        combination.</p>
+    </div>
+    <div class="note">
+      <span class="legend">Effects &middot; one to keep</span>
+      <p>Wave tables are the only source of a SID waveform. Build without them
+        and every SID voice is a plain sawtooth &mdash; which takes ring
+        modulation, hard sync, pulse, triangle and noise with it. Cheap at 213
+        bytes, and rarely the right thing to drop.</p>
+    </div>
+    <div class="note">
+      <span class="legend">Panic controls</span>
+      <p>All Sound Off, All Notes Off and Reset All Controllers are in every
+        build and cannot be flagged out. A build that ignored them would hang a
+        note with no way to get it back.</p>
+    </div>
+    <div class="note">
+      <span class="legend">Next version</span>
+      <p>Three things designed and not built: a <strong>pitch column</strong> in
+        the wave table, so an instrument can walk its own melody;
+        <strong>chorus</strong>, two detuned voices with their vibrato in
+        opposition; and <strong>mixer controls</strong>, which are also the only
+        way to place a SID in the stereo field.</p>
+    </div>
+    <div class="note">
+      <span class="legend">Not a target</span>
+      <p>Running underneath BASIC 65 is not something we are aiming at. It means
+        taking the timers from the operating system, and those are not ours to
+        take. Banking the engine has made it more feasible than it was &mdash;
+        but feasible is not the same as worth the complexity, and this is not
+        where that complexity should go.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sechead">
     <span class="legend">Worth knowing</span>
     <h2>What the hardware will not do</h2>
   </div>
@@ -867,7 +1063,7 @@ footer .mono { color: var(--ink-2); }
 
 <footer>
   <span class="legend">René and Delia</span>
-  <span class="mono">V0.01.98B</span>
+  <span class="mono">V0.02.64B</span>
   <span>MEGA65 &middot; 45GS02 &middot; ca65</span>
 </footer>
 

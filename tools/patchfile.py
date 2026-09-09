@@ -50,6 +50,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KNOWN_MIXED = set()
 
 LF_FILES = {
+    'README.md',
     'doc/CLOCKS.md',
     'doc/DELIA.md',
     'doc/DEVICEMAP.md',
