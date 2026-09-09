@@ -13,8 +13,12 @@ borrowed from each other.
 | **René** | plays a MIDI file from the SD card |
 | **Delia** | listens on the network, over AppleMIDI / RTP-MIDI |
 | **Benito** | the engine behind both — and it comes out |
+| **InsDesigner** | builds the instruments, the channel map and the bank |
 
-An instrument built for one plays on the other.
+An instrument built for one plays on the other. **InsDesigner is a Lazarus /
+Free Pascal project and builds on Windows, macOS and Linux** — it is where
+patches are designed and stapled to a MIDI file, and it is the only piece
+here a musician touches directly.
 
 **[The brochure](doc/Rene%20and%20Delia.pdf)** is the tour.
 **[FORTESTERS.md](doc/FORTESTERS.md)** is how to run it.
@@ -69,7 +73,7 @@ Needs [cc65](https://cc65.github.io/) with 45GS02 support,
     make george     the worked example
     make distro     the testers' zip
     make brochure   the press PDF
-    make tool       InsDesigner, the instrument editor
+    make tool       InsDesigner (or open it in the Lazarus IDE)
 
 **`rene65.prg` and `delia65.prg` are what ship** — put them on the card and
 `RUN` them, no `GO64`. The unpacked builds exist so `etherload` and the serial
