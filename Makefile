@@ -22,6 +22,16 @@ LDBIN   = $(CC65BIN)/ld65
 # limit is the I/O page at $D000, not $C000.
 LDFLAGS = -t none -C $(SRCDIR)/m65.cfg
 
+# What turns a $0801 C64 mode image into something BASIC 65 can RUN.
+# Placement and re-entry are exomizer's; the assembled binary is the
+# same one either way.
+EXOMIZER = C:/TOOLS/exomizer/win32/exomizer.exe
+
+# sfx 0x080d is `bootstrap:`, which both programs already assert sits
+# there.  -t 65 is the C65 target.  The $$ is one dollar after make has
+# read it.
+EXOFLAGS = sfx 0x080d -n -t 65 -Di_ram_enter=$$85 -Di_ram_exit=0
+
 SRCDIR  = src
 OBJDIR  = obj
 
@@ -196,11 +206,25 @@ tool: $(TOOL)
 $(TOOL): $(TOOLSRC)
 	$(LAZBUILD) $(TOOLDIR)/InsDesigner.lpi
 
-distro: all
+# The release builds a tester actually runs.  Same binaries, packed so
+# BASIC 65 can load them without a GO64 first.
+RELEASE  = $(OBJDIR)/rene65.prg
+RELEASED = $(OBJDIR)/delia65.prg
+
+release: $(RELEASE) $(RELEASED)
+
+$(RELEASE): $(TARGET)
+	$(EXOMIZER) $(EXOFLAGS) -o $(RELEASE) $(TARGET)
+
+$(RELEASED): $(TARGETD)
+	$(EXOMIZER) $(EXOFLAGS) -o $(RELEASED) $(TARGETD)
+
+distro: all release
 	python tools/mkdistro.py
 
-# The capability brochure.  doc/brochure.html is the source; the PDF
-# in _press/ is generated and gitignored, the same way _distro is.
+# The capability brochure.  doc/brochure.html is the source and the PDF
+# lands beside it in doc/, where it is tracked - it is what people are
+# pointed at, and a link that needs a build first is not a link.
 #
 # Do NOT print the published artifact from its own page - it renders
 # in an iframe, so the browser prints the host document and the
@@ -210,6 +234,7 @@ brochure:
 
 clean:
 	rm -f $(OBJECT) $(TARGET) $(OBJECTD) $(TARGETD)
+	rm -f $(RELEASE) $(RELEASED)
 	rm -f $(OBJDIR)/rene.lbl $(OBJDIR)/delia.lbl
 
 clean-tool:

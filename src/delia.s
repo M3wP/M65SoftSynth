@@ -510,6 +510,36 @@ init:
 		CLD
 		SEI
 
+;	THE MACHINE AS WE NEED IT, whatever we arrived from.  A C64
+;	mode boot leaves all of this already true; BASIC 65 does not,
+;	and a release build is launched from there.
+;
+;	The port first.  `a:` forced absolute because $0000 and $0001
+;	are the CPU port rather than page zero, and zero page
+;	addressing would follow the base page this routine sets later.
+		LDA	#$00
+		STA	a:$00
+		LDA	#$37
+		STA	a:$01
+
+;	Then everything unmapped, both halves.
+		LDA	#$00
+		LDX	#$0F
+		LDY	#$00
+		LDZ	#$0F
+		MAP
+
+		LDA	#0
+		TAX
+		TAY
+		TAZ
+		MAP
+		EOM
+
+;	And the VIC-IV key, before initM65IOFast turns it again.
+		LDA	#$00
+		STA	$D02F
+
 ;	Setup Mega65 features and speed
 		JSR	initM65IOFast
 

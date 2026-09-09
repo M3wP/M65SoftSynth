@@ -282,4 +282,35 @@ strSynVersion:
 	.defPStr	"V0.02.64B BETA"
 
 
+	.if	DEF_SYN_TTY
+;-----------------------------------------------------------
+ttyMsg:
+;	.X		IN	Addr lo of a zero terminated string
+;	.Y		IN	Addr hi
+;-----------------------------------------------------------
+;	Self modifying rather than a zero page pointer, so this
+;	can be called from anywhere in init without caring which
+;	page zero locations are already in use or which base page
+;	is current.
 
+		STX	@ld0 + 1
+		STY	@ld0 + 2
+
+		LDX	#$00
+
+@loop0:
+@ld0:
+		LDA	$FFFF, X
+		BEQ	@done0
+
+		STA	$D643
+;	The trap needs the instruction slot after it.  CLV rather
+;	than NOP, because NOP is the 45GS02's 32 bit prefix.
+		CLV
+
+		INX
+		BNE	@loop0
+
+@done0:
+		RTS
+	.endif

@@ -123,7 +123,11 @@ def check_fresh(quiet):
     newest_src = newest(src)
     bad = []
 
-    for prg in ('delia.prg', 'rene.prg'):
+    #   The packed ones are checked too.  They are made FROM the .prg
+    #   rather than from source, so a stale pack is the easy mistake -
+    #   a current rene.prg beside a rene65.prg from an hour ago looks
+    #   fine and ships the wrong build.
+    for prg in ('delia.prg', 'rene.prg', 'delia65.prg', 'rene65.prg'):
         p = rel('obj', prg)
 
         if not os.path.exists(p):
@@ -261,13 +265,24 @@ def build_beta(quiet):
 
     entries = []
 
-    for f in ('delia.prg', 'rene.prg'):
+    #   Both shapes.  The 65 pair is what a tester RUNs - BASIC 65
+    #   loads them directly - and the plain pair is the C64 mode build
+    #   for anyone driving etherload or a monitor.
+    for f in ('delia65.prg', 'rene65.prg', 'delia.prg', 'rene.prg'):
         shutil.copy2(rel('obj', f), os.path.join(out, f))
         entries.append((os.path.join(out, f), f))
 
-    shutil.copy2(rel('doc', 'FORTESTERS.md'),
-                 os.path.join(out, 'FORTESTERS.md'))
-    entries.append((os.path.join(out, 'FORTESTERS.md'), 'FORTESTERS.md'))
+    #   Copied from source every time rather than edited in place, so a
+    #   copy can never lead the thing it came from.  FORTESTERS is how to
+    #   run it, the README is what it is, and the brochure is the one a
+    #   tester is most likely to forward to somebody else.
+    for src, name in (
+            (rel('doc', 'FORTESTERS.md'), 'FORTESTERS.md'),
+            (rel('README.md'), 'README.md'),
+            (rel('LICENSE'), 'LICENSE'),
+            (rel('doc', 'Rene and Delia.pdf'), 'Rene and Delia.pdf')):
+        shutil.copy2(src, os.path.join(out, name))
+        entries.append((os.path.join(out, name), name))
 
     for f, _ in MAKE_TOOLS:
         entries.append((rel('tools', f), 'tools/' + f))

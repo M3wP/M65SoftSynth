@@ -226,6 +226,11 @@ quincyAutoCal:
 ;	readback is not trustworthy enough to calibrate from, and there
 ;	is nothing else that can measure the SID clock directly.
 
+
+;	We cannot use CLI at the end of this routine specifically because
+;	it kills us coming from the exomizer/BASIC 65 as we haven't yet 
+;	set the IRQ vectors!  How this ever worked, I don't know...
+		PHP
 		SEI
 
 ;	The player's IRQ is not running yet at boot, but be explicit -
@@ -419,7 +424,9 @@ quincyAutoCal:
 		STA	$D020
 	.endif
 
-		CLI
+;	Can't CLI unless it was already safe to - see above.
+		;CLI
+		PLP
 
 		RTS
 

@@ -1048,3 +1048,51 @@ VAL_SYN_RASTXFER	=	$0D
 		LDA	mem1 + 3
 		STA	mem0 + 3
 	.endmacro
+
+
+;===========================================================
+;TTY milestone reporting, over the hypervisor's serial trap
+;===========================================================
+;
+;$D643 takes a character in .A and puts it on the debug TTY -
+;the same COM4 the monitor uses, so a report can be read
+;without stopping the machine or timing a breakpoint against
+;a four second boot.
+;
+;OFF BY DEFAULT and emits nothing when it is.  Scaffolding.
+
+	.ifndef	DEF_SYN_TTY
+DEF_SYN_TTY		=	0
+	.endif
+
+
+;...........................................................
+;	Say something, with a newline.  Costs one line where it
+;	is used: the text goes after the branch that skips it, so
+;	there is no string table to keep in step with the calls.
+;
+;	Every register is preserved, because a milestone that
+;	changed the thing it reports on would be worse than none.
+;...........................................................
+	.macro	__TTY_S	text
+	.if	DEF_SYN_TTY
+	.local	str, over
+		PHA
+		PHX
+		PHY
+
+		LDX	#<str
+		LDY	#>str
+		JSR	ttyMsg
+
+		PLY
+		PLX
+		PLA
+
+		BRA	over
+
+str:
+		.byte	text, $0D, $0A, $00
+over:
+	.endif
+	.endmacro

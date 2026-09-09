@@ -216,12 +216,45 @@ init:
 		CLD
 		SEI
 
+;	THE MACHINE AS WE NEED IT, whatever we arrived from.  A C64
+;	mode boot leaves all of this already true; BASIC 65 does not,
+;	and a release build is launched from there.
+;
+;	The port first.  `a:` forced absolute because $0000 and $0001
+;	are the CPU port rather than page zero, and zero page
+;	addressing would follow the base page this routine sets later.
+		LDA	#$00
+		STA	a:$00
+		LDA	#$37
+		STA	a:$01
+
+;	Then everything unmapped, both halves.
+		LDA	#$00
+		LDX	#$0F
+		LDY	#$00
+		LDZ	#$0F
+		MAP
+
+		LDA	#0
+		TAX
+		TAY
+		TAZ
+		MAP
+		EOM
+
+;	And the VIC-IV key, before initM65IOFast turns it again.
+		LDA	#$00
+		STA	$D02F
+
+		__TTY_S	"--- rene init ---"
+
     ;LDA $D06F
     ;AND #$7F
     ;STA $D06F
 
 ;	Setup Mega65 features and speed
 		JSR	initM65IOFast
+		__TTY_S	"OK  M65 IO + FAST"
 
 ;	Disable ROM write-protect
 		LDA	#$70
@@ -270,13 +303,17 @@ init:
 	.endif
 
 		JSR	initState
+		__TTY_S	"OK  initState"
 		JSR	initScreen
+		__TTY_S	"OK  initScreen"
 		JSR	initAudio
+		__TTY_S	"OK  initAudio"
 
 ;	Measure the clock BEFORE benitoInit, which builds the note
 ;	table from it.  Two seconds, and it is what makes a core change
 ;	a non event - the clock moved 3% between two cores here.
 		JSR	quincyAutoCal
+		__TTY_S	"OK  quincyAutoCal"
 
 ;	And say which build this is, top left.  A report that begins
 ;	"it went red" could not say what it went red ON: Delia drew
@@ -302,13 +339,17 @@ init:
 		STA	ptrTemp0 + 1
 
 		JSR	displayPString
+		__TTY_S	"OK  version shown"
 
 		JSR	benitoInit
+		__TTY_S	"OK  benitoInit"
 	.if	DEF_DEV_DAC
 		JSR	sandyInit
+		__TTY_S	"OK  sandyInit"
 	.endif
 
 		JSR	initIRQ
+		__TTY_S	"OK  initIRQ"
 
 main:
 ;	What we are doing, for anything driving us from outside.
