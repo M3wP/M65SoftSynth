@@ -17,8 +17,7 @@ borrowed from each other.
 
 An instrument built for one plays on the other. **InsDesigner is a Lazarus /
 Free Pascal project and builds on Windows, macOS and Linux** — it is where
-patches are designed and stapled to a MIDI file, and it is the only piece
-here a musician touches directly.
+patches are designed and stapled to a MIDI file.
 
 **[The brochure](doc/Rene%20and%20Delia.pdf)** is the tour.
 **[FORTESTERS.md](doc/FORTESTERS.md)** is how to run it.
