@@ -1,0 +1,282 @@
+;	SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual
+;	Copyright (c) 2026 M3wP
+;
+;	All rights reserved pending commercial terms.  Intended to be
+;	dual licensed - free for non-commercial use, separate terms
+;	for commercial.  See LICENSE.  Ask; for anything
+;	non-commercial the answer is very likely yes.
+
+;===========================================================
+;george - the smallest thing that embeds benito
+;===========================================================
+;
+;A worked example, and one that compiles - which is the whole reason it
+;exists.  Prose about an interface goes stale; this either builds and
+;makes a noise or it does not.
+;
+;It does four things and nothing else:
+;
+;	puts the machine in fast mode and banks the ROMs out, which
+;	is the embedder's job and not the engine's
+;	installs its own interrupt handler FIRST, so that the engine
+;	chains to it rather than replacing it
+;	calls BEN_INIT with a BEN_CONFIG
+;	plays a scale by calling BEN_EVENT, with no bank loaded at all
+;
+;THERE IS NO SONG HERE.  BEN_PLAY and BEN_LOADFILE answer carry set in
+;this blob, and that is the point: a game does not need them.  A note on
+;for a channel with no patch takes the engine's default, so BEN_EVENT
+;alone makes sound - which is exactly the sound effect case.
+;
+;george knows NOTHING about the engine's layout.  It includes
+;benito.inc for the addresses and .incbin's the blob at $2000; the
+;engine can be rebuilt, reflagged and reordered underneath it without
+;george changing by a byte.
+
+	.setcpu		"4510"
+	.feature	leading_dot_in_identifiers, loose_string_term
+
+	.include	"benito.inc"
+
+;	The engine's base page.  george itself uses page zero, so the
+;	two never meet - and the engine puts george's page back on the
+;	way out of every entry anyway.
+VAL_GEO_ZPPAGE		=	$02
+
+;	Frames between one note and the next, at about 50Hz.
+VAL_GEO_TEMPO		=	20
+
+
+;===========================================================
+;BASIC interface
+;-----------------------------------------------------------
+	.code
+	.org		$07FF
+
+	.byte		$01, $08		;load address
+
+	.word		_basNext, $000A
+	.byte		$9E			;SYS
+	.asciiz		"2061"
+_basNext:
+	.word		$0000
+
+	.assert		* = $080D, error, "BASIC Loader incorrect!"
+;-----------------------------------------------------------
+bootstrap:
+		JMP	init
+;===========================================================
+
+
+;	A minor, up and back down.  Ordinary MIDI key numbers.
+tabGeoScale:
+	.byte	45, 47, 48, 50, 52, 53, 55, 57
+	.byte	57, 55, 53, 52, 50, 48, 47, 45
+VAL_GEO_NOTES		=	16
+
+idxGeoNote:
+	.byte		$00
+
+cntGeoFrame:
+	.byte		VAL_GEO_TEMPO
+
+valGeoRaster:
+	.byte		$00
+
+flgGeoOn:
+	.byte		$00
+
+
+;	The configuration.  Five fields; the two buffer pages and the
+;	two base addresses are only wanted by the loaders, which this
+;	blob does not carry, so they are declared and left at zero.
+recGeoConfig:
+	.byte		.sizeof(BEN_CONFIG)
+	.byte		VAL_GEO_ZPPAGE
+	.byte		$00			; bufpage - no file loading here
+	.byte		$00			; fnmpage - likewise
+	.dword		$00000000		; ringbase
+	.dword		$00000000		; stagebase
+
+
+;===========================================================
+;===========================================================
+
+;-----------------------------------------------------------
+init:
+;-----------------------------------------------------------
+		SEI
+		CLD
+
+;	Silence the CIA before anything else touches it
+		LDA	#$7F
+		STA	$DC0D
+
+;	Fast mode.  The CPU PORT, not zero page - $0000 and $0001 are
+;	intercepted by the processor itself, so a: forces absolute and
+;	they cannot follow a base page.
+		LDA	#65
+		STA	a:$00
+
+		LDA	#$47
+		STA	$D02F
+		LDA	#$53
+		STA	$D02F
+
+		LDA	$D031
+		ORA	#$40
+		STA	$D031
+
+		LDA	#$40
+		TSB	$D054
+
+;	The port to output, then BASIC and the KERNAL out of the map -
+;	which is what makes $FFFE RAM and the vectors ours to set.
+		LDA	a:$00
+		ORA	#$07
+		STA	a:$00
+
+		LDA	#$1D
+		STA	a:$01
+
+;	OUR handler goes in FIRST.  The engine saves whatever it finds
+;	and chains to it, so this is how an embedder keeps a raster of
+;	their own - and george having one at all is what proves the
+;	chaining works.
+		LDA	#<georgeIRQ
+		STA	VEC_CPU_IRQ
+		LDA	#>georgeIRQ
+		STA	VEC_CPU_IRQ + 1
+
+		LDA	#<georgeNOP
+		STA	VEC_CPU_NMI
+		LDA	#>georgeNOP
+		STA	VEC_CPU_NMI + 1
+
+		LDA	#<georgeNOP
+		STA	VEC_CPU_RESET
+		LDA	#>georgeNOP
+		STA	VEC_CPU_RESET + 1
+
+;	And now the engine, which takes the interrupt from here.
+		LDA	#<recGeoConfig
+		LDX	#>recGeoConfig
+		JSR	BEN_INIT
+		BCS	fail
+
+		CLI
+
+;-----------------------------------------------------------
+main:
+;-----------------------------------------------------------
+;	Everything a game's main loop owes the engine is this one call.
+		JSR	BEN_POLL
+
+;	A frame edge, counted off the raster.  Nothing musical depends
+;	on it - the engine keeps its own time - it is only how often
+;	george decides to send something.
+		LDA	$D012
+		CMP	valGeoRaster
+		BEQ	main
+
+		STA	valGeoRaster
+		CMP	#$00
+		BNE	main
+
+		DEC	cntGeoFrame
+		BNE	main
+
+		LDA	#VAL_GEO_TEMPO
+		STA	cntGeoFrame
+
+;	Note off for the one that is sounding, then on for the next.
+		LDA	flgGeoOn
+		BEQ	@on0
+
+		LDA	#$00
+		STA	flgGeoOn
+
+		LDX	idxGeoNote
+		LDA	tabGeoScale, X
+		TAX
+		LDY	#$00
+		LDA	#$80			; note off, channel 0
+		JSR	BEN_EVENT
+
+		INC	idxGeoNote
+		LDA	idxGeoNote
+		CMP	#VAL_GEO_NOTES
+		BNE	main
+
+		LDA	#$00
+		STA	idxGeoNote
+
+		JMP	main
+
+@on0:
+		LDA	#$FF
+		STA	flgGeoOn
+
+		LDX	idxGeoNote
+		LDA	tabGeoScale, X
+		TAX
+		LDY	#100			; velocity
+		LDA	#$90			; note on, channel 0
+		JSR	BEN_EVENT
+
+		JMP	main
+
+
+;-----------------------------------------------------------
+fail:
+;-----------------------------------------------------------
+;	INIT refused the config.  Red border, and stop - there is
+;	nothing sensible to carry on with.
+		LDA	#$02
+		STA	$D020
+
+@halt0:
+		JMP	@halt0
+
+
+;-----------------------------------------------------------
+georgeIRQ:
+;-----------------------------------------------------------
+;	The embedder's own handler, which the ENGINE chains to.
+;
+;	It is entered after the engine has done its tick and put every
+;	register and the base page back, so it sees a fresh interrupt
+;	and ends with RTI exactly as it would have without the engine
+;	underneath it.
+;
+;	Doing nothing but acknowledging is enough to prove the chain:
+;	if it were not reached the machine would lock the first time
+;	the timer fired.
+
+		PHP
+		PHA
+
+		LDA	$D019
+		STA	$D019
+
+		PLA
+		PLP
+
+georgeNOP:
+		RTI
+
+
+	.assert		* < BEN_BASE, error, "george has run into the engine"
+
+
+;===========================================================
+;The engine, placed where benito.inc says it is
+;===========================================================
+;
+;	.incbin rather than a link: the blob is built separately, with
+;	its own flags, and george neither knows nor cares what is in
+;	it.  Swap the file and rebuild george and nothing here changes.
+
+	.segment	"ENGINE"
+
+	.incbin		"../obj/benito.bin"

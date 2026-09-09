@@ -477,6 +477,20 @@ DEF_SYN_OPLTEST		=	0
 DEF_SYN_EVTEST		=	0
 	.endif
 
+;The diagnostic panels - herbieTune, herbieShow and sandyShow.
+;
+;They are the ONLY places the engine reaches outside itself for
+;something that is not engine: quincy's row helper and scratch, and
+;basil's number printer.  A standalone benito.bin has none of those, so
+;the blob builds with this off and everything else builds with it on.
+;
+;Neither is load bearing.  herbieTune is two debug keys in rene.s, and
+;sandyShow has no callers at all - it is assembled into both programs
+;today only because nothing eliminates dead code from a single object.
+	.ifndef	DEF_SYN_SHOW
+DEF_SYN_SHOW		=	1
+	.endif
+
 
 ;-----------------------------------------------------------
 ;What this build contains

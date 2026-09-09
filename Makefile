@@ -11,6 +11,10 @@ CC65BIN = C:/cc65/bin
 AS      = $(CC65BIN)/ca65
 LD      = $(CC65BIN)/cl65
 
+# ld65 direct for the blob and for george.  Neither wants a C runtime,
+# and the blob has no load address to prepend.
+LDBIN   = $(CC65BIN)/ld65
+
 # src/m65.cfg, rather than none.cfg with __STACKSTART__ moved from the
 # command line.  That -D was a workaround for not owning the
 # configuration - it made the ceiling a property of two cc65 symbols
@@ -86,6 +90,57 @@ $(OBJECTD): $(SOURCESD)
 
 $(TARGETD): $(OBJECTD) $(SRCDIR)/m65.cfg
 	$(LD) $(LDFLAGS) -Wl -Ln,$(OBJDIR)/delia.lbl -o $(TARGETD) $(OBJECTD)
+
+#-----------------------------------------------------------
+# benito.bin and george - the engine as a blob, and the
+# smallest thing that embeds it
+#-----------------------------------------------------------
+#
+# benito.bin is the engine with no program around it, linked at
+# $2000 with a sixteen slot jump table at its first byte.  An
+# embedder places it there, includes src/benito.inc for the
+# addresses, and never needs a symbol table.
+#
+# george is the worked example.  It is NOT part of `make all` -
+# rene and delia are the products - but an example that compiles
+# cannot go stale the way prose does, so it is built the same way
+# everything else is.
+
+BLOB      = $(OBJDIR)/benito.bin
+BLOBOBJ   = $(OBJDIR)/benitolib.o
+GEORGE    = $(OBJDIR)/george.prg
+GEORGEOBJ = $(OBJDIR)/george.o
+
+BLOBSRC = \
+	$(SRCDIR)/benitolib.s \
+	$(SRCDIR)/austin.s \
+	$(SRCDIR)/benito.s \
+	$(SRCDIR)/sandy.s \
+	$(SRCDIR)/amy.s \
+	$(SRCDIR)/robbie.s \
+	$(SRCDIR)/herbie.s \
+	$(SRCDIR)/munch.s
+
+blob: $(BLOB)
+
+george: $(GEORGE)
+
+$(BLOBOBJ): $(BLOBSRC)
+	@mkdir -p $(OBJDIR)
+	cd $(SRCDIR) && $(AS) -o ../$(BLOBOBJ) benitolib.s
+
+$(BLOB): $(BLOBOBJ) $(SRCDIR)/benitolib.cfg
+	$(LDBIN) -C $(SRCDIR)/benitolib.cfg -o $(BLOB) $(BLOBOBJ)
+
+# george .incbin's the blob, so it is a real dependency and not
+# just an ordering one.
+$(GEORGEOBJ): $(SRCDIR)/george.s $(SRCDIR)/benito.inc $(BLOB)
+	@mkdir -p $(OBJDIR)
+	cd $(SRCDIR) && $(AS) -o ../$(GEORGEOBJ) george.s
+
+$(GEORGE): $(GEORGEOBJ) $(SRCDIR)/george.cfg
+	$(LDBIN) -C $(SRCDIR)/george.cfg -o $(GEORGE) $(GEORGEOBJ)
+
 
 #-----------------------------------------------------------
 # InsDesigner - the patch bank editor (Lazarus / FPC)

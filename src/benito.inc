@@ -1,0 +1,219 @@
+;	SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual
+;	Copyright (c) 2026 M3wP
+;
+;	All rights reserved pending commercial terms.  Intended to be
+;	dual licensed - free for non-commercial use, separate terms
+;	for commercial.  See LICENSE.  Ask; for anything
+;	non-commercial the answer is very likely yes.
+
+;===========================================================
+;benito - the embedder's interface
+;===========================================================
+;
+;Include this, place benito.bin at BEN_BASE, and call the entries below.
+;Nothing else is needed: no symbol table, no linker script of ours, and
+;no rebuild of the engine when your own program moves.
+;
+;	.include	"benito.inc"
+;	...
+;		LDA	#<myConfig
+;		LDX	#>myConfig
+;		JSR	BEN_INIT
+;
+;THESE ADDRESSES ARE A PUBLISHED CONTRACT.  An entry never changes slot.
+;A new one takes the next reserved slot.  An entry whose feature was
+;built out still answers - with carry set - rather than running into
+;whatever follows it.  That is why the table is JMPs and not a list of
+;addresses: the targets move on every build and the table does not.
+
+BEN_BASE			=	$2000
+
+;	The machine's own vectors, here because BEN_INIT's contract is
+;	meaningless without them: install YOUR handler at VEC_CPU_IRQ
+;	before calling INIT and the engine saves it and chains to it.
+;	They are RAM only once BASIC and the KERNAL are banked out,
+;	which is the embedder's job - see george.s.
+VEC_CPU_NMI			=	$FFFA
+VEC_CPU_RESET		=	$FFFC
+VEC_CPU_IRQ			=	$FFFE
+
+BEN_INIT			=	BEN_BASE + $00
+BEN_SHUTDOWN		=	BEN_BASE + $03
+BEN_POLL			=	BEN_BASE + $06
+BEN_EVENT			=	BEN_BASE + $09
+BEN_PLAY			=	BEN_BASE + $0C
+BEN_STOP			=	BEN_BASE + $0F
+BEN_LOADBANK		=	BEN_BASE + $12
+BEN_LOADFILE		=	BEN_BASE + $15
+BEN_SETTEMPO		=	BEN_BASE + $18
+BEN_CAPS			=	BEN_BASE + $1B
+
+;	Reserved.  Every one answers with carry set today.
+BEN_RSVD10			=	BEN_BASE + $1E
+BEN_RSVD11			=	BEN_BASE + $21
+BEN_RSVD12			=	BEN_BASE + $24
+BEN_RSVD13			=	BEN_BASE + $27
+BEN_RSVD14			=	BEN_BASE + $2A
+BEN_RSVD15			=	BEN_BASE + $2D
+
+;	Where the engine's own code starts, and therefore how big the
+;	table is.  Sixteen slots of three bytes.
+BEN_CODE			=	BEN_BASE + $30
+
+
+;-----------------------------------------------------------
+;What each entry wants and gives back
+;-----------------------------------------------------------
+;
+;	CARRY IS THE ANSWER EVERYWHERE.  Clear is done, set is not
+;	done - a queue that was full, a feature this build does not
+;	carry, a configuration that was refused.  Test it; do not
+;	assume.
+;
+;	BEN_INIT	.A/.X	pointer to a BEN_CONFIG, low then high
+;			out	carry set if the config was refused
+;
+;		Takes the interrupt, SAVING what was there and chaining
+;		to it - so install your own raster handler BEFORE
+;		calling this and it keeps working.  Programs CIA#1's
+;		timers, which is not optional: the audio DMA alarm
+;		shares that interrupt line and an unacknowledged one
+;		re-enters for ever.
+;
+;	BEN_SHUTDOWN	out	carry clear
+;
+;		Silences everything and puts the interrupt back.  Call
+;		it before you return to a menu, or the vector points
+;		into an engine nobody is talking to and it fails long
+;		after the code that caused it.
+;
+;	BEN_POLL	out	carry clear
+;
+;		From your main loop, as often as you like.  Refills any
+;		sample ring that is running dry.  An RTS in a build
+;		with no DAC, so it is always safe to call.
+;
+;	BEN_EVENT	.A	MIDI status byte
+;			.X	first data byte
+;			.Y	second data byte
+;			out	carry SET means the queue was full and
+;				the message was DROPPED
+;
+;		The one that makes sound.  QUEUED rather than
+;		dispatched: the engine's tick may be inside its own
+;		event handling at this exact moment and they share
+;		state, so calling straight in would collide and the
+;		symptom would be an occasional wrong note.
+;
+;		A note on for a channel with no patch loaded takes the
+;		engine's DEFAULT patch, so this works before any bank
+;		exists.  Channels 0 to 11 drive SID voices 0 to 11 and
+;		channels 12 to 15 drive the four sample voices, until a
+;		bank's channel map says otherwise.
+;
+;	BEN_CAPS	out	.A/.X	address of the capability block
+;			out	carry clear
+;
+;		Size first: read the length, then as many bytes as you
+;		understand, and stop.  Assembled from the resolved
+;		build flags, so it cannot disagree with the blob it
+;		sits in.  See BEN_CAP_* below.
+;
+;	BEN_PLAY, BEN_STOP, BEN_LOADBANK, BEN_LOADFILE, BEN_SETTEMPO
+;			out	carry SET - NOT IN THIS BLOB YET
+;
+;		They want a song reader and a bank loader.  The slots
+;		are reserved and the contract is fixed; the machinery
+;		is not there.  Test the carry.
+
+
+;-----------------------------------------------------------
+;The configuration handed to BEN_INIT
+;-----------------------------------------------------------
+;
+;	Copied out, so you need not keep it alive - and nothing would
+;	tell you if you did.
+;
+;	SIZE FIRST, and nothing past it is read.  A program built
+;	against a short struct keeps working against a longer one, and
+;	every field it never knew about reads as zero, which is the
+;	"not supplied" answer for all of them.
+
+	.struct	BEN_CONFIG
+		size		.byte	; sizeof, this byte included
+		zppage		.byte	; the engine's base page.  NOT $01.
+		bufpage		.byte	; sector buffer, 512 bytes, page aligned
+		fnmpage		.byte	; filename buffer, one page
+		ringbase	.dword	; sample rings, 28 bit address
+		stagebase	.dword	; patch staging, in attic
+	.endstruct
+
+;	THE ENGINE OWNS ITS BASE PAGE OUTRIGHT.  It uses 34 bytes of
+;	the 256 and you should not use any of them, because there is
+;	no way for either side to check.  Two pages can never be
+;	right and INIT refuses one of them:
+;
+;		$01	the CPU STACK.  Refused.
+;		$D0-$DF	the I/O window.  The engine needs I/O banked
+;			in to reach the SIDs, the audio DMA and the OPL.
+;
+;	Every jump table entry saves your base page, switches to the
+;	engine's, and puts yours back - so you never have to think
+;	about it, including in the interrupt, which is the one entry
+;	you never make.
+
+
+;-----------------------------------------------------------
+;The capability block BEN_CAPS points at
+;-----------------------------------------------------------
+;
+;	BYTE 0 IS THE LENGTH, this byte included.  Read it first and do
+;	not read past it.
+;
+;	THE BIT ASSIGNMENTS NEVER MOVE.  A new capability takes the
+;	next free bit; reserved bits read zero.
+
+BEN_CAP_SIZE		=	0	; length, including itself
+BEN_CAP_DEVICES		=	1
+BEN_CAP_PITCH		=	2
+BEN_CAP_SID			=	3
+BEN_CAP_DAC			=	4
+BEN_CAP_CTRL		=	5
+
+;	byte 1 - the devices built in
+BEN_CAPB_SID		=	$01
+BEN_CAPB_DAC		=	$02
+BEN_CAPB_OPL		=	$04
+
+;	byte 2 - pitch.  The last two are DERIVED and are reported
+;	because you cannot work them out from the three above without
+;	knowing the engine's dependency graph.
+BEN_CAPB_BEND		=	$01
+BEN_CAPB_PORTA		=	$02
+BEN_CAPB_VIB		=	$04
+BEN_CAPB_PITCH		=	$08	; any of the three above
+BEN_CAPB_MODCLK		=	$10	; the 250Hz clock has work to do
+
+;	byte 3 - the SID's
+BEN_CAPB_FILTER		=	$01
+BEN_CAPB_WAVTBL		=	$02
+BEN_CAPB_PLSTBL		=	$04
+BEN_CAPB_PULSECLK	=	$08	; the tempo tick has work to do
+
+;	byte 4 - the sample voices'
+BEN_CAPB_DACENV		=	$01
+BEN_CAPB_LOOPSUP	=	$02
+BEN_CAPB_PAN		=	$04
+
+;	byte 5 - the channel controllers
+BEN_CAPB_EXPR		=	$01
+BEN_CAPB_PEDAL		=	$02
+BEN_CAPB_LEGATO		=	$04
+BEN_CAPB_ENVCC		=	$08
+
+;	WHAT BEN_CAPB_WAVTBL BEING CLEAR ACTUALLY MEANS, because the
+;	name badly understates it: the SID patch record has no waveform
+;	field, so the wave table is the ONLY source of one.  Without it
+;	every SID voice plays a bare sawtooth, and sync, ring
+;	modulation, pulse, triangle and noise all go with it - they are
+;	bits of the same byte.

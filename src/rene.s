@@ -618,7 +618,9 @@ main:
 		BNE	@tstopl3
 
 		LDA	#VAL_HRB_BENDSTEP
+	.if	DEF_SYN_SHOW
 		JSR	herbieTune
+	.endif
 
 		JMP	@next0
 
@@ -627,7 +629,9 @@ main:
 		BNE	@tstopl4
 
 		LDA	#(256 - VAL_HRB_BENDSTEP)
+	.if	DEF_SYN_SHOW
 		JSR	herbieTune
+	.endif
 
 		JMP	@next0
 

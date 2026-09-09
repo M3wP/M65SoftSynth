@@ -2242,6 +2242,7 @@ herbieVoiceOff:
 ;-----------------------------------------------------------
 herbieTune:
 ;-----------------------------------------------------------
+	.if	DEF_SYN_SHOW
 ;	Nudge the F-number by the signed byte in .A, sound the last
 ;	note again at the new pitch, and show where that leaves it.
 ;
@@ -2437,3 +2438,4 @@ herbieShow:
 		JSR	_quincyRow
 
 		RTS
+	.endif

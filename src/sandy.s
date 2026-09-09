@@ -2225,6 +2225,7 @@ _sandyTakeParams:
 ;-----------------------------------------------------------
 sandyShow:
 ;-----------------------------------------------------------
+	.if	DEF_SYN_SHOW
 ;	Four rows of raw state, one per channel, from .A down.
 ;
 ;	Diagnostic, and deliberately raw.  The question it exists
@@ -2454,6 +2455,9 @@ _deliaRow0:
 		STA	numConvHeapPtr + 1
 
 		RTS
+
+
+	.endif
 
 
 ;-----------------------------------------------------------
