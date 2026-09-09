@@ -265,10 +265,11 @@ def build_beta(quiet):
 
     entries = []
 
-    #   Both shapes.  The 65 pair is what a tester RUNs - BASIC 65
-    #   loads them directly - and the plain pair is the C64 mode build
-    #   for anyone driving etherload or a monitor.
-    for f in ('delia65.prg', 'rene65.prg', 'delia.prg', 'rene.prg'):
+    #   ONLY the packed pair.  The C64 mode builds are the same code
+    #   and exist so etherload and the monitor have something that does
+    #   not decrunch itself first - which is a developer's problem, and
+    #   a tester offered four files picks the wrong two.
+    for f in ('delia65.prg', 'rene65.prg'):
         shutil.copy2(rel('obj', f), os.path.join(out, f))
         entries.append((os.path.join(out, f), f))
 

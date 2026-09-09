@@ -307,10 +307,10 @@ a 40MHz machine - and it runs in the main loop rather than the tick. They are
 off because scaffolding does not ship, not because they cost anything. Turning
 them off saved 131 bytes in René and 17 in Delia.
 
-There is no console or serial output on the machine at all, and there never was:
-nothing writes `$FFD2` or `$D643`. The printing that scrolls past while a
-fixture is built is `mkbank.py` and `mkmidi.py` on the host, which never go near
-the MEGA65.
+There WAS no console or serial output on the machine, and now there is - see
+`DEF_SYN_TTY` below. Nothing writes `$FFD2`. The printing that scrolls past
+while a fixture is built is `mkbank.py` and `mkmidi.py` on the host, which
+never go near the MEGA65.
 
 ### The original note
 
@@ -1197,7 +1197,7 @@ is at `$02xx`. Worth knowing before it costs somebody an afternoon of reading
 zeros and concluding the engine is dead. The harness follows: keys go to
 `$029F` and `valSynStat` is at `$029E`.
 
-## BASIC 65 - NOT SUPPORTED, under investigation
+## BASIC 65 - DONE 2026-09-09, and the bug it exposed
 
 M3wP's, 2026-09-09, and it is recorded as a position rather than a task
 because there is no version of it that works today.
@@ -2011,3 +2011,109 @@ depending on what anyone remembers seeing.
   shapes are the thing being judged and they are only visible there. Weigh
   InsDesigner bugs accordingly - they sit on the critical path, and the drum
   map fault above is the kind that costs real work.
+
+
+## Running from BASIC 65 - DONE 2026-09-09
+
+`make release` packs both programs with exomizer so BASIC 65 can `RUN` them
+with no `GO64` first. The binaries are the same ones; only the wrapper
+differs.
+
+    exomizer sfx 0x080d -n -t 65 -Di_ram_enter=$85 -Di_ram_exit=0 -o out in
+
+`0x080d` is `bootstrap:`, which both programs already `.assert` sits there.
+M3wP's command line.
+
+| | |
+|---|---|
+| rene | 29,844 -> **14,622** |
+| delia | 38,444 -> **19,652** |
+
+**The C64 mode builds stopped shipping.** They are the same code without the
+packing and exist so `etherload` and the serial monitor have something that
+does not decrunch itself first. A tester offered four files picks the wrong
+two.
+
+### The entry block
+
+M3wP's, and it goes after `CLD`/`SEI` and before `initM65IOFast` - which is
+the first thing that starts asserting what the machine looks like:
+
+    the CPU port, $00 then $01 = $37
+    MAP $00/$0F/$00/$0F, then MAP all zero, then EOM
+    $D02F = $00
+
+A C64 mode boot leaves all of it already true, so it costs nothing there.
+BASIC 65 does not, and every later init assumed otherwise. `$00` and `$01` are
+written **`a:` forced absolute**, as everywhere else in this tree: they are the
+CPU port rather than page zero, and zero page addressing would follow the base
+page the same routine sets a few lines later.
+
+### The bug it exposed, and why it hid for months
+
+**`quincyAutoCal` ended with `CLI`, before the interrupt vectors were
+installed.** M3wP's find.
+
+After a `GO64` that is survivable: `$FFFE` still holds the KERNAL's handler,
+which does something harmless. Arriving from BASIC 65 it is not, and the
+machine walks into the KERNAL's BRK path and never comes out.
+
+It is `PHP` at the top and `PLP` at the bottom now, restoring whatever the
+caller had. One of each, one `RTS`, no path escapes it.
+
+**This is the shape worth remembering.** The code was always wrong; it was
+never yet fatal. A latent bug survives exactly as long as no entry path
+exercises it, and "how did we get away with this" is answered by "nothing had
+arrived from anywhere new". Everything else that assumes a `GO64` boot state
+is in the same position until something proves otherwise.
+
+### `DEF_SYN_TTY` - the machine can talk now
+
+`$D643` is a hypervisor trap that takes a character in `.A` and puts it on the
+debug TTY - **the same COM4 the monitor uses** - so a program reports its own
+progress without anything stopping the machine or timing a breakpoint against
+a four second boot. That race is what made this bug expensive; reading a log
+found it in one run.
+
+Off by default and emitting nothing when it is: the default builds are byte
+for byte what they were. On, it costs 347 bytes in Rene.
+
+`__TTY_S "text"` is one line where the report is made. The macro is in
+**austin.s** because macros must be defined before use and austin is included
+first; the routine is in **basil.s** because austin comes before `.org` and
+would put code at the wrong address. The message sits after the branch that
+skips it, so there is no string table to keep in step with the calls.
+
+Three scripts in `tools/hw` now:
+
+| | |
+|---|---|
+| `mon.ps1` | read only, and **still refuses** `t b w s f g` |
+| `tty.ps1` | listens on COM4 and sends nothing |
+| `dbg.ps1` | `-Stop -Step -Break -Go` |
+
+`dbg.ps1` is deliberately separate. `mon.ps1` being incapable of changing the
+machine is worth more than the convenience of one script - and `dbg.ps1`'s own
+header warns that leaving the CPU stopped leaves the machine stopped, which
+was done twice while finding this.
+
+**A bare CR single steps** while stopped. `t0` then `t1` is not a step - it
+resumes and re-halts, and the CPU covers thousands of instructions in between.
+Breakpoints are unreliable on the instruction after a branch.
+
+## MAP is a CPU thing - the list, so far
+
+Collected because each one costs a session to rediscover, and none of them
+look like what they are:
+
+- **DMA does not follow the MAP.** A job list inside the engine needs
+  **`$D706`** (ETRIGMAPD), not `$D705` - the latter fetches the list from a
+  flat address, `$0002xxx`, whatever the caller happens to have there. M3wP's.
+- **32 bit indirect addressing is flat.** `NOP` `LDA (ptr), Z` takes a 28 bit
+  address and no map is applied.
+- **The monitor reads PHYSICAL addresses** and applies neither the map nor the
+  base page.
+- **The MAP registers are write only** to the CPU. Hypervisor trap `$74` reads
+  them back, hideously slowly.
+- **MAP offsets are twenty bits**, so it reaches the first megabyte only.
+  Attic cannot be mapped at all.

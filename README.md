@@ -24,6 +24,32 @@ to run it.
 
 ---
 
+## Playing Delia over the network
+
+Delia is an AppleMIDI (RTP-MIDI) endpoint. It announces itself over
+Bonjour/mDNS, so on a normal LAN it turns up by name without anything being
+configured — point your side at it, open the session, and play.
+
+| | |
+|---|---|
+| **macOS** | **Audio MIDI Setup**, which is already installed |
+| **Windows** | **rtpMIDI**, Tobias Erichsen's driver |
+| **Linux** | **rtpmidid** |
+| **iOS** | built in — any app that lists network MIDI sessions |
+
+On a Mac: open **Audio MIDI Setup**, then **Window ▸ Show MIDI Studio**, open
+the **MIDI Network Setup** window, create or enable a session, and connect to
+the discovered device or participant. The other platforms follow the same
+shape — a session on your side, then connect to the one Delia is advertising —
+and each tool's own documentation covers it.
+
+Delia's screen shows its address, the session state, and a clock counter. **If
+that counter is not climbing the session is dead**, whatever the far end
+claims. [FORTESTERS.md](doc/FORTESTERS.md) has the rest, including the
+rtpMIDI quirk where Delia can appear twice after its address changes.
+
+---
+
 ## Putting the engine in your own program
 
 `benito.bin` is the engine with no program around it: a jump table at its
@@ -72,15 +98,36 @@ not.
 
 ## Building
 
-Needs [cc65](https://cc65.github.io/) with 45GS02 support, and Python 3 for
-the tools.
+Needs [cc65](https://cc65.github.io/) with 45GS02 support, [exomizer](
+https://bitbucket.org/magli143/exomizer/wiki/Home) to pack the release
+builds, and Python 3 for the tools.
 
-    make            rene and delia
+    make            rene.prg and delia.prg
+    make release    packs both so BASIC 65 can RUN them
+    make blob       obj/benito.bin, the engine on its own
+    make shim       obj/phyllis.bin, which maps it into a bank
+    make george     the worked example, and the file it loads
     make distro     the testers' zip
-    make brochure   doc/brochure.html to the press PDF
+    make brochure   the press PDF
     make tool       InsDesigner, the instrument editor (Free Pascal)
 
-`CC65BIN` in the Makefile points at the assembler.
+`CC65BIN` and `EXOMIZER` in the Makefile point at the two tools.
+
+### What comes out
+
+| | where it loads | |
+|---|---|---|
+| `rene65.prg` | **BASIC 65** | `RUN` it. This is the one to hand somebody |
+| `delia65.prg` | **BASIC 65** | same |
+| `rene.prg` | C64 mode | the unpacked build, for etherload and the monitor |
+| `delia.prg` | C64 mode | same |
+| `benito.bin` | anywhere | the engine, placed by a loader |
+| `phyllis.bin` | anywhere resident | the shim |
+| `george.prg` + `george.mdt` | C64 mode | the worked example |
+
+**The `65` pair is what ships.** The C64-mode builds are the same code without
+the packing, kept because `etherload` and the serial monitor want something
+that does not decrunch itself first.
 
 Every source edit goes through `tools/patchfile.py`, which is there because
 this tree mixes line endings deliberately and hand-editing broke that
