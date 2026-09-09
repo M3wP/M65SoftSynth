@@ -59,6 +59,26 @@ VAL_GEO_TEMPO		=	20
 VAL_GEO_RINGBASE	=	$00000000
 	.endif
 
+;	Who owns the interrupt vector.
+;
+;	0	the engine takes it and CHAINS to georgeIRQ below.
+;	1	george keeps it and calls BEN_TICK from its own
+;		handler.
+;
+;	The second is what a BANKED engine has to do - its handler
+;	would be mapped out when the CIA fired - and george proves the
+;	contract without a MAP, because the only thing MAP adds is
+;	bringing the blob in around the JSR.
+	.ifndef	VAL_GEO_OWNIRQ
+VAL_GEO_OWNIRQ		=	0
+	.endif
+
+	.if	VAL_GEO_OWNIRQ
+VAL_GEO_CFGFLG		=	BEN_CFG_NOIRQ
+	.else
+VAL_GEO_CFGFLG		=	$00
+	.endif
+
 
 ;===========================================================
 ;BASIC interface
@@ -110,6 +130,7 @@ recGeoConfig:
 	.byte		$00			; fnmpage - likewise
 	.dword		VAL_GEO_RINGBASE	; ringbase
 	.dword		$00000000		; stagebase
+	.byte		VAL_GEO_CFGFLG		; flags
 
 
 ;===========================================================
@@ -255,23 +276,35 @@ fail:
 ;-----------------------------------------------------------
 georgeIRQ:
 ;-----------------------------------------------------------
-;	The embedder's own handler, which the ENGINE chains to.
+;	The embedder's own handler.
 ;
-;	It is entered after the engine has done its tick and put every
-;	register and the base page back, so it sees a fresh interrupt
-;	and ends with RTI exactly as it would have without the engine
-;	underneath it.
+;	WITHOUT OWNIRQ it is what the ENGINE chains to: entered after
+;	the engine has ticked and put every register and the base page
+;	back, so it sees a fresh interrupt and ends with RTI exactly as
+;	it would have with no engine underneath it.  Doing nothing but
+;	acknowledging is enough to prove the chain - if it were never
+;	reached the machine would lock the first time the timer fired.
 ;
-;	Doing nothing but acknowledging is enough to prove the chain:
-;	if it were not reached the machine would lock the first time
-;	the timer fired.
+;	WITH OWNIRQ this handler IS the whole of it, and the engine
+;	only runs because it is called.  A banked embedder maps the
+;	blob in either side of that JSR and changes nothing else.
 
 		PHP
 		PHA
+		PHX
+		PHY
+		PHZ
+
+	.if	VAL_GEO_OWNIRQ
+		JSR	BEN_TICK
+	.endif
 
 		LDA	$D019
 		STA	$D019
 
+		PLZ
+		PLY
+		PLX
 		PLA
 		PLP
 

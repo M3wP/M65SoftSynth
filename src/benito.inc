@@ -58,9 +58,9 @@ BEN_LOADBANK		=	BEN_BASE + $12
 BEN_LOADFILE		=	BEN_BASE + $15
 BEN_SETTEMPO		=	BEN_BASE + $18
 BEN_CAPS			=	BEN_BASE + $1B
+BEN_TICK			=	BEN_BASE + $1E
 
 ;	Reserved.  Every one answers with carry set today.
-BEN_RSVD10			=	BEN_BASE + $1E
 BEN_RSVD11			=	BEN_BASE + $21
 BEN_RSVD12			=	BEN_BASE + $24
 BEN_RSVD13			=	BEN_BASE + $27
@@ -130,6 +130,18 @@ BEN_CODE			=	BEN_BASE + $30
 ;		build flags, so it cannot disagree with the blob it
 ;		sits in.  See BEN_CAP_* below.
 ;
+;	BEN_TICK	out	carry clear
+;
+;		The engine's tick, for an embedder who took BEN_CFG_NOIRQ
+;		and owns the vector themselves.  Call it from your
+;		handler, once per interrupt, whatever the source - it
+;		reads the CIA and works out whether there was anything
+;		to do.
+;
+;		Do NOT call it as well as letting INIT take the vector.
+;		The engine would tick twice and every tempo would be
+;		double.
+;
 ;	BEN_PLAY, BEN_STOP, BEN_LOADBANK, BEN_LOADFILE, BEN_SETTEMPO
 ;			out	carry SET - NOT IN THIS BLOB YET
 ;
@@ -157,7 +169,25 @@ BEN_CODE			=	BEN_BASE + $30
 		fnmpage		.byte	; filename buffer, one page
 		ringbase	.dword	; sample rings, 28 bit address
 		stagebase	.dword	; patch staging, in attic
+		flags		.byte	; BEN_CFG_* below
 	.endstruct
+
+;	INIT does not take the interrupt vector; you will call BEN_TICK
+;	yourself from your own handler.
+;
+;	FOR A BANKED ENGINE THIS IS NOT OPTIONAL.  The vector would
+;	point inside the blob, and the moment you map the blob out that
+;	address holds whatever replaced it - the CIA fires and the CPU
+;	executes somebody else's bytes.  Set this, own the vector in
+;	code that is always resident, map the engine in, call TICK, map
+;	it out.
+;
+;	The engine still programs CIA#1's timers, because it has to -
+;	the audio DMA alarm shares that interrupt line and an
+;	unacknowledged one re-enters for ever.  TICK reads the CIA
+;	itself, so your handler needs to know nothing about which timer
+;	fired.
+BEN_CFG_NOIRQ		=	$01
 
 ;	WHICH FIELDS DO ANYTHING TODAY, because a struct that promises
 ;	more than it delivers is worse than a short one:

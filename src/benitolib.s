@@ -120,7 +120,7 @@ benitoTable:
 	JMP	_benLibLoadFile			; $2015	 7  LOADFILE
 	JMP	_benLibSetTempo			; $2018	 8  SETTEMPO
 	JMP	_benLibCaps			; $201B	 9  CAPS
-	JMP	_benLibNotImpl			; $201E	10  reserved
+	JMP	_benLibTick			; $201E	10  TICK
 	JMP	_benLibNotImpl			; $2021	11  reserved
 	JMP	_benLibNotImpl			; $2024	12  reserved
 	JMP	_benLibNotImpl			; $2027	13  reserved
@@ -169,6 +169,11 @@ valBlbOldIRQ:
 ;	handler as the one to chain to - which would be an infinite
 ;	loop the first time the timer fired.
 flgBlbUp:
+	.byte		$00
+
+;	BEN_CFG_* as given.  Bit 0 is NOIRQ: the embedder owns the
+;	vector and will call TICK.
+valBlbFlags:
 	.byte		$00
 
 ;	The modulation clock runs at VAL_SYN_MODHZ and the engine's
@@ -270,6 +275,10 @@ _benLibInit:
 		LDY	#BEN_CONFIG::fnmpage
 		JSR	_benLibCfgByte
 		STA	valBlbFnmPage
+
+		LDY	#BEN_CONFIG::flags
+		JSR	_benLibCfgByte
+		STA	valBlbFlags
 
 		PHZ
 
@@ -464,6 +473,13 @@ _benLibInit:
 
 ;	Take the interrupt, saving what was there.  Only the FIRST
 ;	INIT saves: a second one would chain to our own handler.
+;	NOIRQ means the embedder owns the vector and will call TICK -
+;	which is the only thing that works for a BANKED engine, since
+;	_benLibIRQ would otherwise be mapped out when the CIA fired.
+		LDA	valBlbFlags
+		AND	#BEN_CFG_NOIRQ
+		BNE	@vecd0
+
 		LDA	flgBlbUp
 		BNE	@vec0
 
@@ -480,6 +496,8 @@ _benLibInit:
 		STA	VEC_CPU_IRQ
 		LDA	#>_benLibIRQ
 		STA	VEC_CPU_IRQ + 1
+
+@vecd0:
 
 ;	CIA#1 Timer B at the modulation rate.  The engine programs its
 ;	own timer because it has to: DEF_SND_USEALARM puts the audio
@@ -572,14 +590,17 @@ _benLibShutdown:
 		LDA	valBlbZPPage
 		TAB
 
-		LDA	flgBlbUp
-		BEQ	@exit0
-
-;	Silence BEFORE the vector goes back, or a note is left gated
-;	with nothing left running to release it.
+;	Silence whatever the engine took the vector for, or not - it
+;	is sounding either way and has to stop.
 		PHZ
 		JSR	benitoStop
 		PLZ
+
+;	And put the vector back ONLY if it was ours to take.  flgBlbUp
+;	is set by INIT and only on the path that saved one, so an
+;	embedder who kept the vector gets it left alone.
+		LDA	flgBlbUp
+		BEQ	@exit0
 
 		LDA	valBlbOldIRQ
 		STA	VEC_CPU_IRQ
@@ -781,6 +802,58 @@ _benLibIRQ:
 		LDA	valBlbZPPage
 		TAB
 
+		JSR	_benLibTickBody
+
+		PLA
+		TAB
+
+		PLZ
+		PLY
+		PLX
+		PLA
+		PLP
+
+		JMP	(valBlbOldIRQ)
+
+
+;-----------------------------------------------------------
+_benLibTick:
+;-----------------------------------------------------------
+;	The jump table's TICK, for an embedder who took BEN_CFG_NOIRQ
+;	and owns the vector themselves - which is the ONLY thing that
+;	works for a banked engine, since _benLibIRQ above would be
+;	mapped out at the moment the CIA fired.
+;
+;	Their handler has already saved the registers, so this saves
+;	only the base page and returns rather than chaining.
+
+		TBA
+		TAZ
+
+		LDA	valBlbZPPage
+		TAB
+
+		PHZ
+		JSR	_benLibTickBody
+		PLZ
+
+		TZA
+		TAB
+
+		CLC
+		RTS
+
+
+;-----------------------------------------------------------
+_benLibTickBody:
+;-----------------------------------------------------------
+;	Everything the engine does on an interrupt, with the base page
+;	already switched and nothing saved.  Shared, so the two callers
+;	cannot drift - and reading the CIA is IN HERE deliberately: the
+;	engine programs the timers, so the engine works out whether
+;	they fired.  A shim that had to know would break the day the
+;	engine changed timer.
+
 ;	The audio DMA alarm shares this line, and reading $DC0D below
 ;	acknowledges only the CIA - so this runs whether or not the
 ;	timer was the source.
@@ -818,16 +891,7 @@ _benLibIRQ:
 	.endif
 
 @out0:
-		PLA
-		TAB
-
-		PLZ
-		PLY
-		PLX
-		PLA
-		PLP
-
-		JMP	(valBlbOldIRQ)
+		RTS
 
 
 ;===========================================================
