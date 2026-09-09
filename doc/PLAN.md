@@ -1057,6 +1057,20 @@ and `SID2` on.
 
 **A whole-device flag above that**, which is the one that saves bytes.
 
+**`sandy.s` belongs to `DEF_DEV_DAC` and is not under it yet.** M3wP's,
+2026-09-09. The sample streamer is `.include`d unconditionally by both
+programs, so every SID-only and OPL-only build carries the whole of it for
+nothing - roughly **2,600 bytes**, which very nearly doubles what dropping the
+DAC is worth. That figure is a label span rather than the exported-marker
+measurement, and wants confirming the proper way: the same method read
+`herbie.s` at 2,935 where markers said 5,623.
+
+Six entry points reach sandy from outside it, and most are already covered:
+`sandyStart` and `sandyStop` are amy's and benito's DAC arms, and
+`sandySuppress` sits behind `DEF_EFF_LOOPSUP`, which already requires the DAC.
+The three that are not are **`sandyInit`, `sandyIRQ` and `sandyPoll`**, in
+`rene.s`, `delia.s` and `quincy.s`.
+
 **Only the whole-device flag is a size win, and the layers below it are not.**
 Worth stating so nobody is disappointed:
 
@@ -1109,6 +1123,62 @@ converting them is part of step 4.
 
 What is left for a script is only *did every combination build*, and
 `devscan.py --strict` staying green.
+
+## The base page - done, and what it turned up
+
+The engine's zero page is relocatable. `VAL_SYN_ZPBASE` plus offsets,
+`DEF_SYN_ZPPAGE` picking the page at run time with `TAB`, and the whole map
+documented in one block in `austin.s`. Proved on hardware at page `$02`:
+boots, goes fast, loads and plays `demo1`.
+
+**Two pages up, not one.** `$01` is the CPU stack, so `$02` is the first legal
+page and page 1 must never be handed to the engine. `austin.s` asserts that
+`VAL_SYN_ZPBASE` stays inside its page and does **not** yet assert that the
+PAGE is not `$01`. That is a two line hole left open on 2026-09-09 and should
+be closed before `BEN_CONFIG` starts taking the page from an embedder.
+
+**`$0000` and `$0001` are the CPU port, not zero page.** They are intercepted
+by the processor itself, so with `B` at `$02` a plain `STA $00` computes
+`$0200` and the fast-mode enable and the BASIC/KERNAL bank-out silently never
+happen. Three of the four sites ran AFTER the `TAB`. All are `a:` forced
+absolute now. **This is the one thing here the byte-identical check could not
+have caught** - it assembles perfectly either way and fails as a machine that
+never goes fast.
+
+**The hypervisor restores `B` across `$D640`.** Not deducible from the source;
+answered by `demo1` loading, which goes through bigglesworth's traps.
+
+**The Matrix Mode monitor reads PHYSICAL addresses and does not apply the base
+page.** With `B` moved, real page zero reads as abandoned and every live value
+is at `$02xx`. Worth knowing before it costs somebody an afternoon of reading
+zeros and concluding the engine is dead. The harness follows: keys go to
+`$029F` and `valSynStat` is at `$029E`.
+
+## BASIC 65 - NOT SUPPORTED, under investigation
+
+M3wP's, 2026-09-09, and it is recorded as a position rather than a task
+because there is no version of it that works today.
+
+Embedding benito in a BASIC 65 program is wanted and is not close. Two
+separate obstacles, and the second is the hard one:
+
+- **Placement.** The buffers and the base page have nowhere sensible to go
+  under BASIC, which has its own ideas about all of it.
+- **The interrupt, which is the real blocker.** The ROM holds the CPU vectors.
+  The C64 method of hooking `$0314` is not officially supported and we are
+  asked not to use it; turning the ROM into RAM and overwriting is liked even
+  less; and the prescribed method does not suit either, because **BASIC 65
+  wants full control in reality** and would not tolerate the CIA being taken
+  away from it. It appears to prevent the CIA being reprogrammed at all, and
+  it must have a raster interrupt of its own.
+
+The engine cannot live without generating its own interrupts - the audio DMA
+alarms arrive at any time and have to be serviced - so "run on the raster
+BASIC already has" is not a fallback, it is a different engine.
+
+So: **listed as not supported, under investigation.** It goes in
+`FORIMPLEMENTERS.md` in those words, with the reasons, so nobody spends a
+weekend discovering the same three dead ends.
 
 ## george - the minimal embedder, and the third build target
 
