@@ -1223,13 +1223,143 @@ So: **listed as not supported, under investigation.** It goes in
 `FORIMPLEMENTERS.md` in those words, with the reasons, so nobody spends a
 weekend discovering the same three dead ends.
 
-## george - the minimal embedder, and the third build target
+## george - DONE, and the blob it embeds
 
-**Not started.** M3wP's, 2026-09-09. `rene` plays a file and `delia` takes a
-network; george does neither. It is the smallest program that links the engine,
-prints its `FEATURES LIST` and makes a sound.
+**Built and heard, 2026-09-09.** `rene` plays a file and `delia` takes a
+network; george does neither. It is the smallest program that links the engine
+and makes a sound.
 
-It earns its place three times:
+`make blob` produces **`obj/benito.bin`** - the engine with no program around
+it, linked at `$2000` with a sixteen slot jump table at its first byte.
+`make george` produces **`obj/george.prg`**, which `.incbin`s the blob, calls
+`INIT` and plays an A minor scale through `EVENT` with no bank, no song and no
+file. Neither is part of `make all`; rene and delia are the products.
+
+`src/benito.inc` is the published contract. An embedder includes that, places
+the blob, and needs no symbol table.
+
+### What is real and what is stubbed
+
+`INIT`, `SHUTDOWN`, `POLL`, `EVENT`, `TICK` and `CAPS` work. **`PLAY`,
+`STOP`, `LOADBANK`, `LOADFILE` and `SETTEMPO` answer carry set** - they want
+felicity's song reader and scott's bank path, neither of which is in the blob.
+The slots are reserved and the contract is fixed; the machinery is not. Carry
+is the answer everywhere so a caller tests rather than guesses.
+
+A note on for a channel with no patch takes the engine's DEFAULT patch, which
+is why `EVENT` alone makes sound and why the sound effect case needs nothing
+else.
+
+### Sizes, for anyone budgeting
+
+| | bytes |
+|---|---|
+| blob, everything in | 20,862 |
+| blob, no DAC | 14,522 |
+| blob, `DEF_SYN_CLOCK=2` | +1,900 |
+| george.prg, blob included | 27,007 |
+
+### `DEF_SYN_CLOCK` - the note table is TUNING
+
+`benitoInit`'s first act is `_benitoCalcSIDFreq`, which builds the whole SID
+frequency table from `valBenSIDCS`. PAL constants on an NTSC machine put every
+note **two thirds of a semitone sharp**, which is what M3wP heard as "pitchy".
+
+| | |
+|---|---|
+| 0 | ASSUME the compiled fallback, which is PAL |
+| 1 | PROBE `$D06F` bit 7. Exact for either standard as shipped. **The blob's default** |
+| 2 | MEASURE with `quincyAutoCal`. Two seconds, ~1,900 bytes, and the only one that survives a core whose dividers are not stock |
+
+austin defaults to 2, which is what rene and delia already do.
+
+**The engine never touches a screen** - an embedder's could be anywhere or
+absent - so in mode 2 it reports on the BORDER instead: fades up the C64 grey
+ladder, a colour per measurement pass, then GREEN for measured or RED for the
+fallback, then fades back. `$D020` is one fixed register on every machine,
+which is the whole difference. Between passes only: `_quincyMeasDMA` is
+counting cycles and a border write costs cycles.
+
+### The deployment M3wP is actually building for - 2026-09-09
+
+Two layouts, and the engine has to serve both. **This is the only place they
+are written down.**
+
+**Nominal**, with room for four or five screen layers and character tiles:
+
+    $010000  tiles
+    $012000  benito, MAPped back to $002000 on call
+    $019000  screen
+    $01E000  audio rings, $0400 per channel
+    $00F000  the shim, in bank 0 and never mapped out
+             colour RAM shifted 2K to make room
+    zppage   $02
+
+**Constrained**, if costs have to come down:
+
+    $00D000  audio rings BEHIND I/O, $0200 per channel
+             high code, then the shim, all in bank 0
+    benito   much smaller - OPL for drums, SID for music,
+             samples for SFX only
+
+Bank 0 is then I/O and core code. `fnmpage` and `bufpage` go unused in both -
+M3wP has their own loader.
+
+### A banked engine cannot own the interrupt vector
+
+The vector would point inside the blob, and the moment the shim maps the blob
+out that address holds whatever replaced it. The CIA fires and the CPU
+executes somebody else's bytes. **It does not fail cleanly.**
+
+So `BEN_CFG_NOIRQ` tells `INIT` to leave `$FFFE` alone, and the shim calls
+`BEN_TICK` from its own handler. `TICK` does everything the interrupt does,
+acknowledgement included - it reads `$DC0D` itself, because the engine
+programs CIA#1 and a shim that had to know which timer fired would break the
+day the engine changed timers.
+
+**Do not do both.** `NOIRQ` plus letting `INIT` take the vector ticks twice and
+doubles every tempo.
+
+**The alternative was costed and lost.** A resident `sandyIRQ`, so audio DMA
+alarms need no mapping, against mapping for everything: 512 byte halves at
+11kHz alarm about every 11.6ms across four channels, each costing roughly
+220us of refill, against a MAP round trip of some 22 cycles or 0.55us. A
+quarter of one percent - and the faster split would also have put engine code
+in the shim. **Just MAP.**
+
+### phyllis - the shim. NOT STARTED
+
+Resident, owns `$FFFE`, maps benito in and out. Its handler is george's plus
+two lines:
+
+        [map benito in]
+        JSR  BEN_TICK
+        [map benito out]
+
+It sizes the mapping from **`BEN_CAP_END`** at startup rather than from
+whatever it was built against - three segments at the moment - so a reflagged
+blob needs no phyllis rebuild.
+
+**The far-call is a separate thing.** A `JSRFAR`-alike is useful to a game
+developer whether or not they use benito, which is the sign it wants to be its
+own tool rather than a feature of ours. phyllis may use it; benito needn't know
+it exists.
+
+### What the loader still has to solve
+
+`stagebase` is **copied and ignored** - `VAL_REN_PBNKSTRT = $08000000` is
+hardcoded, and it does not bite only because `LOADBANK` and `LOADFILE` answer
+carry set. The moment a bank loader arrives in the blob that is the next
+`ringbase`-shaped gap. `benito.inc` says stored-not-used so nobody builds a
+layout around it meanwhile.
+
+M3wP's, 2026-09-09: **the loader may also be what puts the binaries in place**
+- blob and shim both - rather than them being baked into one image.
+
+### Why george earns its place
+
+It is the smallest program that links the engine, and:
+
 
 - it is what the flag combinations are actually built against, without dragging
   in the MIDI file reader or the network stack
@@ -1241,7 +1371,15 @@ It earns its place three times:
 A proper Austin Powers throwaway, and unlike amy, robbie and herbie the name
 carries nothing but the convention - which is right for what it is.
 
-### The contract, settled 2026-09-09
+### The contract, settled 2026-09-09 - AS BUILT, with two changes
+
+Two things moved once it met hardware, both recorded above: the struct gained
+a **`flags`** byte at the end, and **`BEN_CFG_NOIRQ`** lets an embedder keep
+the vector and call `BEN_TICK` themselves - which a banked engine has no
+choice about. `zppage` also joined the struct, since the engine's zero page
+has to be somewhere the embedder is not.
+
+The default is still exactly what this section describes.
 
 **`INIT` takes the vector**, not the first `PLAY`. M3wP's call, and it follows
 from the tick: the engine has to be ticking before anything sounds, so an
@@ -1253,12 +1391,18 @@ below.
 are copied out - the caller does not have to keep the struct alive, and nothing
 would tell them if they did.
 
-    BEN_CONFIG
-        size      .byte     ; sizeof - the version field
+    BEN_CONFIG                      as built
+        size      .byte     ; sizeof, this byte included
+        zppage    .byte     ; the engine's base page.  NOT $01
         bufpage   .byte     ; sector buffer, page aligned, 512 bytes
         fnmpage   .byte     ; filename buffer, one page
         ringbase  .dword    ; sample rings, 28 bit
         stagebase .dword    ; patch staging, attic
+        flags     .byte     ; BEN_CFG_NOIRQ
+
+HONOURED: `zppage` and `ringbase`, both with their wrong cases refused.
+STORED AND NOT YET USED: `bufpage`, `fnmpage`, `stagebase` - their consumers
+are the loaders, and `LOADBANK` and `LOADFILE` answer carry set.
 
 `size` is read first and nothing beyond it is touched, so the struct grows the
 way the reserved jump slots do: a game built against version 1 keeps working
@@ -1270,9 +1414,11 @@ line, and an unacknowledged one does not go unnoticed, it re-enters for ever.
 The engine saves the vector it found and chains to it, so an embedder installs
 theirs BEFORE calling `INIT` and keeps their raster untouched.
 
-**`SHUTDOWN` restores it.** Without that, a game that stops the music and
-returns to a menu leaves a handler pointing into an engine nobody is talking to
-- and it fails long after the code that caused it.
+**`SHUTDOWN` restores it** - and only if `INIT` took it, so an embedder who
+kept their own gets it left alone. Without the restore, a game that stops the
+music and returns to a menu leaves a handler pointing into an engine nobody is
+talking to, and it fails long after the code that caused it. The silencing
+happens either way, because the engine is sounding either way.
 
 ### The engine tick must not be gated by playback - found 2026-09-09
 
