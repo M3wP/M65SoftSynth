@@ -1907,8 +1907,16 @@ _sandyRunDMA:
 		STA	$D704
 		LDA	#>lstSndDMA
 		STA	$D701
+
+;	$D706, NOT $D705.  The list is inside the engine, and a
+;	banked engine is only at $2000 through the CPU's MAP -
+;	which the DMA does not follow.  $D705 would fetch the job
+;	list from flat $0002xxx, whatever the caller happens to
+;	have there.  $D706 is ETRIGMAPD: same trigger, but the
+;	list is read through the current CPU map, so it finds the
+;	engine wherever the shim put it.
 		LDA	#<lstSndDMA
-		STA	$D705
+		STA	$D706
 
 		RTS
 

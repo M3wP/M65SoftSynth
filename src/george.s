@@ -33,9 +33,11 @@
 ;the engine can be rebuilt, reflagged and reordered underneath it
 ;without george changing by a byte.
 ;
-;There is no MAP here and no shim.  The blob goes to $002000, which
-;the CPU can address, so george calls it directly.  Putting it in a
-;bank is what needs phyllis.
+;tony places BOTH: phyllis at $00FC00 where it stays put, and the
+;engine at $012000 where the CPU cannot reach it at all.  Every
+;call goes through the shim, which MAPs the engine over $2000 and
+;takes it away again - so george never sees it and the whole of
+;$2000 to $7FFF is george's between calls.
 
 	.setcpu		"4510"
 	.feature	leading_dot_in_identifiers, loose_string_term
@@ -47,11 +49,20 @@ DEF_RENE_USEMINI	=	0
 	.endif
 
 	.include	"benito.inc"
+	.include	"phyllis.inc"
 
 ;	The engine's base page.  george itself uses page zero, so the
 ;	two never meet - and the engine puts george's page back on the
 ;	way out of every entry anyway.
 VAL_GEO_ZPPAGE		=	$02
+
+;	Where tony puts the engine, and it has to agree with the
+;	address the MDTF was built with - see GEORGEENG in the
+;	Makefile.  Page aligned and inside the first megabyte,
+;	because a MAP offset is twenty bits.
+	.ifndef	VAL_GEO_ENGINE
+VAL_GEO_ENGINE		=	$00012000
+	.endif
 
 ;	Frames between one note and the next, at about 50Hz.
 VAL_GEO_TEMPO		=	20
@@ -69,25 +80,14 @@ VAL_GEO_TEMPO		=	20
 VAL_GEO_RINGBASE	=	$00000000
 	.endif
 
-;	Who owns the interrupt vector.
+;	The vector is PHYLLIS'S, and not by choice.  A banked
+;	engine's handler would be mapped out at the moment the CIA
+;	fired, so the shim takes $FFFE, forces BEN_CFG_NOIRQ on
+;	whatever config it is given, and calls the tick itself.
 ;
-;	0	the engine takes it and CHAINS to georgeIRQ below.
-;	1	george keeps it and calls BEN_TICK from its own
-;		handler.
-;
-;	The second is what a BANKED engine has to do - its handler
-;	would be mapped out when the CIA fired - and george proves the
-;	contract without a MAP, because the only thing MAP adds is
-;	bringing the blob in around the JSR.
-	.ifndef	VAL_GEO_OWNIRQ
-VAL_GEO_OWNIRQ		=	0
-	.endif
-
-	.if	VAL_GEO_OWNIRQ
+;	georgeIRQ still runs - phyllis chains to it exactly as the
+;	engine used to.
 VAL_GEO_CFGFLG		=	BEN_CFG_NOIRQ
-	.else
-VAL_GEO_CFGFLG		=	$00
-	.endif
 
 
 ;===========================================================
@@ -152,6 +152,24 @@ recGeoConfig:
 	.dword		VAL_GEO_RINGBASE	; ringbase
 	.dword		$00000000		; stagebase
 	.byte		VAL_GEO_CFGFLG		; flags
+
+
+;	The SHIM's record, which is what george actually inits.
+;	It carries the engine's, and phyllis copies that out to
+;	somewhere the engine can still see once it is mapped in.
+recGeoShim:
+	.byte		.sizeof(PHY_CONFIG)
+	.dword		VAL_GEO_ENGINE		; where tony put the engine
+
+;	Our map, which every call returns to.  All zero: george
+;	is in the C64 map and maps nothing of its own, so there
+;	is nothing to put back but the plain view.
+	.byte		$00			; maplo_a
+	.byte		$00			; maplo_x
+	.byte		$00			; maphi_y
+	.byte		$00			; maphi_z
+
+	.word		recGeoConfig		; the engine's own
 
 
 ;===========================================================
@@ -241,9 +259,9 @@ init:
 		STA	VEC_CPU_RESET + 1
 
 ;	And now the engine, which takes the interrupt from here.
-		LDA	#<recGeoConfig
-		LDX	#>recGeoConfig
-		JSR	BEN_INIT
+		LDA	#<recGeoShim
+		LDX	#>recGeoShim
+		JSR	PHY_INIT
 		BCS	fail
 
 		CLI
@@ -252,7 +270,7 @@ init:
 main:
 ;-----------------------------------------------------------
 ;	Everything a game's main loop owes the engine is this one call.
-		JSR	BEN_POLL
+		JSR	PHY_POLL
 
 ;	A frame edge, counted off the raster.  Nothing musical depends
 ;	on it - the engine keeps its own time - it is only how often
@@ -283,7 +301,7 @@ main:
 		TAX
 		LDY	#$00
 		LDA	#$80			; note off, channel 0
-		JSR	BEN_EVENT
+		JSR	PHY_EVENT
 
 		INC	idxGeoNote
 		LDA	idxGeoNote
@@ -304,7 +322,7 @@ main:
 		TAX
 		LDY	#100			; velocity
 		LDA	#$90			; note on, channel 0
-		JSR	BEN_EVENT
+		JSR	PHY_EVENT
 
 		JMP	main
 
@@ -346,19 +364,15 @@ georgeIRQ:
 ;	acknowledging is enough to prove the chain - if it were never
 ;	reached the machine would lock the first time the timer fired.
 ;
-;	WITH OWNIRQ this handler IS the whole of it, and the engine
-;	only runs because it is called.  A banked embedder maps the
-;	blob in either side of that JSR and changes nothing else.
+;	It is reached from PHYLLIS now rather than from the engine,
+;	and it cannot tell the difference: the shim ticks the engine,
+;	unmaps it, restores everything and chains here.
 
 		PHP
 		PHA
 		PHX
 		PHY
 		PHZ
-
-	.if	VAL_GEO_OWNIRQ
-		JSR	BEN_TICK
-	.endif
 
 		LDA	$D019
 		STA	$D019

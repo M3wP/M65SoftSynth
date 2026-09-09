@@ -111,11 +111,17 @@ BLOBOBJ   = $(OBJDIR)/benitolib.o
 GEORGE    = $(OBJDIR)/george.prg
 GEORGEOBJ = $(OBJDIR)/george.o
 GEORGEMDT = $(OBJDIR)/george.mdt
+SHIM      = $(OBJDIR)/phyllis.bin
+SHIMOBJ   = $(OBJDIR)/phyllis.o
 
-# Where tony puts the engine.  $002000 while there is no shim: the
-# CPU has to be able to reach it, so it goes to its own link address
-# in the C64 map.  phyllis is what makes $012000 possible.
-GEORGEENG = 002000
+# Where tony puts the engine.  Out of the CPU's reach entirely -
+# phyllis MAPs it over $2000 for the length of a call and takes it
+# away again.  Must agree with VAL_GEO_ENGINE in george.s.
+GEORGEENG = 012000
+
+# And the shim, which is resident and never mapped.  Top of bank 0,
+# under the CPU vectors at $FFFA.  Must agree with PHY_BASE.
+GEORGESHIM = 00FC00
 
 # 1K staging buffer tony reads through.  RAM once george has BASIC
 # and the KERNAL out of the map, and clear of the rings in bank 1.
@@ -133,6 +139,15 @@ BLOBSRC = \
 
 blob: $(BLOB)
 
+shim: $(SHIM)
+
+$(SHIMOBJ): $(SRCDIR)/phyllis.s $(SRCDIR)/phyllis.inc $(SRCDIR)/benito.inc
+	@mkdir -p $(OBJDIR)
+	cd $(SRCDIR) && $(AS) -o ../$(SHIMOBJ) phyllis.s
+
+$(SHIM): $(SHIMOBJ) $(SRCDIR)/phyllis.cfg
+	$(LDBIN) -C $(SRCDIR)/phyllis.cfg -o $(SHIM) $(SHIMOBJ)
+
 george: $(GEORGE) $(GEORGEMDT)
 
 $(BLOBOBJ): $(BLOBSRC)
@@ -145,7 +160,7 @@ $(BLOB): $(BLOBOBJ) $(SRCDIR)/benitolib.cfg
 # The blob is NOT a source of the .prg any more - george loads it.
 # tony and bigglesworth are, because they are linked in.
 $(GEORGEOBJ): $(SRCDIR)/george.s $(SRCDIR)/benito.inc \
-		$(SRCDIR)/tony.s $(SRCDIR)/bigglesworth.s
+		$(SRCDIR)/phyllis.inc $(SRCDIR)/tony.s $(SRCDIR)/bigglesworth.s
 	@mkdir -p $(OBJDIR)
 	cd $(SRCDIR) && $(AS) -o ../$(GEORGEOBJ) george.s
 
@@ -155,10 +170,15 @@ $(GEORGE): $(GEORGEOBJ) $(SRCDIR)/george.cfg
 # What george actually loads.  Put this on the SD card as
 # GEORGE.MDT - three characters, because the hypervisor's directory
 # record is 8.3 and a longer extension does not survive it.
-$(GEORGEMDT): $(BLOB) tools/mkmdtf.py
+# The shim goes FIRST, so that if a load is ever cut short the thing
+# that arrived is the resident half rather than an engine with no way
+# to reach it.
+$(GEORGEMDT): $(BLOB) $(SHIM) tools/mkmdtf.py
 	@mkdir -p $(OBJDIR)
 	python tools/mkmdtf.py -o $(GEORGEMDT) --intent george \
-		--buffer $(GEORGEBUF) --block $(BLOB)@$(GEORGEENG)
+		--buffer $(GEORGEBUF) \
+		--block $(SHIM)@$(GEORGESHIM) \
+		--block $(BLOB)@$(GEORGEENG)
 
 
 #-----------------------------------------------------------
