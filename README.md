@@ -48,6 +48,27 @@ that counter is not climbing the session is dead**, whatever the far end
 claims. [FORTESTERS.md](doc/FORTESTERS.md) has the rest, including the
 rtpMIDI quirk where Delia can appear twice after its address changes.
 
+### Sending it instruments
+
+Instruments travel as ordinary MIDI SysEx, so there are three ways in and none
+of them need the SD card:
+
+    python tools/mkbank.py sysex --mma test/demo1.mma --syx test/demo1.syx
+    python tools/deliasend.py --list          # who is out there
+    python tools/deliasend.py test/demo1.syx
+
+**`deliasend.py` talks straight to Delia over UDP** with no MIDI stack in the
+way - it finds her by name, paces each message against its ACK, and prints the
+whole conversation, so a refusal arrives with its reason attached instead of
+being inferred. That is what it is for.
+
+**Or send the `.syx` from your DAW**, if it has a SysEx send - most do, for the
+hardware synths the format was invented for. It goes down the session you
+already have open.
+
+**Or staple the bank to the song**, with `mkbank.py --mid`, so playing the file
+loads the instruments first. One file, nothing to prepare at the far end.
+
 ---
 
 ## Putting the engine in your own program

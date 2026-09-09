@@ -12,6 +12,20 @@ If you have written SID music before, the useful thing to know up front is what
 is *different*, not what is the same. This page is that.
 
 
+## What is in the zip
+
+| | |
+|---|---|
+| `rene65.prg` | the file player |
+| `delia65.prg` | the network synth |
+| `README.md` | what this is, and how to build it |
+| `LICENSE` | the terms - the networking half is MIT and yours to take |
+| `Rene and Delia.pdf` | the brochure |
+
+**Both programs load from BASIC 65.** Put them on the SD card and `RUN` them
+where the machine starts - there is no `GO64` step.
+
+
 ## What you are actually driving
 
 Everything in the René column is measured from the code, not estimated. The
@@ -46,7 +60,7 @@ tempo.
 2. Build the patches and the channel map in **InsDesigner**, then
    *File → Attach to MID*. That writes `yourfile.mma` — the MIDI file with an
    `M65D` device map chunk and an `M65B` patch bank appended.
-3. Put the `.mma` on the SD card beside `rene.prg` and run it.
+3. Put the `.mma` on the SD card beside `rene65.prg` and run it.
 
 `tools/mkbank.py` and `tools/mkmidi.py` do the same job from a command line if you
 would rather script it. Everything in `test/` was built that way and the two
@@ -63,15 +77,16 @@ Everything after the name is optional.
 
 ## Delia, on the network
 
-Same engine, no song. Run `delia.prg`, plug the MEGA65 into your network, and it
+Same engine, no song. Run `delia65.prg`, plug the MEGA65 into your network, and it
 comes up, takes an address and announces itself over Bonjour as **`DELIA-XXXX`**,
 where the four digits come from the machine's own MAC. Two MEGA65s on one desk
 get two different names without anybody configuring anything.
 
 Then either:
 
-- **Play it live.** Point rtpMIDI (Windows) or Audio MIDI Setup (macOS) at the
-  name in its directory, connect, and play. Nothing else to set up.
+- **Play it live.** Point **Audio MIDI Setup** (macOS), **rtpMIDI** (Windows)
+  or **rtpmidid** (Linux) at the name in its directory, connect, and play. iOS
+  has network MIDI built in. Nothing else to set up.
 - **Send it instruments.** `tools/mkbank.py sysex` turns an `.mma` into a `.syx`,
   and `tools/deliasend.py` finds Delia by name and sends it, straight over UDP:
 
@@ -80,6 +95,11 @@ Then either:
 
   `python tools/deliasend.py --list` shows what it can see. You should not need
   to type an address anywhere.
+
+  **Or send the `.syx` from your DAW**, if it has a SysEx send - most do, for
+  the hardware synths this was invented for. It is an ordinary SysEx dump and
+  it goes down the session you already have open. `deliasend.py` exists because
+  it shows the whole conversation, not because the DAW route does not work.
 - **Or staple them to the song.** `--mid` writes a MIDI file that carries its own
   instruments, so playing it into the session loads the bank first. One file, no
   SD card, nothing on the far end to prepare.
