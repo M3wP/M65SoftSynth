@@ -245,6 +245,7 @@ BEN_CAP_PITCH		=	2
 BEN_CAP_SID			=	3
 BEN_CAP_DAC			=	4
 BEN_CAP_CTRL		=	5
+BEN_CAP_END			=	6	; word - one past the engine's last byte
 
 ;	byte 1 - the devices built in
 BEN_CAPB_SID		=	$01
@@ -270,6 +271,16 @@ BEN_CAPB_PULSECLK	=	$08	; the tempo tick has work to do
 BEN_CAPB_DACENV		=	$01
 BEN_CAPB_LOOPSUP	=	$02
 BEN_CAPB_PAN		=	$04
+
+;	bytes 6 and 7 - ONE PAST the last byte the engine occupies, so
+;	a shim that maps it in can size the mapping from the engine
+;	rather than from whatever it was built against:
+;
+;		segments = (BEN_CAP_END - BEN_BASE + $1FFF) / $2000
+;
+;	ZERO means the engine is not a standalone blob and has no
+;	contiguous extent - which is what Rene and Delia report, since
+;	there the engine is interleaved with a player.
 
 ;	byte 5 - the channel controllers
 BEN_CAPB_EXPR		=	$01

@@ -1437,7 +1437,7 @@ valBenDbg0:
 ;	Assembled from the RESOLVED symbols, so it cannot disagree with
 ;	the build it sits in.  That is the whole reason it is here and
 ;	not in a table somebody maintains.
-VAL_BEN_CAPSIZE		=	6
+VAL_BEN_CAPSIZE		=	8
 
 recBenCaps:
 	.byte	VAL_BEN_CAPSIZE
@@ -1459,6 +1459,20 @@ recBenCaps:
 
 ;	b0 expression, b1 sustain pedal, b2 legato, b3 envelope CCs.
 	.byte	DEF_EFF_EXPR | (DEF_EFF_PEDAL << 1) | (DEF_EFF_LEGATO << 2) | (DEF_EFF_ENVCC << 3)
+
+;	ONE PAST THE LAST BYTE the engine occupies, so a shim mapping
+;	it in can work out how many 8K segments that is:
+;
+;		segments = (end - base + $1FFF) / $2000
+;
+;	Zero when the engine is not a standalone blob.  In Rene and
+;	Delia it is interleaved with a player and has no contiguous
+;	extent, and zero says so rather than inventing one.
+	.ifdef	BEN_BLOB
+	.word	benitoTop
+	.else
+	.word	$0000
+	.endif
 
 
 ;-----------------------------------------------------------

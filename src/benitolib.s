@@ -83,6 +83,11 @@ DEF_SYN_CLOCK		=	1
 	.error	"DEF_SYN_CLOCK must be 0 assume, 1 probe or 2 measure"
 	.endif
 
+;	This build IS the standalone blob, which is what lets the
+;	capability block report a contiguous extent.  Rene and Delia
+;	include the same engine and have none.
+BEN_BLOB		=	1
+
 	.include	"austin.s"
 
 ;	The published contract - the jump table addresses, BEN_CONFIG
@@ -855,5 +860,9 @@ _benLibIRQ:
 	.if	DEF_SYN_CLOCK = 2
 	.include	"quincy.s"
 	.endif
+
+;	One past the last byte, reported through BEN_CAP_END so a shim
+;	knows how much to map without being built against this blob.
+benitoTop:
 
 	.assert	* < $C000, error, "The engine blob has run past $C000"
