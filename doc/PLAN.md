@@ -273,7 +273,8 @@ remembering because both looked like engine faults:
 - **A 170ms kick against attacks of 51ms, 346ms and 2.7s.** Two of the four
   test points were over before the envelope had done anything, so three hits
   sounded nearly the same and the report was "it barely fades". The sample has
-  to outlast the longest thing being measured; note 36 is the 1252ms kick now.
+  to outlast the longest thing being measured; note 36 is the open kick, cut at
+  1250ms.
 - **An "ordinary hit" that was not.** Part 4 set CC 73 and never put it back,
   so the hit meant to prove the channel had recovered was itself running a
   346ms attack. It came out quiet, which is exactly the symptom that part
@@ -2006,6 +2007,36 @@ hypothesis:**
 Keep a copy of the `.syx` before and after the next big drum map edit. It
 decodes to the exact entry list, so it settles saved-versus-displayed without
 depending on what anyone remembers seeing.
+
+### Commercial builds need a registered manufacturer ID
+
+Waits on the first commercial interest - a licensee, or selling Delia or René
+ourselves.
+
+**`$7D` is the non-commercial ID**, correct for everything free and wrong in
+anything sold. A product needs an ID registered to whoever sells it: $240 from
+the MIDI Association, one time and permanent ("SysEx ID Only" on
+https://midi.org/membership, after a free individual membership). Older pages,
+the Association's own About page among them, still say annual; the membership
+page is the current one.
+
+- **We pay it** when we sell anything ourselves.
+- **A licensee pays for their own.** The commercial agreement should require
+  replacing `$7D` with an ID registered to them before they distribute.
+
+**The work: the frame has to take a three byte ID.** IDs issued now are
+`00 xx xx`, and everything that reads `F0 7D 44 01 ...` assumes one byte:
+
+| Where | What |
+|---|---|
+| `src/scott.s` | `VAL_SCO_MFR`, and the parser that matches it |
+| `tools/insdesigner/InsDesignerRecords.pas` | `SYX_MFR` |
+| `tools/mkbank.py` | `SYX_MFR` |
+| `tools/scottcheck.py` | `VAL_SCO_MFR` |
+| `tools/deliasend.py` | a literal `0x7D` in a compare - give it a constant |
+
+Make the ID a build setting, one or three bytes, so the free build stays `$7D`
+and a commercial build is the same source with a different value.
 
 ## Loose ends
 
