@@ -281,9 +281,9 @@ behaving exactly as a tracker would.
 `tools/mkbank.py` writes both chunks, and **a sample's filename is where its
 own facts live**:
 
-    Trumpet 44100 C4 8s [42092 1770].raw
+    Saw 44100 C4 8s [42092 2697].raw
 
-Name, rate, root key, 8-bit signed, and a loop at sample 42092 for 1770 samples.
+Name, rate, root key, 8-bit signed, and a loop at sample 42092 for 2697 samples.
 The rate and format half of that convention is old; the root key and the loop
 were added when a fixture needed a sustained instrument and there was no way to
 ask for one. Every part after the name is optional and the older names still

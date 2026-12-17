@@ -185,10 +185,10 @@ def parse_note(tok):
 def parse_smpname(path):
     """Pull what a sample says about itself out of its filename.
 
-        Trumpet 44100 C4 8s [42092 1770].raw
+        Saw 44100 C4 8s [42092 2697].raw
 
-    is a trumpet, 44100Hz, rooted at middle C, 8 bit signed, looping at
-    sample 42092 for 1770 samples.  The rate and the format half of this
+    is a saw, 44100Hz, rooted at middle C, 8 bit signed, looping at
+    sample 42092 for 2697 samples.  The rate and the format half of this
     convention predate the rest by a long way - the loop was simply the
     part nobody could express, so it lived in somebody's head instead,
     and the root key was left at 60 and hoped for.
@@ -1390,7 +1390,7 @@ def main():
                     help='give sample patch IDX a loop, overriding what '
                          'its filename says.  Counted in SAMPLES, not '
                          'bytes - the synth doubles them itself for a 16 '
-                         'bit patch.  e.g. 0=42092,1770')
+                         'bit patch.  e.g. 0=42092,2697')
     ap.add_argument('--name', action='append', metavar='IDX=NAME',
                     help='rename sample patch IDX, overriding its '
                          'filename.  The three are Kick, Snare and Hat '

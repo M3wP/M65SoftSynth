@@ -648,13 +648,13 @@ def env1():
 def loop1():
     """CC 67 and CC 80, loop suppression, on a sample channel.
 
-    The trumpet loops at sample 42092 for 1770, and is 63184 long - so
+    The saw loops at sample 42092 for 2697, and is 64111 long - so
     there are 19322 samples of TAIL, about 440ms, that normal playback
     never reaches.  The loop runs until something stops it and playback
     never gets past it.  Suppressing the loop is the only way to hear
     that tail, which is the whole point: one sample, two endings.
 
-        ch 9   DAC voice 0, the looping trumpet
+        ch 9   DAC voice 0, the looping sampled saw
 
     Every note is six seconds long, which is four times the sample, so
     anything still sounding at the end of one is sounding because it
@@ -666,7 +666,7 @@ def loop1():
             through its tail about 440ms later and then be SILENT for
             the remaining four seconds, with no click and no cut.
         2   CC 80 down BEFORE the note.  Same ending, but from the
-            first pass - one second and a half of trumpet, then
+            first pass - one second and a half of saw, then
             silence.  Two controller numbers, one control.
         3   CC 121, then the reference again.  It must loop like part
             0 did, which is what says the pedal lifts.
@@ -715,7 +715,7 @@ def port1():
     one that exists to show what happens when you do not.
 
         ch 0   SID0 voice 0, a sustained saw
-        ch 9   DAC voice 0, the looping trumpet
+        ch 9   DAC voice 0, the looping sampled saw
 
     An octave each way, because a glide you have to strain for is not a
     glide you can tell is wrong.  Each device gets four parts:

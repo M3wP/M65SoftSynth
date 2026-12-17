@@ -430,6 +430,10 @@ two seconds into a sounding note cleared `flgSndLoop0` on the tick it arrived
 and the voice stopped 550ms later against 531ms predicted, four seconds before
 its own note off.
 
+The trumpet has since been replaced by a generated saw, because its source does
+not allow redistribution. The saw keeps the loop start and the 19322 samples of
+tail, so these timings still hold.
+
 ### The original sketch, kept for the reasoning
 
 Loop suppression, CC 80
