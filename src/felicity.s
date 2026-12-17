@@ -1,10 +1,9 @@
-;	SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual
+;	SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR LicenseRef-M65-SoftSynth-Commercial
 ;	Copyright (c) 2026 Daniel England (M3wP)
 ;
-;	All rights reserved pending commercial terms.  Intended to be
-;	dual licensed - free for non-commercial use, separate terms
-;	for commercial.  See LICENSE.  Ask; for anything
-;	non-commercial the answer is very likely yes.
+;	Free for non-commercial use under PolyForm Noncommercial
+;	1.0.0.  Commercial use needs a licence from the copyright
+;	holder.  See LICENSE.
 
 ;===========================================================
 ;Felicity

@@ -89,8 +89,8 @@ deliberately.
 
 ## Licensing, in two parts
 
-**The networking is free for anyone to use in anything. The synth is not,
-yet.** [LICENSE](LICENSE) has the detail.
+**The networking is free for anyone to use in anything. The synth is free
+for anything that does not make money.** [LICENSE](LICENSE) has the detail.
 
 **MIT** — the Ethernet stack, DHCP, AppleMIDI, mDNS, the SD card and D81
 readers, the loader and the shim for calling a banked engine, and the test
@@ -99,8 +99,10 @@ network or needs to read a file off the card, this is yours with no obligation
 beyond keeping the notice. Nobody on this platform should have to write an
 Ethernet stack again.
 
-**Dual licensed, commercial terms pending** — the engine, the device modules,
-the players and the editor.
+**Free for non-commercial use** under PolyForm Noncommercial 1.0.0, with a
+commercial licence for anything that earns money — the engine, the device
+modules, the players and the editor. The music you make with them is yours,
+but making music to sell counts as commercial use of the software.
 
 **Daniel England (M3wP)**, Ecclestial Solutions. The globe in the logo is
 NASA's Blue Marble 2002, by Robert Simmon and Reto Stöckli.
