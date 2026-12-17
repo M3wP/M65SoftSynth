@@ -1,6 +1,6 @@
 # Licensing
 
-Copyright (c) 2026 M3wP.
+Copyright (c) 2026 Daniel England (M3wP).
 
 This repository is licensed in **two parts**, on purpose.
 
@@ -16,8 +16,13 @@ The networking is free for anyone to use in anything. The synth is not, yet.
     src/frau.s          mDNS / Bonjour responder
     src/bigglesworth.s  SD card DOS replacement
     src/minime.s        D81 DOS replacement
+    src/tony.s          MDTF loader - places blocks anywhere in memory
+    src/phyllis.s       the shim between a banked engine and its caller
+    src/phyllis.inc     its published contract
     tools/deliasend.py  AppleMIDI discovery and SysEx sender
     tools/fraucheck.py  decodes frau.s's mDNS table and checks it
+    tools/mkmdtf.py     builds the MDTF files tony loads
+    tools/devscan.py    lists where the engine branches on device
     tools/patchfile.py  line ending tool, of no interest to anybody else
 
 These carry `SPDX-License-Identifier: MIT` and the full text is at the end of
@@ -64,9 +69,12 @@ Attribution is kept in the module headers, and contributing improvements back
 is worth doing, for the same reason: not because anybody imposed it, but
 because it is true and because it is how this ends up being worth having done.
 
-Everything else in the MIT list is original work. `bigglesworth.s` and
-`minime.s` in particular are not ports of anything; they were written here
-and are MIT because a DOS replacement is infrastructure, not instrument.
+Everything else in the MIT list is original work. `bigglesworth.s`,
+`minime.s` and `tony.s` are not ports of anything; the copyright holder wrote
+them in 2021 as Ecclestial Solutions (M3wP/ECC), and they are MIT because a
+DOS replacement and a loader are infrastructure, not instrument. The shim,
+`phyllis`, is MIT so that anything can call a banked engine the way Rene and
+Delia do.
 
 
 ## The synth: dual licensed, commercial terms pending
@@ -79,6 +87,12 @@ and are MIT because a DOS replacement is infrastructure, not instrument.
     src/basil.s         screen output
     src/quincy.s        clock calibration
     src/munch.s         machine setup and audio mixer
+    src/amy.s           the audio DMA device - four sample voices
+    src/robbie.s        the SID device - twelve voices on four chips
+    src/herbie.s        the OPL2 device
+    src/sandy.s         sample streaming out of attic RAM
+    src/george.s        the smallest program that embeds the engine
+    src/benitolib.s     the engine as a standalone blob
     tools/              everything not listed as MIT above
     doc/                the M65B and M65D formats, and everything else
 
@@ -86,6 +100,11 @@ and are MIT because a DOS replacement is infrastructure, not instrument.
                         holder and covered by the same terms
 
 These carry `SPDX-License-Identifier: LicenseRef-M65-SoftSynth-Dual`.
+
+**So does anything in the repository not listed as MIT above**, whether or
+not it carries a header - the Makefile and the linker `.cfg` files included.
+They are not needed to use the MIT files, which assemble with ca65 under any
+build of your own.
 
 **All rights reserved pending commercial terms.** I intend to dual license
 this work - free for non-commercial use, with a separate licence for
@@ -119,7 +138,7 @@ everything it drops rather than dropping it silently.
 
 ## MIT License
 
-Copyright (c) 2026 M3wP
+Copyright (c) 2021, 2026 Daniel England (M3wP)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

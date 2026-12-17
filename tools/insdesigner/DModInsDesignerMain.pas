@@ -633,7 +633,7 @@ procedure TInsDesignerMainDMod.ActHelpAboutExecute(Sender: TObject);
             + 'Instrument and device designer for Rene and Delia,'
             + LineEnding + 'the MEGA65 network MIDI synthesiser.'
             + LineEnding + LineEnding
-            + 'Copyright (c) 2026 M3wP.  All rights reserved pending'
+            + 'Copyright (c) 2026 Daniel England (M3wP).  All rights reserved pending'
             + LineEnding + 'commercial terms - see LICENSE.',
             mtInformation, [mbOK], 0);
 	end;

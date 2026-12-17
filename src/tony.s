@@ -1,5 +1,5 @@
 ;	SPDX-License-Identifier: MIT
-;	Copyright (c) 2026 M3wP
+;	Copyright (c) 2021, 2026 Daniel England (M3wP)
 ;
 ;	Free for anything, including commercial use, provided the
 ;	notice stays attached.  See LICENSE.
@@ -7,8 +7,8 @@
 ;===========================================================
 ;tony - MDTF (MEGA Data Transport File) loader
 ;
-;Derived from MDTF 0.03A by Daniel England of Ecclestial
-;Solutions, 2021, relicensed by the author.
+;Derived from MDTF 0.03A, by the same author as Daniel
+;England of Ecclestial Solutions (M3wP/ECC), 2021.
 ;
 ;-----------------------------------------------------------
 ;

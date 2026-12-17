@@ -1,5 +1,5 @@
 ;	SPDX-License-Identifier: MIT
-;	Copyright (c) 2026 M3wP
+;	Copyright (c) 2021, 2026 Daniel England (M3wP)
 ;
 ;	Free for anything, including commercial use, provided the
 ;	notice stays attached.  See LICENSE.
@@ -8,9 +8,7 @@
 ;miniME simplified DOS replacement for MEGA65
 ;
 ;Version 0.12A
-;Written by Daniel England of Ecclestial Solutions.
-;
-;Copyright 2021, Daniel England. All Rights Reserved.
+;Written by Daniel England of Ecclestial Solutions (M3wP/ECC).
 ;
 ;-----------------------------------------------------------
 ;
