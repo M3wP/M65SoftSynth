@@ -50,8 +50,11 @@ TESTS = 'Delia Tests.zip'
 #   wrong reason in a comment propagates into the code that trusts it.
 EXCLUDE = {
     '_covers', 'bangkok', 'heyyou', 'robot', 'children',
-    '_sbi', '_opl',
+    '_sbi', '_opl', 'olskool',
 }
+
+#   olskool is ours or public domain, but its samples have no recorded
+#   source each.  It ships in its own demo download, not here.
 
 #   _opl is on that list for the same reason .gitignore has it, and it
 #   was a real hole until it was: this walks the FILESYSTEM, not git,
