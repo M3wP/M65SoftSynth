@@ -1,5 +1,8 @@
 # René and Delia
 
+<p align="center"><img src="doc/logo/Ecclestial%20SS%20m65%2080.png"
+alt="Ecclestial Software Solutions" width="480"></p>
+
 A software synthesizer for the MEGA65. **Twenty-five voices across three
 separate pieces of hardware, playing at once** — twelve SID voices on four
 chips, four sample channels on the audio DMA, and nine FM voices on the OPL2
@@ -89,14 +92,18 @@ deliberately.
 **The networking is free for anyone to use in anything. The synth is not,
 yet.** [LICENSE](LICENSE) has the detail.
 
-**MIT** — the Ethernet stack, DHCP, AppleMIDI, mDNS, and the SD card and D81
-readers. Take them. If you are writing anything for the MEGA65 that needs a
+**MIT** — the Ethernet stack, DHCP, AppleMIDI, mDNS, the SD card and D81
+readers, the loader and the shim for calling a banked engine, and the test
+files. Take them. If you are writing anything for the MEGA65 that needs a
 network or needs to read a file off the card, this is yours with no obligation
 beyond keeping the notice. Nobody on this platform should have to write an
 Ethernet stack again.
 
 **Dual licensed, commercial terms pending** — the engine, the device modules,
 the players and the editor.
+
+**Daniel England (M3wP)**, Ecclestial Solutions. The globe in the logo is
+NASA's Blue Marble 2002, by Robert Simmon and Reto Stöckli.
 
 ---
 
