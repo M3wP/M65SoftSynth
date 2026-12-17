@@ -854,6 +854,16 @@ Said plainly, because you will find these anyway:
   address stops wandering, or delete the stale participant and reconnect from
   the directory entry. Do not connect to the second entry while the first is
   live - Delia tracks one peer, so you would simply move the session.
+- **On ICS, a phone or tablet cannot see Delia at all.** It is on your WiFi;
+  Delia is on the PC's private 192.168.137.x network behind it. Bonjour does
+  not cross from one to the other, and ICS lets connections out but not in, so
+  the app never lists `DELIA-XXXX` and cannot reach it by address either.
+  **Workaround, confirmed with TouchDAW on Android:** connect the app to the
+  PC's rtpMIDI session instead, and let the PC carry it on to Delia - TouchDAW
+  does this from one of its MIDI ports set to the PC's session. **Do not bridge
+  the PC's network adapters** to get round it: that breaks ICS and takes the
+  PC's internet with it. With the MEGA65 plugged into the router, phone and
+  Delia share a network and should connect directly - not yet tried.
 
 
 ## The tests
