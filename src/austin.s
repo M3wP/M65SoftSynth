@@ -1076,23 +1076,23 @@ DEF_SYN_TTY		=	0
 ;...........................................................
 	.macro	__TTY_S	text
 	.if	DEF_SYN_TTY
-	.local	str, over
+	.local	@str, @over
 		PHA
 		PHX
 		PHY
 
-		LDX	#<str
-		LDY	#>str
+		LDX	#<@str
+		LDY	#>@str
 		JSR	ttyMsg
 
 		PLY
 		PLX
 		PLA
 
-		BRA	over
+		BRA	@over
 
-str:
+@str:
 		.byte	text, $0D, $0A, $00
-over:
+@over:
 	.endif
 	.endmacro

@@ -510,6 +510,15 @@ init:
 		CLD
 		SEI
 
+;	The stack.  BASIC 65 leaves it sixteen bit and part used, and
+;	exomizer's C65 decruncher ran in page 1.  Safe because init is
+;	reached by JMP and never returns.
+		LDY	#$01
+		TYS
+		LDX	#$FF
+		TXS
+		SEE
+
 ;	THE MACHINE AS WE NEED IT, whatever we arrived from.  A C64
 ;	mode boot leaves all of this already true; BASIC 65 does not,
 ;	and a release build is launched from there.
@@ -542,6 +551,11 @@ init:
 
 ;	Setup Mega65 features and speed
 		JSR	initM65IOFast
+
+;	No C65 ROM banked in.  BASIC 65 can leave $D030 set, and its
+;	ROM bits win over $01 - a C64 mode start always finds it clear.
+		LDA	#$00
+		STA	$D030
 
 ;	Disable ROM write-protect
 		LDA	#$70
@@ -579,18 +593,14 @@ init:
 		STA	Z:ptrBigglesFNmHi
 	.endif
 
-;	make sure that the IO port is set to output
-;	The CPU PORT, not zero page - $0000 and $0001 are intercepted by
-;	the processor itself.  a: forces absolute so they cannot follow
-;	the base page, which is exactly what must not happen here.
+;	BASIC and KERNAL out of the map, before anything reads $E000
+;	and up - the screen and Nigel's frame buffers at $EA00 and
+;	$F200 are there, and the IRQ vector has to be read from RAM
+;	once felicitySafeIRQ has written it.
 		LDA	a:$00
 		ORA	#$07
 		STA	a:$00
 
-;	Exclude BASIC and KERNAL from the memory map.  Rene does this
-;	inside initIRQ; Delia needs it much earlier, because Nigel's
-;	frame buffers live at $EA00 and $F200 and the CPU has to see
-;	RAM there rather than the KERNAL.
 		LDA	#$1D
 		STA	a:$01
 
@@ -603,7 +613,7 @@ init:
 ;	quincyAutoCal ends with CLI, and Delia has no player IRQ to
 ;	come back to yet.  Somewhere to land, and nothing left able
 ;	to raise an interrupt, before that happens.
-		JSR	_deliaSafeIRQ
+		JSR	felicitySafeIRQ
 
 ;	Measure the clock BEFORE benitoInit, which builds the note
 ;	table from it.  It is also what the session clock will be
@@ -1717,12 +1727,6 @@ _deliaLoadBank:
 
 
 ;-----------------------------------------------------------
-deliaNOP:
-;-----------------------------------------------------------
-		RTI
-
-
-;-----------------------------------------------------------
 deliaIRQ:
 ;-----------------------------------------------------------
 ;	One millisecond.
@@ -2218,52 +2222,6 @@ _deliaStartIRQ:
 	.endif
 
 		CLI
-
-		RTS
-
-
-;-----------------------------------------------------------
-_deliaSafeIRQ:
-;-----------------------------------------------------------
-;	Somewhere harmless for an interrupt to land, and nothing
-;	left that can raise one.
-;
-;	Rene gets away without this because it installs a real
-;	handler before it ever enables interrupts.  Delia has no
-;	player IRQ until the session module brings its tick, but
-;	quincyAutoCal still ends with CLI - so between here and
-;	there, $FFFE has to point at something.
-;
-;	An RTI stub on its own is not enough.  An interrupt that is
-;	never acknowledged simply fires again on the way out of the
-;	handler, and the machine locks solid in a loop that looks
-;	nothing like a missing vector.  So the sources are masked as
-;	well as vectored.
-
-		LDA	#<deliaNOP
-		STA	VEC_CPU_IRQ
-		STA	VEC_CPU_NMI
-		STA	VEC_CPU_RESET
-		LDA	#>deliaNOP
-		STA	VEC_CPU_IRQ + 1
-		STA	VEC_CPU_NMI + 1
-		STA	VEC_CPU_RESET + 1
-
-;	No raster or sprite interrupts, and acknowledge anything the
-;	ROM left pending on the way in
-		LDA	#$00
-		STA	$D01A
-		LDA	#$0F
-		STA	$D019
-
-;	Both CIAs quiet.  CIA#2 is the NMI source, and an NMI cannot
-;	be masked at the CPU - only at the chip.
-		LDA	#%01111111
-		STA	$DC0D
-		STA	$DD0D
-
-		LDA	$DC0D
-		LDA	$DD0D
 
 		RTS
 

@@ -175,6 +175,52 @@ readKeyIn:
 
 
 ;-----------------------------------------------------------
+felicitySafeIRQ:
+;-----------------------------------------------------------
+;	Somewhere harmless for an interrupt to land, and nothing left
+;	that can raise one.  Needed before the first CLI, which is in
+;	quincyAutoCal.
+;
+;	BASIC 65 runs its interrupt off the VIC raster, not CIA#1, so
+;	masking $DC0D alone leaves it live.  Never acknowledged, it
+;	fires again on the way out of every handler and the main loop
+;	never runs - the program draws and then ignores the keyboard.
+
+		LDA	#<felicityNOP
+		STA	VEC_CPU_IRQ
+		STA	VEC_CPU_NMI
+		STA	VEC_CPU_RESET
+		LDA	#>felicityNOP
+		STA	VEC_CPU_IRQ + 1
+		STA	VEC_CPU_NMI + 1
+		STA	VEC_CPU_RESET + 1
+
+;	No raster or sprite interrupts, and acknowledge anything the
+;	ROM left pending
+		LDA	#$00
+		STA	$D01A
+		LDA	#$0F
+		STA	$D019
+
+;	Both CIAs quiet.  CIA#2 is the NMI source, and an NMI cannot
+;	be masked at the CPU - only at the chip.
+		LDA	#%01111111
+		STA	$DC0D
+		STA	$DD0D
+
+		LDA	$DC0D
+		LDA	$DD0D
+
+		RTS
+
+
+;-----------------------------------------------------------
+felicityNOP:
+;-----------------------------------------------------------
+		RTI
+
+
+;-----------------------------------------------------------
 getFileName:
 ;-----------------------------------------------------------
 ;	Start empty, every time.
@@ -205,6 +251,10 @@ getFileName:
 		LDA	#$14
 		STA	strRenFNam
 
+@loop0:
+;	Both pointers again on every pass.  felicityIdle is free to use
+;	them - Delia's mDNS and session display do - so a key typed
+;	after a packet would otherwise draw their string, not ours.
 		LDA	#<(ADDR_SCREEN + 2 * 80)
 		STA	ptrScreen
 		LDA	#>(ADDR_SCREEN + 2 * 80)
@@ -215,7 +265,6 @@ getFileName:
 		LDA	#>strRenFNam
 		STA	ptrTemp0 + 1
 
-@loop0:
 		JSR	displayPString
 
 		LDY	valRenDummy

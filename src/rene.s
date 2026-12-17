@@ -216,6 +216,15 @@ init:
 		CLD
 		SEI
 
+;	The stack.  BASIC 65 leaves it sixteen bit and part used, and
+;	exomizer's C65 decruncher ran in page 1.  Safe because init is
+;	reached by JMP and never returns.
+		LDY	#$01
+		TYS
+		LDX	#$FF
+		TXS
+		SEE
+
 ;	THE MACHINE AS WE NEED IT, whatever we arrived from.  A C64
 ;	mode boot leaves all of this already true; BASIC 65 does not,
 ;	and a release build is launched from there.
@@ -254,6 +263,11 @@ init:
 
 ;	Setup Mega65 features and speed
 		JSR	initM65IOFast
+
+;	No C65 ROM banked in.  BASIC 65 can leave $D030 set, and its
+;	ROM bits win over $01 - a C64 mode start always finds it clear.
+		LDA	#$00
+		STA	$D030
 		__TTY_S	"OK  M65 IO + FAST"
 
 ;	Disable ROM write-protect
@@ -302,12 +316,26 @@ init:
 		STA	Z:ptrBigglesFNmHi
 	.endif
 
+;	BASIC and KERNAL out of the map, before anything reads $E000
+;	and up - the screen is there, and the IRQ vector has to be
+;	read from RAM once felicitySafeIRQ has written it.
+		LDA	a:$00
+		ORA	#$07
+		STA	a:$00
+
+		LDA	#$1D
+		STA	a:$01
+
 		JSR	initState
 		__TTY_S	"OK  initState"
 		JSR	initScreen
 		__TTY_S	"OK  initScreen"
 		JSR	initAudio
 		__TTY_S	"OK  initAudio"
+
+;	quincyAutoCal ends with CLI, and the player's handler is not
+;	installed until initIRQ.
+		JSR	felicitySafeIRQ
 
 ;	Measure the clock BEFORE benitoInit, which builds the note
 ;	table from it.  Two seconds, and it is what makes a core change
@@ -2282,18 +2310,6 @@ initIRQ:
 		STA	VEC_CPU_NMI
 		LDA	#>plyrNOP
 		STA	VEC_CPU_NMI + 1
-
-;	make sure that the IO port is set to output
-;	The CPU PORT, not zero page - $0000 and $0001 are intercepted by
-;	the processor itself.  a: forces absolute so they cannot follow
-;	the base page, which is exactly what must not happen here.
-		LDA	a:$00
-		ORA	#$07
-		STA	a:$00
-
-;	Now, exclude BASIC + KERNAL from the memory map
-		LDA	#$1D
-		STA	a:$01
 
 ;	Unset all CIA#1 IRQ sources
 		LDA	#%01111111
