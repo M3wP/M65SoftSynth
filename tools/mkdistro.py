@@ -279,6 +279,7 @@ def build_beta(quiet):
     #   tester is most likely to forward to somebody else.
     for src, name in (
             (rel('doc', 'FORTESTERS.md'), 'FORTESTERS.md'),
+            (rel('doc', 'IPAD.md'), 'IPAD.md'),
             (rel('README.md'), 'README.md'),
             (rel('LICENSE'), 'LICENSE'),
             (rel('doc', 'Rene and Delia.pdf'), 'Rene and Delia.pdf')):

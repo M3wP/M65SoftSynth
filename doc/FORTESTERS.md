@@ -19,6 +19,7 @@ is *different*, not what is the same. This page is that.
 | `rene65.prg` | the file player |
 | `delia65.prg` | the network synth |
 | `README.md` | what this is, and how to build it |
+| `IPAD.md` | Delia from an iPad, with no computer - untested so far |
 | `LICENSE` | the terms - the networking half is MIT and yours to take |
 | `Rene and Delia.pdf` | the brochure |
 
@@ -86,7 +87,9 @@ Then either:
 
 - **Play it live.** Point **Audio MIDI Setup** (macOS), **rtpMIDI** (Windows)
   or **rtpmidid** (Linux) at the name in its directory, connect, and play. iOS
-  has network MIDI built in. Nothing else to set up.
+  has network MIDI built in. Nothing else to set up. For an iPad with no
+  computer at all, banks included, see [IPAD.md](IPAD.md) - and if you try it,
+  tell us, because nobody has yet.
 - **Send it instruments.** `tools/mkbank.py sysex` turns an `.mma` into a `.syx`,
   and `tools/deliasend.py` finds Delia by name and sends it, straight over UDP:
 

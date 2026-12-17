@@ -56,6 +56,7 @@ LF_FILES = {
     'doc/DEVICEMAP.md',
     'doc/FORTESTERS.md',
     'doc/HISTORY.md',
+    'doc/IPAD.md',
     'doc/OPL.md',
     'doc/OPLDESIGNER.md',
     'doc/PLAN.md',
