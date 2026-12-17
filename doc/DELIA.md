@@ -675,6 +675,10 @@ Confirm the range with `ipconfig` on the Windows side, looking at the adapter
 marked as shared. If ICS has been told to use something else, `valNigIP` in
 `nigel.s` is the one line to change.
 
+When the `DHCP` line says `NO SERVER` on ICS, the usual cause is ICS itself
+having stopped sharing; the check and the fix are in
+[FORTESTERS.md](FORTESTERS.md), *Plugged into a Windows PC*.
+
 This also explains why the tcpipstack worked here before: ICS runs a DHCP
 server, so the stack was handed a correct address automatically. M1 is the only
 step that skips DHCP, which is precisely why it is the one that had to be told.

@@ -113,6 +113,45 @@ climbing, the session is dead whatever the far end claims.
 The full protocol - the device transaction, the record types, the reserved space
 for OPL - is in [DELIA.md](DELIA.md).
 
+### Plugged into a Windows PC (Internet Connection Sharing)
+
+If the MEGA65's cable goes into a PC instead of a router, the PC has to hand out
+the address, and on Windows that is **Internet Connection Sharing**. It is
+fragile, and when it fails it fails quietly: Delia's `DHCP` line says
+**`NO SERVER - FIXED ADDRESS`** and the synth comes up on its compiled address
+instead.
+
+That is not Delia. It asks six times over about 24 seconds and then gives up
+gracefully. The usual cause is that ICS is not actually sharing any more, and
+the giveaway is that everything still *looks* right: the PC's Ethernet adapter
+keeps **192.168.137.1** after ICS stops, so `ipconfig` shows nothing wrong.
+
+**Check whether anything is answering.** In a command prompt:
+
+    netstat -ano -p udp | findstr ":67"
+
+ICS working prints a line with `192.168.137.1:67`. Nothing printed means no
+DHCP server, whatever the Services window says - the ICS service can be
+*running* with no connection shared.
+
+**Turn sharing back on.** `Win+R`, `ncpa.cpl`, then the adapter that reaches
+the internet (usually WiFi) → **Properties** → **Sharing**. Tick **Allow other
+network users to connect through this computer's Internet connection** and pick
+the Ethernet adapter the MEGA65 is on. If it is already ticked, untick it, press
+OK, and tick it again. Run the `netstat` line again, then restart Delia.
+
+**Make it survive a reboot.** Out of the box, Windows 10 and 11 drop ICS on
+restart. Once, from an **administrator** prompt:
+
+    reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\SharedAccess" /v EnableRebootPersistConnection /t REG_DWORD /d 1 /f
+    sc.exe config SharedAccess start= auto
+
+In PowerShell it has to be `sc.exe`: plain `sc` there is `Set-Content`, and it
+fails with a confusing error about a positional parameter.
+
+ICS also hands out a new address on every restart. That is harmless to Delia,
+but see *rtpMIDI can list Delia twice* below.
+
 
 ## Channels are not fixed to voices
 
