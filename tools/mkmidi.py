@@ -849,12 +849,13 @@ def denv1():
     Everything here is note 36 bar one snare, so anything that changes
     is the controller and nothing else.
 
-    Note 36 is deliberately the LONG kick, 1252ms.  The first version
-    of this used the synthesised 170ms one and could not test its own
-    subject: an attack of 346ms against 170ms of audio never gets past
-    half way, and one of 2.7s never starts, so three of the four test
-    points sounded nearly the same and the fixture looked like an
-    engine fault.  The sample has to outlast the longest thing being
+    Note 36 is deliberately a LONG kick, the open one cut at 1250ms.
+    It once got that length by playing a short kick an octave down.  The
+    first version of this used the synthesised 170ms one and could not
+    test its own subject: an attack of 346ms against 170ms of audio
+    never gets past half way, and one of 2.7s never starts, so three of
+    the four test points sounded nearly the same and the fixture looked
+    like an engine fault.  The sample has to outlast the longest thing being
     measured.
 
         0   the kit as designed - four hits, nothing sent
