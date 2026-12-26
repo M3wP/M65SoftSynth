@@ -48,6 +48,8 @@
 ;		$9F  valRenKeyIn		poked from outside
 ;		$A0  ptrNigChk			nigel, 2
 ;		$A2  ptrNigCpy			nigel, 2
+;		$A0  ptrEveSrc32		evette, 4 - the blob's, never
+;						with nigel
 ;		$A8  ptrMusOpt			mustafa, 2
 ;		$AA  ptrFoxMid			foxxy, 2
 ;		$B8  ptrScoDat			scott, 4

@@ -141,12 +141,55 @@ BEN_CODE			=	BEN_BASE + $30
 ;		The engine would tick twice and every tempo would be
 ;		double.
 ;
-;	BEN_PLAY, BEN_STOP, BEN_LOADBANK, BEN_LOADFILE, BEN_SETTEMPO
-;			out	carry SET - NOT IN THIS BLOB YET
+;	BEN_LOADBANK	.A/.X	pointer to a BEN_SOURCE
+;			out	carry set if the size was zero or the bank
+;				would not load
 ;
-;		They want a song reader and a bank loader.  The slots
-;		are reserved and the contract is fixed; the machinery
-;		is not there.  Test the carry.
+;		The M65D device map and the M65B patches, out of an MMA
+;		image you have already put in memory.  Stops a song
+;		first.  Patches stage in attic from $8000000, so the
+;		image must not be there - $8400000 is the place.
+;
+;	BEN_PLAY	.A/.X	pointer to a BEN_SOURCE
+;			.Y	BEN_PLAY_* flags; zero for none
+;			out	carry set if the size was zero or the song
+;				would not load
+;
+;		The MIDI track of the same image, from the top: format
+;		0, one track.  It is COPIED to $8600000, so the image
+;		may go afterwards.  While it plays CIA#1 runs at the
+;		song's tick; at the end of the track it goes back to
+;		the 250Hz clock - or, with BEN_PLAY_LOOP, to the top of
+;		the track until BEN_STOP.  EVENT works throughout.
+;
+;	BEN_STOP	out	carry clear
+;
+;		The song stopped and everything silenced.
+;
+;	BEN_LOADFILE, BEN_SETTEMPO
+;			out	carry SET - not in the blob
+;
+;		The disk is the embedder's: load the image yourself and
+;		hand it to PLAY and LOADBANK.  A build without
+;		DEF_BLB_SONG answers carry set to PLAY, STOP and
+;		LOADBANK as well.
+
+
+;BEN_PLAY's .Y
+BEN_PLAY_LOOP		=	$01	; from the top at the end of the track
+
+
+;-----------------------------------------------------------
+;An image handed to BEN_PLAY and BEN_LOADBANK
+;-----------------------------------------------------------
+;
+;	Read where you put it, before anything of the engine's is
+;	mapped - so outside $2000-$7FFF under a shim.
+
+	.struct	BEN_SOURCE
+		base		.dword	; 28 bit, attic included
+		size		.dword	; bytes; zero is refused
+	.endstruct
 
 
 ;-----------------------------------------------------------
@@ -187,6 +230,17 @@ BEN_CODE			=	BEN_BASE + $30
 ;	itself, so your handler needs to know nothing about which timer
 ;	fired.
 BEN_CFG_NOIRQ		=	$01
+
+;	POLL'S WORK IN THE TICK.  Without it a note on only asks, and
+;	the DMA that starts it runs at your next POLL; and a sample
+;	longer than its ring needs a POLL per channel every 46ms at
+;	22kHz, or a half plays twice.  POLL serves one channel a call,
+;	so a main loop slower than about 10ms puts hits late and
+;	repeats halves.  With it the tick pays that DMA: a chunk, or
+;	the whole sample if it fits the ring, for each channel that
+;	hit, and a chunk for each half played.  POLL stays safe to
+;	call and has less to do.
+BEN_CFG_TICKPOLL	=	$02
 
 ;	WHICH FIELDS DO ANYTHING TODAY, because a struct that promises
 ;	more than it delivers is worse than a short one:

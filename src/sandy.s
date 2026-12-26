@@ -177,6 +177,12 @@ flgSndPrime0:
 ;So sandyStart now raises this and returns, and sandyPoll does
 ;the work on the main loop.  The note begins one poll later,
 ;which is nothing beside a tick that misses its deadline.
+;
+;UNLESS THE MAIN LOOP IS SLOW.  BASIC, through billy, polls tens
+;of milliseconds apart: a hit a poll late drifts with what the
+;program is doing, and a half that is not refilled before the
+;player comes round again plays twice.  BEN_CFG_TICKPOLL has the
+;tick call sandyTick instead, and pay the DMA there.
 ;Which channel the next poll will serve.
 ;
 ;ONE CHANNEL A PASS, because the poll holds interrupts off and four
@@ -972,6 +978,49 @@ sandyPoll:
 		PLX
 
 		PLP
+
+		RTS
+
+
+;-----------------------------------------------------------
+sandyTick:
+;-----------------------------------------------------------
+;	sandyPoll's work, from the tick, on every channel: each
+;	pending start, then each refill owed.  For an embedder
+;	whose main loop is too slow for either - see flgSndPend0.
+;	BILLY: BASIC polls a row of its work apart, and a channel
+;	needs a refill every 46ms at 22kHz.
+;
+;	Costs the DMA inside the interrupt: a chunk, or a whole
+;	sample that fits the ring, for each channel that hit, and a
+;	chunk for each half the player finished.
+
+		PHX
+
+		LDX	#$00
+@loop0:
+		LDA	flgSndPend0, X
+		BEQ	@chan0
+
+		LDA	#$00
+		STA	flgSndPend0, X
+
+;	Not refilled in the same pass as its start, as in the poll.
+		JSR	_sandyBegin
+		BRA	@next0
+
+@chan0:
+		LDA	flgSndActv0, X
+		BEQ	@next0
+
+		JSR	_sandyChan
+
+@next0:
+		INX
+		CPX	#VAL_SND_NUMCHAN
+		BNE	@loop0
+
+		PLX
 
 		RTS
 

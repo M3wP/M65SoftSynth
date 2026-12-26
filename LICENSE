@@ -20,10 +20,14 @@ anything that does not make money.
     src/tony.s          MDTF loader - places blocks anywhere in memory
     src/phyllis.s       the shim between a banked engine and its caller
     src/phyllis.inc     its published contract
+    src/billy.s         the same shim, for a program that keeps BASIC 65
+    src/billy.inc       its published contract
     tools/deliasend.py  AppleMIDI discovery and SysEx sender
     tools/fraucheck.py  decodes frau.s's mDNS table and checks it
     tools/mkmdtf.py     builds the MDTF files tony loads
     tools/devscan.py    lists where the engine branches on device
+    tools/bas65.py      tokenises a BASIC 65 listing
+    tools/mkprg.py      puts a load address on a raw image
     tools/patchfile.py  line ending tool, of no interest to anybody else
     test/               the test songs, their banks and the generated
                         samples - not the four drum samples, which are
@@ -77,9 +81,9 @@ because it is true and because it is how this ends up being worth having done.
 Everything else in the MIT list is original work. `bigglesworth.s`,
 `minime.s` and `tony.s` are not ports of anything; the copyright holder wrote
 them in 2021 as Ecclestial Solutions (M3wP/ECC), and they are MIT because a
-DOS replacement and a loader are infrastructure, not instrument. The shim,
-`phyllis`, is MIT so that anything can call a banked engine the way Rene and
-Delia do.
+DOS replacement and a loader are infrastructure, not instrument. The shims,
+`phyllis` and `billy`, are MIT so that anything can call a banked engine the
+way Rene and Delia do, BASIC programs included.
 
 
 ## The synth: PolyForm Noncommercial, or a commercial licence
@@ -88,6 +92,8 @@ Delia do.
     src/delia.s         the network synth
     src/benito.s        the engine - SID voices, audio DMA, patches
     src/felicity.s      patch bank and device map loading
+    src/gerald.s        the MIDI file player
+    src/evette.s        an image in memory, read as a file
     src/scott.s         the device over system exclusive
     src/basil.s         screen output
     src/quincy.s        clock calibration

@@ -87,6 +87,26 @@ DEF_SYN_CLOCK		=	1
 ;	include the same engine and have none.
 BEN_BLOB		=	1
 
+;	The song player and the bank loader: gerald and felicity, reading
+;	an image the embedder has already put in memory through evette.
+;	Off, and PLAY, STOP and LOADBANK answer carry set as before.
+	.ifndef	DEF_BLB_SONG
+DEF_BLB_SONG		=	1
+	.endif
+
+	.if	DEF_BLB_SONG
+;	Evette answers to minime's names, and the blob has no screen.
+DEF_RENE_USEMINI	=	1
+DEF_FEL_UI			=	0
+
+;	loadSong copies the track out of the image, so it has to land
+;	somewhere the image is not.  The patches stage from $8000000 and
+;	an embedder's image goes at $8400000, george's place for its
+;	MMA - which leaves the song the top 2MB.
+VAL_REN_SONGSTRT	=	$08600000
+VAL_REN_SONGEND		=	$08800000
+	.endif
+
 	.include	"austin.s"
 
 ;	The published contract - the jump table addresses, BEN_CONFIG
@@ -171,7 +191,8 @@ flgBlbUp:
 	.byte		$00
 
 ;	BEN_CFG_* as given.  Bit 0 is NOIRQ: the embedder owns the
-;	vector and will call TICK.
+;	vector and will call TICK.  Bit 1 is TICKPOLL: the sample
+;	starts and refills are done in the tick, not at POLL.
 valBlbFlags:
 	.byte		$00
 
@@ -210,8 +231,22 @@ cntBlbPulse:
 ;	player symbol.  It has no callers - its own header says so -
 ;	but it is still assembled when the vibrato is in, so the blob
 ;	supplies the value rather than carrying felicity for it.
+	.if	.not	DEF_BLB_SONG
 valRenMSPP:
 	.dword		$00000000
+	.endif
+
+;	Set while a song owns the tick and CIA#1 runs at its rate.
+flgBlbSong:
+	.byte		$00
+
+;	PLAY's .Y.  Bit 0: at the end of the track, from the top.
+valBlbPlayFlg:
+	.byte		$00
+
+;	Set by error, which felicity and gerald call when a load fails.
+flgBlbErr:
+	.byte		$00
 
 
 ;===========================================================
@@ -694,6 +729,180 @@ _benLibCaps:
 		RTS
 
 
+	.if	DEF_BLB_SONG
+;-----------------------------------------------------------
+_benLibLoadBank:
+;-----------------------------------------------------------
+;	The M65D device map and the M65B patches out of an image in
+;	memory, which the caller has already loaded.
+;
+;	.A .X	IN	a BEN_SOURCE, outside the engine
+;	.ST_C	OUT	Set if the size is zero or a load failed
+;
+;	A song stops first: the patches are about to be cleared from
+;	under it.
+
+		PHA
+		TBA
+		TAZ
+		LDA	valBlbZPPage
+		TAB
+		PLA
+
+		PHZ
+
+		JSR	evetteSetSource
+		BCS	@out0
+
+		JSR	_benLibStopSong
+
+		LDA	#$00
+		STA	flgBlbErr
+
+;	Rene's order: the map before the bank, because a patch lands
+;	on whatever device the map gives its channel.
+		JSR	resetPatches
+		JSR	loadDeviceMap
+		JSR	loadPatches
+
+		LDA	flgBlbErr
+		CMP	#$01
+
+@out0:
+		PLZ
+		TZA
+		TAB
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benLibPlay:
+;-----------------------------------------------------------
+;	The song in an image in memory, from its first event.
+;
+;	.A .X	IN	a BEN_SOURCE, outside the engine
+;	.Y	IN	BEN_PLAY_* flags
+;	.ST_C	OUT	Set if the size is zero or it would not load
+;
+;	The track is copied out, so the image may be overwritten
+;	afterwards and a second PLAY needs it again.  While it plays
+;	CIA#1 is the song's tick; at the end of the track it loops
+;	or goes back to the 250Hz clock, and EVENT keeps working
+;	throughout.
+
+;	Read by the tick only while flgBlbSong is set, which the stop
+;	below clears first.
+		STY	valBlbPlayFlg
+
+		PHA
+		TBA
+		TAZ
+		LDA	valBlbZPPage
+		TAB
+		PLA
+
+		PHZ
+
+		JSR	evetteSetSource
+		BCS	@out0
+
+		JSR	_benLibStopSong
+
+		JSR	loadSong
+
+		LDA	flgRenLoad
+		BEQ	@fail0
+
+;	Together, so no tick sees one without the other.  loadSong has
+;	already set the timer to the song's rate.
+		SEI
+		LDA	#$01
+		STA	flgRenPlay
+		LDA	#$FF
+		STA	flgBlbSong
+		CLI
+
+		CLC
+		BRA	@out0
+
+@fail0:
+		JSR	_benLibStopSong
+
+		SEC
+
+@out0:
+		PLZ
+		TZA
+		TAB
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benLibStop:
+;-----------------------------------------------------------
+;	The song, stopped and silenced, and the 250Hz clock back.
+
+		TBA
+		TAZ
+		LDA	valBlbZPPage
+		TAB
+
+		PHZ
+		JSR	_benLibStopSong
+		PLZ
+
+		TZA
+		TAB
+
+		CLC
+		RTS
+
+
+;-----------------------------------------------------------
+_benLibStopSong:
+;-----------------------------------------------------------
+;	resetSong silences everything and clears the player; the
+;	timer is ours to put back.
+
+		SEI
+		LDA	#$00
+		STA	flgBlbSong
+
+		JSR	resetSong
+
+		SEI
+		JSR	_benLibSetTimer
+		CLI
+
+		RTS
+
+
+;-----------------------------------------------------------
+error:
+;-----------------------------------------------------------
+;	Felicity's and gerald's, which on Rene print a line.  There is
+;	no screen here, so the entry that started the load reports it.
+
+		LDA	#$FF
+		STA	flgBlbErr
+
+		RTS
+
+
+;-----------------------------------------------------------
+_benLibLoadFile:
+_benLibSetTempo:
+;-----------------------------------------------------------
+;	LOADFILE is the embedder's: the disk belongs to whoever owns
+;	the KERNAL, and PLAY and LOADBANK take what they loaded.
+;	SETTEMPO waits for a reason to override the file's.
+
+		SEC
+		RTS
+
+	.else
 ;-----------------------------------------------------------
 _benLibPlay:
 _benLibStop:
@@ -701,19 +910,13 @@ _benLibLoadBank:
 _benLibLoadFile:
 _benLibSetTempo:
 ;-----------------------------------------------------------
-;	NOT IN THE BLOB YET, and saying so is better than pretending.
-;
-;	PLAY and STOP want a song reader, LOADFILE wants bigglesworth
-;	and felicity, LOADBANK wants the patch bank accept path that
-;	felicity and scott drive, and SETTEMPO is only meaningful once
-;	there is a song to set it for.
-;
-;	Carry set, so a caller can test rather than guess.  EVENT still
-;	makes sound without any of them: a note on for a channel with
-;	no patch takes benito's default.
+;	Built without DEF_BLB_SONG.  Carry set, so a caller can test
+;	rather than guess.  EVENT still makes sound: a note on for a
+;	channel with no patch takes benito's default.
 
 		SEC
 		RTS
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -761,8 +964,12 @@ _benLibSetTimer:
 
 @tmr1:
 
-;	Timer B counts Timer A underflows, force load, start
-		LDA	#%01010011
+;	Timer B counts Timer A underflows, force load, start.
+;	NOT PBON (bit 1).  That puts Timer B's output on PB7, which
+;	is bit 7 of $DC01 - the row the KERNAL reads for STOP.  In
+;	pulse mode it sits low, so STOP looks held, and the KERNAL's
+;	NMI handler answers with a warm start or, mid SYS, the monitor.
+		LDA	#%01010001
 		STA	$DC0F
 
 ;	Timer A counts system phi, force load, start
@@ -856,6 +1063,44 @@ _benLibTickBody:
 ;	The audio DMA alarm shares this line, and reading $DC0D below
 ;	acknowledges only the CIA - so this runs whether or not the
 ;	timer was the source.
+	.if	DEF_BLB_SONG
+;	A song owns the tick while it plays, timer included.  The track
+;	ending - or failing - clears flgRenPlay, and the clock goes back
+;	to 250Hz for the events, unless PLAY asked for a loop.
+		LDA	flgBlbSong
+		BEQ	@plain0
+
+		JSR	geraldTick
+		JSR	_benLibTickPoll
+
+		LDA	flgRenPlay
+		BNE	@song0
+
+;	A loop only from the end of the track.  flgRenRsrt is set by
+;	the end of track meta event and by nothing else, so a track
+;	that failed stops.
+		LDA	valBlbPlayFlg
+		AND	#BEN_PLAY_LOOP
+		BEQ	@end0
+		LDA	flgRenRsrt
+		BEQ	@end0
+
+		JSR	geraldRestart
+		BCC	@song0
+
+@end0:
+		LDA	#$00
+		STA	flgBlbSong
+		STA	flgRenLoad
+
+		JSR	_benLibSetTimer
+
+@song0:
+		RTS
+
+@plain0:
+	.endif
+
 	.if	DEF_DEV_DAC
 		JSR	sandyIRQ
 	.endif
@@ -868,6 +1113,7 @@ _benLibTickBody:
 ;	engine's own walks, so an effect fired this frame is heard on
 ;	this tick rather than the next.
 		JSR	benitoDrainEvents
+		JSR	_benLibTickPoll
 
 ;	The tempo tick, divided down from the modulation clock.  It is
 ;	the SID's wave and pulse tables and nothing else, so a build
@@ -890,6 +1136,24 @@ _benLibTickBody:
 	.endif
 
 @out0:
+		RTS
+
+
+;-----------------------------------------------------------
+_benLibTickPoll:
+;-----------------------------------------------------------
+;	With BEN_CFG_TICKPOLL, the sample starts this tick asked for
+;	and the refills owed are done here rather than at POLL.
+
+	.if	DEF_DEV_DAC
+		LDA	valBlbFlags
+		AND	#BEN_CFG_TICKPOLL
+		BEQ	@out0
+
+		JSR	sandyTick
+
+@out0:
+	.endif
 		RTS
 
 
@@ -922,6 +1186,13 @@ _benLibTickBody:
 ;	a screen is behind DEF_SYN_SHOW, which is off here.
 	.if	DEF_SYN_CLOCK = 2
 	.include	"quincy.s"
+	.endif
+
+;	The bank loader, the player and the image they read.
+	.if	DEF_BLB_SONG
+	.include	"felicity.s"
+	.include	"gerald.s"
+	.include	"evette.s"
 	.endif
 
 ;	One past the last byte, reported through BEN_CAP_END so a shim

@@ -45,6 +45,7 @@ SOURCES = \
 	$(SRCDIR)/rene.s \
 	$(SRCDIR)/austin.s \
 	$(SRCDIR)/felicity.s \
+	$(SRCDIR)/gerald.s \
 	$(SRCDIR)/sandy.s \
 	$(SRCDIR)/herbie.s \
 	$(SRCDIR)/benito.s \
@@ -145,7 +146,10 @@ BLOBSRC = \
 	$(SRCDIR)/amy.s \
 	$(SRCDIR)/robbie.s \
 	$(SRCDIR)/herbie.s \
-	$(SRCDIR)/munch.s
+	$(SRCDIR)/munch.s \
+	$(SRCDIR)/felicity.s \
+	$(SRCDIR)/gerald.s \
+	$(SRCDIR)/evette.s
 
 blob: $(BLOB)
 
@@ -189,6 +193,70 @@ $(GEORGEMDT): $(BLOB) $(SHIM) tools/mkmdtf.py
 		--buffer $(GEORGEBUF) \
 		--block $(SHIM)@$(GEORGESHIM) \
 		--block $(BLOB)@$(GEORGEENG)
+
+
+#-----------------------------------------------------------
+# billy - the shim for BASIC 65, and the disk that tests it
+#-----------------------------------------------------------
+#
+# Billy is resident at $1600 and maps the blob in from bank 4.
+# billy.d81 carries both and the tests in test/, tokenised:
+#
+#	DLOAD "BILLY1"			notes from BASIC
+#	DLOAD "BILLY2"			a song into attic
+#	DLOAD "BILLY3"			the song played, and fireworks
+#	DLOAD "BILLY4"			another, and two fires
+#
+# BILLY2 and BILLY3 read SONG, a SEQ file - BILLYSONG, if it exists;
+# BILLY4 reads BLADE - BILLYBLADE.  The covers are not in the
+# repository, so without one the disk is built without it.
+#
+# bas65.py reads BASIC 65's keyword table from the ROM source,
+# which is not ours to copy - MEGAROM is where it is checked out.
+
+BILLY     = $(OBJDIR)/billy.prg
+BILLYOBJ  = $(OBJDIR)/billy.o
+BLOBPRG   = $(OBJDIR)/benito.prg
+BILLYTEST = $(OBJDIR)/billy1.prg $(OBJDIR)/billy2.prg $(OBJDIR)/billy3.prg \
+	$(OBJDIR)/billy4.prg
+BILLYD81  = $(OBJDIR)/billy.d81
+BILLYSONG = test/_covers/macarena/macarena.mma
+BILLYBLADE = test/_covers/BladeRunner/BladeRunner.mma
+CC1541    = C:/TOOLS/cc1541.exe
+MEGAROM   = C:/Projects/_M65/mega65-rom
+
+billy: $(BILLYD81)
+
+$(BILLYOBJ): $(SRCDIR)/billy.s $(SRCDIR)/billy.inc $(SRCDIR)/benito.inc
+	@mkdir -p $(OBJDIR)
+	cd $(SRCDIR) && $(AS) -o ../$(BILLYOBJ) billy.s
+
+$(BILLY): $(BILLYOBJ) $(SRCDIR)/billy.cfg
+	$(LDBIN) -C $(SRCDIR)/billy.cfg -o $(BILLY) $(BILLYOBJ)
+
+$(BLOBPRG): $(BLOB) tools/mkprg.py
+	python tools/mkprg.py $(BLOB) 2000 -o $(BLOBPRG)
+
+$(OBJDIR)/billy%.prg: test/billy%.bas tools/bas65.py
+	@mkdir -p $(OBJDIR)
+	python tools/bas65.py $< -o $@ --rom $(MEGAROM)
+
+# cc1541 adds to an image that exists, so start from nothing.  Lower
+# case here is unshifted PETSCII on the disk, which is what BASIC
+# types as BILLY.
+$(BILLYD81): $(BILLY) $(BLOBPRG) $(BILLYTEST) $(wildcard $(BILLYSONG)) \
+		$(wildcard $(BILLYBLADE))
+	rm -f $(BILLYD81)
+	$(CC1541) -n "billy test" -i "b1" \
+		-f "billy" -w $(BILLY) \
+		-f "benito" -w $(BLOBPRG) \
+		-f "billy1" -w $(OBJDIR)/billy1.prg \
+		-f "billy2" -w $(OBJDIR)/billy2.prg \
+		-f "billy3" -w $(OBJDIR)/billy3.prg \
+		-f "billy4" -w $(OBJDIR)/billy4.prg \
+		$(if $(wildcard $(BILLYSONG)),-f "song" -T SEQ -w $(BILLYSONG)) \
+		$(if $(wildcard $(BILLYBLADE)),-f "blade" -T SEQ -w $(BILLYBLADE)) \
+		$(BILLYD81)
 
 
 #-----------------------------------------------------------
@@ -240,4 +308,4 @@ clean:
 clean-tool:
 	rm -rf $(TOOLDIR)/lib $(TOOL)
 
-.PHONY: all rene delia tool distro brochure clean clean-tool
+.PHONY: all rene delia tool distro brochure clean clean-tool billy

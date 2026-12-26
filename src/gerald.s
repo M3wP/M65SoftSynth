@@ -1,0 +1,1478 @@
+;	SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR LicenseRef-M65-SoftSynth-Commercial
+;	Copyright (c) 2026 Daniel England (M3wP)
+;
+;	Free for non-commercial use under PolyForm Noncommercial
+;	1.0.0.  Commercial use needs a licence from the copyright
+;	holder.  See LICENSE.
+
+;===========================================================
+;Gerald
+;===========================================================
+;
+;The MIDI file player: the header and track readers, the song
+;walk on every tick, and the event, meta and sysex handlers.
+;
+;Moved out of rene.s unchanged so the blob can carry it too.
+;Rene's plyrIRQ is now its register saves around geraldTick;
+;the blob's tick calls geraldTick while a song plays.
+;
+;It reads the file through felicity's chunk readers, so it
+;plays from whichever DOS is built in - bigglesworth, minime,
+;or evette over an image already in attic.
+;
+;Names are left as valRen / flgRen / cntRen, for felicity's
+;reason: two hundred references and nothing bought.
+;===========================================================
+
+
+;The interrupt's debug display, which only Rene has a screen for.
+	.ifndef	DEF_RENE_IRQDBG
+DEF_RENE_IRQDBG		=	0
+	.endif
+
+
+tokRenMThd:
+	.asciiz		"MThd"
+
+tokRenMTrk:
+	.asciiz		"MTrk"
+
+
+
+flgRenDirty:
+	.byte		$00
+flgRenPlay:
+	.byte		$00
+flgRenLoad:
+	.byte		$00
+flgRenRsrt:
+	.byte		$00
+;Set, and left set, the first time an IRQ entry runs long enough that
+;the next one is already waiting.  Sticky on purpose: it is the single
+;late tick that matters and it is far too quick to see.
+flgRenLate:
+	.byte		$00
+
+;How many ticks one IRQ entry may take while catching up before it
+;gives up and lets the CIA hold the rest.
+cntRenCatch:
+	.byte		$00
+
+cntRenTick:
+	.word		$0000
+
+;Beats since play started, and the ticks left of the current one.
+;
+;A tick is not a number anybody can act on - a tester asked to listen
+;at a particular moment needs somewhere musical to be, and "beat 41" is
+;somewhere.  Counted from the PPQN the header gave, so it follows the
+;file rather than the wall clock, and printed only when it changes.
+cntRenBeat:
+	.word		$0000
+cntRenPPQ:
+	.word		$0001
+flgRenBeat:
+	.byte		$00
+cntRenNEvt:
+	.dword		$00000000
+
+;The MIDI track, copied into attic at load and played from there.
+;
+;It used to be played straight off the card, which put an SD read
+;inside the IRQ and cost a late tick every time a sector boundary
+;fell in a busy bar.  A game embedding benito would have the song
+;resident anyway, so this is what the deployment looks like.
+;
+;Base and length are kept so a restart is a pointer assignment
+;rather than another trip to the card.
+valRenSBas0:
+	.dword		$00000000
+valRenSLen0:
+	.dword		$00000000
+valRenSEnd0:
+	.dword		$00000000
+
+
+;Last status byte for running status
+valRenLstS:
+	.byte		$00
+
+;Number of 32nds in quarter note
+valRen32PQ:
+	.byte		$08
+
+;Tempo
+valRenTmpo:
+	.dword		VAL_REN_DEFTEMPO
+
+
+;-----------------------------------------------------------
+resetSong:
+;-----------------------------------------------------------
+		SEI
+		LDA	#$00
+		STA	flgRenLoad
+
+		JSR	_geraldClear
+
+		CLI
+
+	.if	.not	DEF_RENE_USEMINI
+		JSR	bigglesCloseFile
+	.else
+		JSR	miniCloseFile
+	.endif
+
+		RTS
+
+
+;-----------------------------------------------------------
+_geraldClear:
+;-----------------------------------------------------------
+;	Silence, and the player back to before the first event.
+;	The loaded track is kept.  No SEI or CLI: the tick calls it.
+
+;	UNCONDITIONALLY.  This used to run only when flgRenPlay was
+;	set, which reads as an optimisation - why stop something
+;	that is not playing - and is not one, because benitoStop
+;	does far more than stop sound.  _benitoInitCtrl inside it
+;	resets the pitch bend and its range, the RPN state,
+;	expression, the pedal, the modulation depth and the LFO for
+;	all sixteen channels.
+;
+;	And flgRenPlay is cleared at the END OF A TRACK without
+;	benitoStop being called - handleEvent does it directly,
+;	unlike the failure path beside it, which stops properly.  So
+;	the ordinary case of playing one song to its end and loading
+;	another skipped the controller reset altogether, and the new
+;	song began with the old one's expression and bend standing.
+;
+;	Idempotent, and stopping a synth that is not playing costs a
+;	handful of register writes once per load.
+		JSR	benitoStop
+
+		LDA	#$00
+		STA	flgRenPlay
+		STA	flgRenRsrt
+
+		STA	valRenLstS
+
+		STA	cntRenBeat
+		STA	cntRenBeat + 1
+		STA	cntRenPPQ + 1
+
+		STA	valRenModAcc
+		STA	valRenModAcc + 1
+		STA	valRenModAcc + 2
+		STA	valRenModAcc + 3
+
+		LDA	#$01
+		STA	cntRenPPQ
+		STA	flgRenBeat
+
+		RTS
+
+
+
+
+
+
+
+
+
+
+
+;-----------------------------------------------------------
+loadSong:
+;-----------------------------------------------------------
+		SEI
+
+		LDA	#$01
+		STA	valRenErr0
+		LDA	#$00
+		STA	valRenErr0 + 1
+
+	.if	.not	DEF_RENE_USEMINI
+		LDY	strRenFNam
+		INY
+		LDA	#$00
+		STA	strRenFNam, Y
+
+		LDX	#<(strRenFNam + 1)
+		LDY	#>(strRenFNam + 1)
+
+		JSR	bigglesSetFileName
+
+		LDY	strRenFNam
+		INY
+		LDA	#$20
+		STA	strRenFNam, Y
+
+		JSR	bigglesOpenFile
+	.else
+		LDA	strRenFNam
+		LDX	#<(strRenFNam + 1)
+		LDY	#>(strRenFNam + 1)
+
+		JSR	miniSetFileName
+
+		LDA	#VAL_DOSFTYPE_SEQ
+		JSR	miniSetFileType
+
+		JSR	miniOpenFile
+	.endif
+		BCC	@cont1
+
+@fail0:
+	.if	.not	DEF_RENE_USEMINI
+		JSR	bigglesCloseFile
+	.else
+		JSR	miniCloseFile
+	.endif
+		JSR	error
+
+		CLI
+		RTS
+
+@cont1:
+		LDA	#$10
+		STA	valRenErr0
+		LDA	#$00
+		STA	valRenErr0 + 1
+
+		JSR	readHeader
+		BCS	@fail0
+
+		LDA	#$20
+		STA	valRenErr0
+
+		JSR	findTrack
+		BCS	@fail0
+
+;	findTrack leaves the track's length in valRenBuf0 and the file
+;	sitting on its first byte.  Take the whole thing into attic now,
+;	so that nothing in the tick ever touches the card again.
+;
+;	It goes at VAL_REN_SONGSTRT, which is in attic - see the note
+;	there.  Attic is slow RAM and this is read a byte at a time from
+;	inside the IRQ, so it is the tightest thing the engine does; it
+;	is in attic anyway because chip RAM belongs to whoever embeds us.
+		LDA	#$31
+		STA	valRenErr0
+
+		LDA	#<.loword(VAL_REN_SONGSTRT)
+		STA	valRenSBas0
+		LDA	#>.loword(VAL_REN_SONGSTRT)
+		STA	valRenSBas0 + 1
+		LDA	#<.hiword(VAL_REN_SONGSTRT)
+		STA	valRenSBas0 + 2
+		LDA	#>.hiword(VAL_REN_SONGSTRT)
+		STA	valRenSBas0 + 3
+
+		__REN_MOV_MEM32_MEM32	valRenSLen0, valRenBuf0
+
+;	Would it walk off the end of attic?  Checked once, here, rather
+;	than on every byte written.
+		CLC
+		LDA	valRenSBas0
+		ADC	valRenSLen0
+		STA	valRenTmp0
+		LDA	valRenSBas0 + 1
+		ADC	valRenSLen0 + 1
+		STA	valRenTmp0 + 1
+		LDA	valRenSBas0 + 2
+		ADC	valRenSLen0 + 2
+		STA	valRenTmp0 + 2
+		LDA	valRenSBas0 + 3
+		ADC	valRenSLen0 + 3
+		STA	valRenTmp0 + 3
+
+		LDA	valRenTmp0 + 3
+		CMP	#(VAL_REN_SONGEND >> 24) & $FF
+		BCC	@fits0
+		LBNE	@fail0
+		LDA	valRenTmp0 + 2
+		CMP	#(VAL_REN_SONGEND >> 16) & $FF
+		LBCS	@fail0
+
+@fits0:
+;	Copy it, a byte at a time, exactly the way felicity brings a
+;	patch payload in.  This is load time and nobody is listening.
+		LDA	#$32
+		STA	valRenErr0
+
+		__REN_MOV_MEM32_MEM32	ptrPatchTemp, valRenSBas0
+
+		LDZ	#$00
+
+@copy0:
+		LDA	valRenBuf0
+		ORA	valRenBuf0 + 1
+		ORA	valRenBuf0 + 2
+		ORA	valRenBuf0 + 3
+		BEQ	@copied0
+
+	.if	.not	DEF_RENE_USEMINI
+		JSR	bigglesReadByte
+	.else
+		JSR	miniReadByte
+	.endif
+		LBCS	@fail0
+
+		NOP
+		STA	(ptrPatchTemp), Z
+
+		INZ
+		BNE	@less0
+
+		CLC
+		LDA	#$00
+		ADC	ptrPatchTemp
+		STA	ptrPatchTemp
+		LDA	#$01
+		ADC	ptrPatchTemp + 1
+		STA	ptrPatchTemp + 1
+		LDA	#$00
+		ADC	ptrPatchTemp + 2
+		STA	ptrPatchTemp + 2
+		LDA	#$00
+		ADC	ptrPatchTemp + 3
+		STA	ptrPatchTemp + 3
+
+@less0:
+		SEC
+		LDA	valRenBuf0
+		SBC	#$01
+		STA	valRenBuf0
+		LDA	valRenBuf0 + 1
+		SBC	#$00
+		STA	valRenBuf0 + 1
+		LDA	valRenBuf0 + 2
+		SBC	#$00
+		STA	valRenBuf0 + 2
+		LDA	valRenBuf0 + 3
+		SBC	#$00
+		STA	valRenBuf0 + 3
+
+		JMP	@copy0
+
+@copied0:
+		JSR	rewindSong
+
+		LDA	#$30
+		STA	valRenErr0
+
+		JSR	readVariLen
+		LBCS	@fail0
+
+		__REN_MOV_MEM32_MEM32 cntRenNEvt, valRenBuf0
+
+;@loop2:
+;	.if	.not	DEF_RENE_USEMINI
+;		JSR	bigglesReadByte
+;	.else
+;		JSR	miniReadByte
+;	.endif
+;		BCC	@loop2
+
+@done:
+		LDA	#$01
+		STA	flgRenLoad
+		STA	flgRenDirty
+		CLI
+
+		RTS
+
+
+;-----------------------------------------------------------
+rewindSong:
+;-----------------------------------------------------------
+;	Back to the first byte of the track.  This is the whole of what a
+;	restart needs now - it used to mean closing the file, reopening
+;	it and reading the entire thing off the card again.
+
+		__REN_MOV_MEM32_MEM32	ptrRenSong32, valRenSBas0
+
+		CLC
+		LDA	valRenSBas0
+		ADC	valRenSLen0
+		STA	valRenSEnd0
+		LDA	valRenSBas0 + 1
+		ADC	valRenSLen0 + 1
+		STA	valRenSEnd0 + 1
+		LDA	valRenSBas0 + 2
+		ADC	valRenSLen0 + 2
+		STA	valRenSEnd0 + 2
+		LDA	valRenSBas0 + 3
+		ADC	valRenSLen0 + 3
+		STA	valRenSEnd0 + 3
+
+		RTS
+
+
+;-----------------------------------------------------------
+geraldRestart:
+;-----------------------------------------------------------
+;	The loaded track again from its first event, from inside the
+;	tick - a loop.  The track is still in attic, so this is a
+;	rewind, not a load.  The tempo stands until the track sets
+;	it again.
+;
+;	.ST_C	OUT	Set if the first delta would not read
+
+		JSR	_geraldClear
+		JSR	rewindSong
+
+		JSR	readVariLen
+		BCS	@out0
+
+		__REN_MOV_MEM32_MEM32 cntRenNEvt, valRenBuf0
+
+		LDA	#$01
+		STA	flgRenPlay
+
+		CLC
+
+@out0:
+		RTS
+
+
+;-----------------------------------------------------------
+readSongByte:
+;-----------------------------------------------------------
+;	The next byte of the track, from attic, in .A - carry SET when
+;	there is none left, which is the same answer bigglesReadByte gave
+;	at end of file and is why none of the callers had to change.
+;
+;	.X, .Y and .Z all survive, because the callers hold indexes and
+;	counters across this.  The card reader did the same.
+
+;	End of track is the cursor reaching the end.  Testing the SECOND
+;	byte first is what makes this cheap - the two differ there
+;	everywhere except the last 256 bytes of the track, so a normal
+;	read pays one compare and a branch and no arithmetic at all.
+		LDA	ptrRenSong32 + 1
+		CMP	valRenSEnd0 + 1
+		BNE	@go0
+		LDA	ptrRenSong32 + 2
+		CMP	valRenSEnd0 + 2
+		BNE	@go0
+		LDA	ptrRenSong32 + 3
+		CMP	valRenSEnd0 + 3
+		BNE	@go0
+		LDA	ptrRenSong32
+		CMP	valRenSEnd0
+		BEQ	@out0
+
+@go0:
+;	The byte survives the cursor advance because INC works on memory
+;	and leaves .A alone - which is why there is no PHA here.
+		PHZ
+		LDZ	#$00
+		NOP
+		LDA	(ptrRenSong32), Z
+		PLZ
+
+		INC	ptrRenSong32
+		BNE	@done0
+		INC	ptrRenSong32 + 1
+		BNE	@done0
+		INC	ptrRenSong32 + 2
+		BNE	@done0
+		INC	ptrRenSong32 + 3
+
+@done0:
+		CLC
+
+		RTS
+
+@out0:
+		SEC
+
+		RTS
+
+
+;-----------------------------------------------------------
+skipSongBytes:
+;-----------------------------------------------------------
+;	Step over valRenBuf0 bytes of the track, the way readSkipBytes
+;	does for a file - carry SET if the track does not have that many
+;	left, which is the same answer it gave at end of file.
+;
+;	This has to exist rather than reuse readSkipBytes, because that
+;	one reads the CARD and still has load time callers in findChunk.
+;	Pointing it at attic would break the chunk walk; leaving the
+;	skip pointed at it broke playback, silently, one byte at a time.
+;
+;	It is also cheaper: a cursor add rather than a read and discard
+;	per byte.
+
+;	Where would this land?  Work it out once, refuse if it is past
+;	the end, and only then commit it to the cursor.
+		CLC
+		LDA	ptrRenSong32
+		ADC	valRenBuf0
+		STA	valRenTmp0
+		LDA	ptrRenSong32 + 1
+		ADC	valRenBuf0 + 1
+		STA	valRenTmp0 + 1
+		LDA	ptrRenSong32 + 2
+		ADC	valRenBuf0 + 2
+		STA	valRenTmp0 + 2
+		LDA	ptrRenSong32 + 3
+		ADC	valRenBuf0 + 3
+		STA	valRenTmp0 + 3
+
+		SEC
+		LDA	valRenSEnd0
+		SBC	valRenTmp0
+		LDA	valRenSEnd0 + 1
+		SBC	valRenTmp0 + 1
+		LDA	valRenSEnd0 + 2
+		SBC	valRenTmp0 + 2
+		LDA	valRenSEnd0 + 3
+		SBC	valRenTmp0 + 3
+		BCC	@out0
+
+		__REN_MOV_MEM32_MEM32	ptrRenSong32, valRenTmp0
+
+		CLC
+
+		RTS
+
+@out0:
+		SEC
+
+		RTS
+
+
+;-----------------------------------------------------------
+readVariLen:
+;-----------------------------------------------------------
+		LDA	#$00
+		STA	valRenBuf0
+		STA	valRenBuf0 + 1
+		STA	valRenBuf0 + 2
+		STA	valRenBuf0 + 3
+
+		LDY	#$03
+@loop0:
+		JSR	readSongByte
+		BCS	@fail0
+
+		STA	valRenTmp0
+
+		LDX	#$06
+@loop1:
+		__REN_ASL_MEM32 valRenBuf0
+
+		DEX
+		BPL	@loop1
+
+		LDA	valRenTmp0
+		AND	#$7F
+		ORA	valRenBuf0
+		STA	valRenBuf0
+
+		DEY
+		BMI	@done0
+
+		LDA	valRenTmp0
+		AND	#$80
+		BNE	@loop0
+
+@done0:
+
+;@halt:
+;		INC	$D020
+;		JMP	@halt
+
+		CLC
+		RTS
+
+@fail0:
+		SEC
+		RTS
+
+
+;-----------------------------------------------------------
+findTrack:
+;-----------------------------------------------------------
+;	Read MIDI Header ID
+		LDA	#<tokRenMTrk
+		STA	ptrTemp0
+		LDA	#>tokRenMTrk
+		STA	ptrTemp0 + 1
+
+@loop0:
+		JSR	readChunkID
+		BCC	@found0
+
+@next0:
+		JSR	readChunkLen
+		BCS	@fail0
+
+		JSR	readSkipBytes
+		BCS	@fail0
+
+		JMP	@loop0
+
+@found0:
+		JSR	readChunkLen
+		BCS	@fail0
+
+		CLC
+		RTS
+
+@fail0:
+		SEC
+		RTS
+
+
+
+
+;-----------------------------------------------------------
+readHeader:
+;-----------------------------------------------------------
+		LDA	#$11
+		STA	valRenErr0
+
+;	Read MIDI Header ID
+		LDA	#<tokRenMThd
+		STA	ptrTemp0
+		LDA	#>tokRenMThd
+		STA	ptrTemp0 + 1
+
+		JSR	readChunkID
+		BCS	@exit
+
+		LDA	#$12
+		STA	valRenErr0
+
+;	Read chunk length
+		JSR	readChunkLen
+		BCS	@exit
+
+		LDA	#$13
+		STA	valRenErr0
+
+		LDA	valRenBuf0 + 3
+		ORA	valRenBuf0 + 2
+		ORA	valRenBuf0 + 1
+		BNE	@fail
+
+		LDA	#$14
+		STA	valRenErr0
+
+		LDA	valRenBuf0
+		CMP	#$06
+		BNE	@fail
+
+		LDA	#$15
+		STA	valRenErr0
+
+;	Read MIDI format
+		JSR	readChunkWord
+
+		LDA	valRenBuf0
+		ORA	valRenBuf0 + 1
+		BNE	@fail
+
+		LDA	#$16
+		STA	valRenErr0
+
+;	Read MIDI track count
+		JSR	readChunkWord
+
+		LDA	valRenBuf0 + 1
+		BNE	@fail
+
+		LDA	#$17
+		STA	valRenErr0
+
+		LDA	valRenBuf0
+		CMP	#$01
+		BNE	@fail
+
+		LDA	#$18
+		STA	valRenErr0
+
+;	Read MIDI division (PPQN)
+		JSR	readChunkWord
+		BCS	@exit
+
+		LDA	valRenBuf0
+		STA	valBenPPQN
+		LDA	valRenBuf0 + 1
+		STA	valBenPPQN + 1
+
+		JSR	reneCalcTimer
+
+		CLC
+		RTS
+
+@fail:
+		SEC
+
+@exit:
+		RTS
+
+
+
+
+
+
+
+
+
+
+
+
+;-----------------------------------------------------------
+reneCalcTimer:
+;-----------------------------------------------------------
+		__REN_DIV_MEM32_MEM16 valRenTmpo, valBenPPQN
+
+		LDA	$D76C
+		STA	valRenMSPP
+		LDA	$D76D
+		STA	valRenMSPP + 1
+		LDA	$D76E
+		STA	valRenMSPP + 2
+		LDA	$D76F
+		STA	valRenMSPP + 3
+
+;	Round rather than truncate.  The dropped remainder is a larger
+;	share of a smaller microseconds-per-pulse, so truncation alone
+;	drifts more the HIGHER the PPQN - 960 PPQN is a DAW default.
+		LDA	$D76B
+		BPL	@nornd
+
+		INC	valRenMSPP
+		BNE	@nornd
+		INC	valRenMSPP + 1
+		BNE	@nornd
+		INC	valRenMSPP + 2
+		BNE	@nornd
+		INC	valRenMSPP + 3
+
+@nornd:
+		__REN_DIV_MEM16_MEM8 valBenPPQN, valRen32PQ
+
+		LDA	$D76C
+		STA	valBenPP32
+		STA	valBenPP128
+		LDA	$D76D
+		STA	valBenPP32 + 1
+		STA	valBenPP128 + 1
+
+;	32nds to 128ths is two halvings.  It was one, giving 1/64 and 33
+;	steps a second at 125bpm - below the 50 a C64 raster player runs
+;	at, which is the wrong side of the machine this is meant to beat.
+		__REN_LSR_MEM16 valBenPP128
+		__REN_LSR_MEM16 valBenPP128
+
+;	Both of these are reload values for a countdown, so a zero is not
+;	"step every pulse" - it is decremented to $FFFF and the wave and
+;	pulse tables stop for 65535 pulses.  PPQN / 16 truncates, so any
+;	file below 16 PPQN lands there, and the failure is silent: the
+;	notes play, the patches simply never modulate.
+		LDA	valBenPP32
+		ORA	valBenPP32 + 1
+		BNE	@chk64
+
+		LDA	#$01
+		STA	valBenPP32
+
+@chk64:
+		LDA	valBenPP128
+		ORA	valBenPP128 + 1
+		BNE	@setit
+
+		LDA	#$01
+		STA	valBenPP128
+
+@setit:
+;	How much of a modulation step this tick is worth, 16.16.  The
+;	divide leaves the whole part at $D76C and the fraction at
+;	$D768, most significant byte last - so the two bytes either
+;	side of $D76C are exactly the 16.16 answer, in order.
+		__REN_DIV_MEM32_MEM16 valRenMSPP, valRenModUS
+
+		LDA	$D76A
+		STA	valRenModInc
+		LDA	$D76B
+		STA	valRenModInc + 1
+		LDA	$D76C
+		STA	valRenModInc + 2
+		LDA	$D76D
+		STA	valRenModInc + 3
+
+;	A tempo fast enough to round this to nothing would stop every
+;	time driven thing dead rather than slow it, so floor it at the
+;	smallest fraction there is.  Same guard, and the same reason,
+;	as the one benitoSetLFORate used to carry.
+		LDA	valRenModInc
+		ORA	valRenModInc + 1
+		ORA	valRenModInc + 2
+		ORA	valRenModInc + 3
+		BNE	@setit0
+
+		LDA	#$01
+		STA	valRenModInc
+
+@setit0:
+		JSR	reneSetTimer
+
+		RTS
+
+
+;-----------------------------------------------------------
+geraldTick:
+;-----------------------------------------------------------
+;	One tick of the song, with the registers already saved.
+;	The interrupt's, and only the interrupt's: Rene's plyrIRQ
+;	and the blob's tick both call it.
+;
+;	It reads CIA#1 itself, because the timer is the song's
+;	while a song plays - reneCalcTimer sets its period to one
+;	MIDI tick.
+
+;	The audio DMA's alarm shares this line with Timer B, and
+;	reading $DC0D below acknowledges only the CIA - so this
+;	has to run whether or not the timer fired.
+	.if	DEF_DEV_DAC
+		JSR	sandyIRQ
+	.endif
+
+		LDA	$DC0D		;IRQ regs, timer b?
+		AND	#$02
+		BNE	@proc
+
+;	Some other interrupt source
+;		LDA	#$0C
+;		INC	$D020
+
+		JMP	@done
+
+@proc:
+;	Left over from bringing the player up.  The values behind these
+;	are still live - the key loop edits them - it is only the display
+;	of them that was debug.  Something more useful belongs here once
+;	the DACs are on ring buffers and their own IRQs.
+	.if	DEF_RENE_IRQDBG
+		LDA	flgRenDirty
+		BEQ	@cont
+
+		LDA	#$00
+		STA	flgRenDirty
+
+
+		LDA	#<(ADDR_SCREEN + (80 * 15))
+		STA	numConvHeapPtr
+		LDA	#>(ADDR_SCREEN + (80 * 15))
+		STA	numConvHeapPtr + 1
+
+		LDA	valRenSIDT
+		STA	numConvVALUE
+		LDA	#$00
+		STA	numConvVALUE + 1
+
+		JSR	numConvPRTINT
+
+		LDA	#<(ADDR_SCREEN + (80 * 15) + 8)
+		STA	numConvHeapPtr
+		LDA	#>(ADDR_SCREEN + (80 * 15) + 8)
+		STA	numConvHeapPtr + 1
+
+		LDA	valRenSIDF
+		STA	numConvVALUE
+		LDA	#$00
+		STA	numConvVALUE + 1
+
+		JSR	numConvPRTINT
+
+		LDA	#<(ADDR_SCREEN + (80 * 15) + 16)
+		STA	numConvHeapPtr
+		LDA	#>(ADDR_SCREEN + (80 * 15) + 16)
+		STA	numConvHeapPtr + 1
+
+		LDA	valRenSIDR
+		STA	numConvVALUE
+		LDA	#$00
+		STA	numConvVALUE + 1
+
+		JSR	numConvPRTINT
+
+
+		LDA	#<(ADDR_SCREEN + (80 * 15) + 24)
+		STA	numConvHeapPtr
+		LDA	#>(ADDR_SCREEN + (80 * 15) + 24)
+		STA	numConvHeapPtr + 1
+
+		LDA	valRenSIDM
+		STA	numConvVALUE
+		LDA	#$00
+		STA	numConvVALUE + 1
+
+		JSR	numConvPRTINT
+	.endif
+
+
+@cont:
+;		LDA	cntRenTick
+;		AND	#$01
+;		STA	$D020
+
+	.if	DEF_SYN_RASTDBG
+		LDA	#$01
+		STA	$D020
+	.endif
+
+;	Only while it is PLAYING.  Loading holds SEI for long
+;	stretches, so ticks are genuinely missed - but the entry that
+;	runs after the CLI is a short one, and timing it says nothing
+;	about anything.  Worse, it says it confidently: the peak and
+;	the late count would both be describing the loader.
+;
+;	No matching benitoTimeIn means benitoTimeOut measures
+;	nothing, so the one test covers both ends.
+		LDA	flgRenPlay
+		AND	#$7F
+		BEQ	@notime
+
+		JSR	benitoTimeIn
+
+@notime:
+
+;	Left over from bringing the player up.  The values behind these
+;	are still live - the key loop edits them - it is only the display
+;	of them that was debug.  Something more useful belongs here once
+;	the DACs are on ring buffers and their own IRQs.
+	.if	DEF_RENE_IRQDBG
+		LDA	#<ADDR_SCREEN
+		STA	numConvHeapPtr
+		LDA	#>ADDR_SCREEN
+		STA	numConvHeapPtr + 1
+
+		LDA	cntRenTick
+		STA	numConvVALUE
+		LDA	cntRenTick + 1
+		STA	numConvVALUE + 1
+
+		JSR	numConvPRTINT
+
+		LDA	#<(ADDR_SCREEN + 8)
+		STA	numConvHeapPtr
+		LDA	#>(ADDR_SCREEN + 8)
+		STA	numConvHeapPtr + 1
+
+		LDA	cntRenNEvt
+		STA	numConvVALUE
+		LDA	cntRenNEvt + 1
+		STA	numConvVALUE + 1
+
+		JSR	numConvPRTINT
+	.endif
+
+		CLC
+		LDA	#$01
+		ADC	cntRenTick
+		STA	cntRenTick
+		LDA	#$00
+		ADC	cntRenTick + 1
+		STA	cntRenTick + 1
+
+		LDA	flgRenLoad
+		LBEQ	@finish
+
+		LDA	flgRenPlay
+		AND	#$7F
+		BNE	@play0
+
+		LDA	flgRenPlay
+		LBPL	@finish
+
+		JSR	benitoStop
+
+		LDA	#$00
+		STA	flgRenPlay
+		JMP	@skip0
+
+@play0:
+		ORA	#$80
+		STA	flgRenPlay
+
+		LDA	#$04
+		STA	cntRenCatch
+
+	.if	DEF_SYN_BEATS
+;	One tick off the beat.  Sixteen bit because the PPQN is, and
+;	decremented before it is tested so the FIRST playing tick lands
+;	on beat one - which is where an event at tick zero happens.
+		LDA	cntRenPPQ
+		BNE	@beat0
+
+		DEC	cntRenPPQ + 1
+
+@beat0:
+		DEC	cntRenPPQ
+
+		LDA	cntRenPPQ
+		ORA	cntRenPPQ + 1
+		BNE	@loop0
+
+		LDA	valBenPPQN
+		STA	cntRenPPQ
+		LDA	valBenPPQN + 1
+		STA	cntRenPPQ + 1
+
+		INC	cntRenBeat
+		BNE	@beat1
+
+		INC	cntRenBeat + 1
+
+@beat1:
+		LDA	#$01
+		STA	flgRenBeat
+	.endif
+
+@loop0:
+		LDA	cntRenNEvt
+		ORA	cntRenNEvt + 1
+		ORA	cntRenNEvt + 2
+		ORA	cntRenNEvt + 3
+
+		BNE	@update0
+
+	.if	DEF_SYN_RASTDBG
+		LDA	$D020
+		PHA
+		LDA	#$0E
+		STA	$D020
+	.endif
+
+		JSR	handleEvent
+		LBCS	@fail0
+
+	.if	DEF_SYN_RASTDBG
+		PLA
+		STA	$D020
+	.endif
+
+		LDA	flgRenRsrt
+		LBNE	@finish
+
+		JSR	readVariLen
+		LBCS	@fail0
+
+		__REN_MOV_MEM32_MEM32 cntRenNEvt, valRenBuf0
+
+		JMP	@loop0
+
+@update0:
+;	The counter cannot be zero here - @loop0 only falls through when
+;	it is not - so every tick that reaches this point is one tick off
+;	the wait, INCLUDING the one that just processed events.
+;
+;	It used to skip the decrement on that tick, which cost one extra
+;	tick per event GROUP.  At one group a beat that is under a
+;	percent and invisible.  At one group every three ticks, which is
+;	what a filter sweep sends, it is a third of the tempo.
+		SEC
+		LDA	cntRenNEvt
+		SBC	#$01
+		STA	cntRenNEvt
+		LDA	cntRenNEvt + 1
+		SBC	#$00
+		STA	cntRenNEvt + 1
+		LDA	cntRenNEvt + 2
+		SBC	#$00
+		STA	cntRenNEvt + 2
+		LDA	cntRenNEvt + 3
+		SBC	#$00
+		STA	cntRenNEvt + 3
+
+@skip0:
+		JSR	benitoDrainEvents
+
+		JSR	benitoPulse
+
+;	The modulation clock, which is NOT the tick.
+;
+;	Everything benitoModulate steps is calibrated in real time -
+;	the envelope table is in milliseconds, the vibrato in Hz - and
+;	the tick is not: it follows the tempo and the PPQN.  Calling
+;	modulate once per tick therefore scaled every one of those
+;	times by 250/tickrate, which measured 30% slow at 120bpm and
+;	96 PPQN and would be four times FAST at 480.
+;
+;	So the tick earns a fraction of a modulation step and runs the
+;	whole ones it has earned.  Above 250Hz of ticks most run none;
+;	below it some run two.  Delia divides its 1ms interrupt down to
+;	the same rate, so the two programs now agree about what a
+;	millisecond in a table means.
+		CLC
+		LDA	valRenModAcc
+		ADC	valRenModInc
+		STA	valRenModAcc
+		LDA	valRenModAcc + 1
+		ADC	valRenModInc + 1
+		STA	valRenModAcc + 1
+		LDA	valRenModAcc + 2
+		ADC	valRenModInc + 2
+		STA	valRenModAcc + 2
+		LDA	valRenModAcc + 3
+		ADC	valRenModInc + 3
+		STA	valRenModAcc + 3
+
+;	The whole part is what is owed.  Capped, because an interrupt
+;	with no ceiling on its work is a late tick waiting to happen -
+;	and only a file under about 16 PPQN can reach the ceiling.
+		LDA	valRenModAcc + 3
+		BNE	@mod0
+
+		LDA	valRenModAcc + 2
+		CMP	#VAL_SYN_MODMAX
+		BCC	@mod1
+
+@mod0:
+		LDA	#VAL_SYN_MODMAX
+
+@mod1:
+		TAX
+		BEQ	@mod3
+
+;	Spent, including anything the cap threw away - carrying a debt
+;	the next tick cannot pay either would only grow it.
+		LDA	#$00
+		STA	valRenModAcc + 2
+		STA	valRenModAcc + 3
+
+@mod2:
+		PHX
+		JSR	benitoModulate
+		PLX
+
+		DEX
+		BNE	@mod2
+
+@mod3:
+
+;	Left over from bringing the player up.  The values behind these
+;	are still live - the key loop edits them - it is only the display
+;	of them that was debug.  Something more useful belongs here once
+;	the DACs are on ring buffers and their own IRQs.
+	.if	DEF_RENE_IRQDBG
+		LDA	#<(ADDR_SCREEN + 16)
+		STA	numConvHeapPtr
+		LDA	#>(ADDR_SCREEN + 16)
+		STA	numConvHeapPtr + 1
+
+		LDA	valBenDbg0
+		STA	numConvVALUE
+		LDA	#$00
+		STA	numConvVALUE + 1
+
+		JSR	numConvPRTINT
+	.endif
+
+
+;	Did Timer B come round again while we were in here?  If it did,
+;	this entry took longer than a tick and the CIA is holding the
+;	next one for us.
+;
+;	Reading $DC0D is what CLEARS it, so a late tick cannot merely be
+;	noticed and left - it would be lost rather than late, and a
+;	player that drops ticks drops notes.  So the work is done here
+;	instead, which is what would have happened after the RTI anyway
+;	minus the round trip, and cntRenCatch stops it spiralling if the
+;	load is simply too high to keep up with at all.
+;	Not when the stop path brought us here - there is nothing left to
+;	catch up on, and the CIA can hold its flag for the next entry.
+		LDA	flgRenPlay
+		BEQ	@finish
+
+		LDA	$DC0D
+		AND	#$02
+		BEQ	@finish
+
+		LDA	#$FF
+		STA	flgRenLate
+
+		DEC	cntRenCatch
+		LBNE	@loop0
+
+@finish:
+;		LDA	#%11111101
+;		LDA	#%10000010
+;		STA	$DC0D
+
+@done:
+		JSR	benitoTimeOut
+
+	.if	DEF_SYN_RASTDBG
+;	The border is this IRQ's own instrument: black between entries,
+;	white while it works, and RED from the first time it ran late.
+;
+;	flgRenLate itself is NOT behind the flag - it is the verdict on
+;	whether the player kept up, and something wants to read it back
+;	whether or not anybody is watching the screen.
+		LDA	flgRenLate
+		BEQ	@black
+
+		LDA	#$02
+		STA	$D020
+
+		JMP	@restore
+
+@black:
+		LDA	#$00
+		STA	$D020
+	.endif
+
+@restore:
+		RTS
+
+@fail0:
+		JSR	benitoStop
+
+		LDA	#$00
+		STA	flgRenPlay
+
+		JMP	@done
+
+;-----------------------------------------------------------
+handleEvent:
+;-----------------------------------------------------------
+		JSR	readSongByte
+		BCS	@exit
+
+		LDY	#$00
+
+		CMP	#$80
+		BCC	@running
+
+		STA	valBenBuf0
+		JMP	@event
+
+@running:
+		STA	valBenBuf0 + 1
+		LDA	valRenLstS
+		STA	valBenBuf0
+		INY
+
+@event:
+		LDA	valBenBuf0
+		AND	#$F0
+		CMP	#$F0
+		BNE	@voiced
+
+		LDA	valBenBuf0
+		CMP	#$FF
+		BEQ	@meta
+
+		JSR	handleSysEvent
+		BCS	@exit
+
+		JMP	@finish
+
+@meta:
+		JSR	handleMetaEvent
+		JMP	@exit
+
+@voiced:
+		STY	valRenDummy
+		INY
+
+		LDA	valBenBuf0
+		AND	#$7F
+		LSR
+		LSR
+		LSR
+		LSR
+
+		TAX
+		LDA	valBenEvB0, X
+		TAX
+		INX
+		STX	valBenLen0
+
+		SEC
+		SBC	valRenDummy
+
+		TAX
+		DEX
+@loop0:
+		BMI	@update
+
+		JSR	readSongByte
+		BCS	@exit
+
+		STA	valBenBuf0, Y
+		INY
+
+		DEX
+		JMP	@loop0
+
+@update:
+		LDA	valBenBuf0
+		STA	valRenLstS
+
+		JSR	benitoEvent
+
+@finish:
+		CLC
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+readTempo:
+;-----------------------------------------------------------
+		LDA	#$00
+		STA	valRenTmpo + 3
+
+		JSR	readSongByte
+		BCS	@exit
+
+		STA	valRenTmpo + 2
+
+		JSR	readSongByte
+		BCS	@exit
+
+		STA	valRenTmpo + 1
+
+		JSR	readSongByte
+		BCS	@exit
+
+		STA	valRenTmpo
+
+		JSR	reneCalcTimer
+		CLC
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+readTimeSig:
+;-----------------------------------------------------------
+		JSR	readSongByte
+		BCS	@exit
+
+		JSR	readSongByte
+		BCS	@exit
+
+		JSR	readSongByte
+		BCS	@exit
+
+		JSR	readSongByte
+		BCS	@exit
+
+;	The time signature's "32nds per quarter note" byte, 8 in every
+;	sane file.  It is the divisor that makes valBenPP32, so a zero
+;	would divide by zero - take the default rather than the file.
+		CMP	#$00
+		BNE	@got32
+
+		LDA	#$08
+
+@got32:
+		STA	valRen32PQ
+
+		JSR	reneCalcTimer
+		CLC
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+handleMetaEvent:
+;-----------------------------------------------------------
+		JSR	readSongByte
+		BCS	@exit
+
+		STA	valRenDummy
+
+		JSR	readVariLen
+		BCS	@exit
+
+		LDA	valRenDummy
+
+		CMP	#$2F
+		BNE	@tstTempo
+
+;	End of track
+		LDA	#$01
+		STA	flgRenRsrt
+
+		LDA	#$00
+		STA	flgRenPlay
+
+;	Dummy read to push into EOF
+;@loop0:
+;	.if	.not	DEF_RENE_USEMINI
+;		JSR	bigglesReadByte
+;	.else
+;		JSR	miniReadByte
+;	.endif
+;		BCC	@loop0
+
+		JMP	@finish
+
+@tstTempo:
+		CMP	#$51
+		BNE	@tstTimeSig
+
+		JSR	readTempo
+		JMP	@exit
+
+@tstTimeSig:
+		CMP	#$58
+		BNE	@finish
+
+		JSR	readTimeSig
+		JMP	@exit
+
+@finish:
+		JSR	skipSongBytes
+		BCS	@exit
+
+@done:
+		CLC
+
+@exit:
+		RTS
+
+
+;-----------------------------------------------------------
+handleSysEvent:
+;-----------------------------------------------------------
+		LDA	valBenBuf0
+		AND	#$0F
+		TAX
+		LDA	valBenSyB0, X
+
+		CMP	#$FF
+		BNE	@fixed
+
+		JSR	readVariLen
+		BCS	@exit
+
+		JMP	@cont
+
+@fixed:
+		STA	valRenBuf0
+		LDA	#$00
+		STA	valRenBuf0 + 1
+		STA	valRenBuf0 + 2
+		STA	valRenBuf0 + 3
+
+@cont:
+		JSR	skipSongBytes
+
+@exit:
+		RTS

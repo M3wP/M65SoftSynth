@@ -38,6 +38,14 @@ strRenFErr:
 	.defPStr	"ERROR OPENING FILE!"
 
 
+;The prompt, the error line and the border flicker while a bank
+;loads.  The blob turns it off: it has no screen, and the border is
+;its embedder's.  Without it, error is the embedder's to supply.
+	.ifndef	DEF_FEL_UI
+DEF_FEL_UI		=	1
+	.endif
+
+
 tokRenM65B:
 	.asciiz		"M65B"
 
@@ -71,6 +79,7 @@ valRenDummy1:
 
 
 
+	.if	DEF_FEL_UI
 ;-----------------------------------------------------------
 error:
 ;-----------------------------------------------------------
@@ -108,6 +117,9 @@ error:
 		RTS
 
 
+	.endif
+
+
 ;-----------------------------------------------------------
 resetPatches:
 ;-----------------------------------------------------------
@@ -143,6 +155,7 @@ resetPatches:
 		RTS
 
 
+	.if	DEF_FEL_UI
 ;-----------------------------------------------------------
 readKeyIn:
 ;-----------------------------------------------------------
@@ -361,6 +374,9 @@ getFileName:
 		RTS
 
 
+	.endif
+
+
 ;-----------------------------------------------------------
 loadPatches:
 ;-----------------------------------------------------------
@@ -403,8 +419,10 @@ loadPatches:
 		BCC	@cont1
 
 @fail0:
+	.if	DEF_FEL_UI
 		LDA	#$00
 		STA	$D020
+	.endif
 
 	.if	.not	DEF_RENE_USEMINI
 		JSR	bigglesCloseFile
@@ -426,8 +444,10 @@ loadPatches:
 		BCC	@loop0
 
 @done:
+	.if	DEF_FEL_UI
 		LDA	#$00
 		STA	$D020
+	.endif
 
 	.if	.not	DEF_RENE_USEMINI
 		JSR	bigglesCloseFile
@@ -485,7 +505,9 @@ loadPatches:
 		NOP
 		STA	(ptrPatchTemp), Z
 
+	.if	DEF_FEL_UI
 		STA	$D020
+	.endif
 
 		INZ
 		BNE	@cont2
@@ -1029,8 +1051,12 @@ reneSetTimer:
 		LDA	valRenDummy + 3
 		STA	$DC07
 
-;	CIA#1 Timer B to count on Timer A underflow and init
-		LDA	#%01010011
+;	CIA#1 Timer B to count on Timer A underflow and init.
+;	NOT PBON (bit 1).  That puts Timer B's output on PB7, which
+;	is bit 7 of $DC01 - the row the KERNAL reads for STOP.  In
+;	pulse mode it sits low, so STOP looks held, and the KERNAL's
+;	NMI handler answers with a warm start or, mid SYS, the monitor.
+		LDA	#%01010001
 		STA	$DC0F
 
 ;	Timer A to count on system phi and init
