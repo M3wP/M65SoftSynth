@@ -208,8 +208,9 @@ $(GEORGEMDT): $(BLOB) $(SHIM) tools/mkmdtf.py
 #	DLOAD "BILLY4"			another, and two fires
 #
 # BILLY2 and BILLY3 read SONG, a SEQ file - BILLYSONG, if it exists;
-# BILLY4 reads BLADE - BILLYBLADE.  The covers are not in the
-# repository, so without one the disk is built without it.
+# BILLY4 reads BLADE - BILLYBLADE - and CITY, its 80x25 screen and
+# then its colours.  The covers are not in the repository, so
+# without one the disk is built without it.
 #
 # bas65.py reads BASIC 65's keyword table from the ROM source,
 # which is not ours to copy - MEGAROM is where it is checked out.
@@ -222,6 +223,7 @@ BILLYTEST = $(OBJDIR)/billy1.prg $(OBJDIR)/billy2.prg $(OBJDIR)/billy3.prg \
 BILLYD81  = $(OBJDIR)/billy.d81
 BILLYSONG = test/_covers/macarena/macarena.mma
 BILLYBLADE = test/_covers/BladeRunner/BladeRunner.mma
+BILLYCITY = test/_covers/BladeRunner/city.prg
 CC1541    = C:/TOOLS/cc1541.exe
 MEGAROM   = C:/Projects/_M65/mega65-rom
 
@@ -245,7 +247,7 @@ $(OBJDIR)/billy%.prg: test/billy%.bas tools/bas65.py
 # case here is unshifted PETSCII on the disk, which is what BASIC
 # types as BILLY.
 $(BILLYD81): $(BILLY) $(BLOBPRG) $(BILLYTEST) $(wildcard $(BILLYSONG)) \
-		$(wildcard $(BILLYBLADE))
+		$(wildcard $(BILLYBLADE)) $(wildcard $(BILLYCITY))
 	rm -f $(BILLYD81)
 	$(CC1541) -n "billy test" -i "b1" \
 		-f "billy" -w $(BILLY) \
@@ -256,6 +258,7 @@ $(BILLYD81): $(BILLY) $(BLOBPRG) $(BILLYTEST) $(wildcard $(BILLYSONG)) \
 		-f "billy4" -w $(OBJDIR)/billy4.prg \
 		$(if $(wildcard $(BILLYSONG)),-f "song" -T SEQ -w $(BILLYSONG)) \
 		$(if $(wildcard $(BILLYBLADE)),-f "blade" -T SEQ -w $(BILLYBLADE)) \
+		$(if $(wildcard $(BILLYCITY)),-f "city" -w $(BILLYCITY)) \
 		$(BILLYD81)
 
 

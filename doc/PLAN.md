@@ -2038,6 +2038,24 @@ page is the current one.
 Make the ID a build setting, one or three bytes, so the free build stays `$7D`
 and a commercial build is the same source with a different value.
 
+### Reserved channels for sound effects
+
+Waits on the first game that needs it.
+
+A game loads one bank, plays its songs against it, and sends sound effects
+with EVENT on channels the songs leave alone. EVENT is queued and drained in
+the song's tick, so the two never collide. **The loop point is the gap.**
+`geraldRestart` calls `_geraldClear`, which calls `benitoStop`. That silences
+all sixteen channels and resets their controllers (bend, RPN, expression,
+pedal, modulation, LFO). An effect sounding at the loop is cut off, and one
+that set a controller loses it. PLAY, STOP and LOADBANK do the same.
+
+**The proposal: a 16 bit mask of reserved channels**, set through BEN_CONFIG
+or passed to PLAY. The loop, STOP and PLAY silence and reset only the channels
+it leaves out. A song that plays on a reserved channel gets the collisions
+back, and that is the author's to avoid. LOADBANK probably still clears
+everything, because it replaces the patches the effects use.
+
 ## Loose ends
 
 - **InsDesigner is the primary authoring tool, not the command line.** The
