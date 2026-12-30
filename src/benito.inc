@@ -58,10 +58,10 @@ BEN_LOADFILE		=	BEN_BASE + $15
 BEN_SETTEMPO		=	BEN_BASE + $18
 BEN_CAPS			=	BEN_BASE + $1B
 BEN_TICK			=	BEN_BASE + $1E
+BEN_WHERE			=	BEN_BASE + $21
+BEN_PLAYAT			=	BEN_BASE + $24
 
 ;	Reserved.  Every one answers with carry set today.
-BEN_RSVD11			=	BEN_BASE + $21
-BEN_RSVD12			=	BEN_BASE + $24
 BEN_RSVD13			=	BEN_BASE + $27
 BEN_RSVD14			=	BEN_BASE + $2A
 BEN_RSVD15			=	BEN_BASE + $2D
@@ -166,6 +166,26 @@ BEN_CODE			=	BEN_BASE + $30
 ;
 ;		The song stopped and everything silenced.
 ;
+;	BEN_WHERE	out	.A/.X/.Y  the song's position, low first
+;			out	carry set if no song plays, and 0
+;
+;		The song's tick: from the top of the track, or
+;		PLAYAT's start, and counted again from 0 when it
+;		loops.
+;
+;	BEN_PLAYAT	.A/.X	pointer to a BEN_SOURCEAT
+;			.Y	BEN_PLAY_* flags; zero for none
+;			out	carry set as PLAY
+;
+;		PLAY, from the start tick.  Every event before it is
+;		applied but the notes and poly pressure: the tempo,
+;		the time signature, programs, controllers, bend and
+;		pressure stand at the start as they would have.  Its
+;		first tick plays the events at the start.  A loop goes
+;		to the top; a start past the end is the top.  The
+;		events before the start are read under SEI, as the
+;		copy is.
+;
 ;	BEN_LOADFILE, BEN_SETTEMPO
 ;			out	carry SET - not in the blob
 ;
@@ -189,6 +209,13 @@ BEN_PLAY_LOOP		=	$01	; from the top at the end of the track
 	.struct	BEN_SOURCE
 		base		.dword	; 28 bit, attic included
 		size		.dword	; bytes; zero is refused
+	.endstruct
+
+;	BEN_PLAYAT's: a BEN_SOURCE, and the tick to start from.
+	.struct	BEN_SOURCEAT
+		base		.dword
+		size		.dword
+		start		.dword	; ticks from the top
 	.endstruct
 
 

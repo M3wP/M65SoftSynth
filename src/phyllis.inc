@@ -85,11 +85,11 @@ PHY_CAPS			=	PHY_BASE + $1B
 
 ;Phyllis's handler calls this for you.  See THE INTERRUPT.
 PHY_TICK			=	PHY_BASE + $1E
+PHY_WHERE			=	PHY_BASE + $21
+PHY_PLAYAT			=	PHY_BASE + $24
 
 ;Reserved, and they pass straight through to the engine's,
 ;which answer carry set today.
-PHY_RSVD11			=	PHY_BASE + $21
-PHY_RSVD12			=	PHY_BASE + $24
 PHY_RSVD13			=	PHY_BASE + $27
 PHY_RSVD14			=	PHY_BASE + $2A
 PHY_RSVD15			=	PHY_BASE + $2D

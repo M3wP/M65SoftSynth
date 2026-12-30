@@ -140,13 +140,14 @@ benitoTable:
 	JMP	_benLibSetTempo			; $2018	 8  SETTEMPO
 	JMP	_benLibCaps			; $201B	 9  CAPS
 	JMP	_benLibTick			; $201E	10  TICK
-	JMP	_benLibNotImpl			; $2021	11  reserved
-	JMP	_benLibNotImpl			; $2024	12  reserved
+	JMP	_benLibWhere			; $2021	11  WHERE
+	JMP	_benLibPlayAt			; $2024	12  PLAYAT
 	JMP	_benLibNotImpl			; $2027	13  reserved
 	JMP	_benLibNotImpl			; $202A	14  reserved
 	JMP	_benLibNotImpl			; $202D	15  reserved
 
 	.assert	* = BEN_BASE + $30, error, "The jump table is not sixteen slots"
+	.assert	BEN_SOURCEAT::start = .sizeof(BEN_SOURCE), error, "BEN_SOURCEAT is a BEN_SOURCE first"
 
 
 ;===========================================================
@@ -777,6 +778,37 @@ _benLibLoadBank:
 
 
 ;-----------------------------------------------------------
+_benLibPlayAt:
+;-----------------------------------------------------------
+;	PLAY from a tick part way through.
+;
+;	.A .X	IN	a BEN_SOURCEAT, outside the engine
+;	.Y	IN	BEN_PLAY_* flags
+;	.ST_C	OUT	as PLAY
+;
+;	The start is read here, self modifying as evette reads the
+;	source, and the rest is PLAY's.
+
+		STA	@rd0 + 1
+		STX	@rd0 + 2
+
+		PHY
+		LDY	#BEN_SOURCEAT::start + 3
+@loop0:
+@rd0:
+		LDA	$FFFF, Y
+		STA	valRenSeek - BEN_SOURCEAT::start, Y
+		DEY
+		CPY	#BEN_SOURCEAT::start
+		BCS	@loop0
+		PLY
+
+		LDA	@rd0 + 1
+		LDX	@rd0 + 2
+		BRA	_benLibPlayFrom
+
+
+;-----------------------------------------------------------
 _benLibPlay:
 ;-----------------------------------------------------------
 ;	The song in an image in memory, from its first event.
@@ -791,6 +823,15 @@ _benLibPlay:
 ;	or goes back to the 250Hz clock, and EVENT keeps working
 ;	throughout.
 
+		PHA
+		LDA	#$00
+		STA	valRenSeek
+		STA	valRenSeek + 1
+		STA	valRenSeek + 2
+		STA	valRenSeek + 3
+		PLA
+
+_benLibPlayFrom:
 ;	Read by the tick only while flgBlbSong is set, which the stop
 ;	below clears first.
 		STY	valBlbPlayFlg
@@ -814,9 +855,18 @@ _benLibPlay:
 		LDA	flgRenLoad
 		BEQ	@fail0
 
-;	Together, so no tick sees one without the other.  loadSong has
-;	already set the timer to the song's rate.
+;	The events before the start, then the flags together, so no
+;	tick sees one without the other.  loadSong has already set the
+;	timer to the song's rate, and a tempo before the start sets it
+;	again.
 		SEI
+		JSR	geraldSeek
+		BCC	@seek0
+
+		CLI
+		BRA	@fail0
+
+@seek0:
 		LDA	#$01
 		STA	flgRenPlay
 		LDA	#$FF
@@ -902,13 +952,46 @@ _benLibSetTempo:
 		SEC
 		RTS
 
+;-----------------------------------------------------------
+_benLibWhere:
+;-----------------------------------------------------------
+;	The song's position: its tick, from PLAYAT's start or the top,
+;	and from 0 again when it loops.
+;
+;	.A .X .Y	OUT	the ticks, low, middle and high
+;	.ST_C		OUT	Set, and the ticks 0, if no song plays
+
+		LDA	flgBlbSong
+		BEQ	@none0
+
+;	The tick counts it; all three bytes from one moment.
+		PHP
+		SEI
+		LDY	cntRenPos + 2
+		LDX	cntRenPos + 1
+		LDA	cntRenPos
+		PLP
+
+		CLC
+		RTS
+
+@none0:
+		LDA	#$00
+		TAX
+		TAY
+
+		SEC
+		RTS
+
 	.else
 ;-----------------------------------------------------------
 _benLibPlay:
+_benLibPlayAt:
 _benLibStop:
 _benLibLoadBank:
 _benLibLoadFile:
 _benLibSetTempo:
+_benLibWhere:
 ;-----------------------------------------------------------
 ;	Built without DEF_BLB_SONG.  Carry set, so a caller can test
 ;	rather than guess.  EVENT still makes sound: a note on for a

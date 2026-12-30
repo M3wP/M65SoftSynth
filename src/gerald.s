@@ -75,6 +75,17 @@ flgRenBeat:
 	.byte		$00
 cntRenNEvt:
 	.dword		$00000000
+;The song's tick, from the top or the start PLAYAT gave, and from
+;0 again on a loop: the song's position, for BEN_WHERE.
+cntRenPos:
+	.dword		$00000000
+;Where geraldSeek starts the track, and what is left of it while
+;it reads up to there.  Set while it does, so the notes are not
+;played.
+valRenSeek:
+	.dword		$00000000
+flgRenSeek:
+	.byte		$00
 
 ;The MIDI track, copied into attic at load and played from there.
 ;
@@ -165,6 +176,11 @@ _geraldClear:
 		STA	valRenModAcc + 1
 		STA	valRenModAcc + 2
 		STA	valRenModAcc + 3
+
+		STA	cntRenPos
+		STA	cntRenPos + 1
+		STA	cntRenPos + 2
+		STA	cntRenPos + 3
 
 		LDA	#$01
 		STA	cntRenPPQ
@@ -408,6 +424,86 @@ rewindSong:
 		STA	valRenSEnd0 + 3
 
 		RTS
+
+
+;-----------------------------------------------------------
+geraldSeek:
+;-----------------------------------------------------------
+;	The loaded track read up to valRenSeek, every event before it
+;	applied but the notes and poly pressure.  The first tick then
+;	plays the events at the start.  A start past the end is the
+;	top.  From PLAY, under SEI, after loadSong has read the first
+;	delta.
+;
+;	cntRenPos	OUT	the start
+;	.ST_C		OUT	Set if the track would not read
+
+		__REN_MOV_MEM32_MEM32	cntRenPos, valRenSeek
+
+		LDA	#$01
+		STA	flgRenSeek
+
+@loop0:
+;	The start inside this wait: what is left of the wait is the
+;	wait from the start.
+		SEC
+		LDA	cntRenNEvt
+		SBC	valRenSeek
+		STA	valRenTmp0
+		LDA	cntRenNEvt + 1
+		SBC	valRenSeek + 1
+		STA	valRenTmp0 + 1
+		LDA	cntRenNEvt + 2
+		SBC	valRenSeek + 2
+		STA	valRenTmp0 + 2
+		LDA	cntRenNEvt + 3
+		SBC	valRenSeek + 3
+		STA	valRenTmp0 + 3
+		BCS	@there0
+
+		SEC
+		LDA	valRenSeek
+		SBC	cntRenNEvt
+		STA	valRenSeek
+		LDA	valRenSeek + 1
+		SBC	cntRenNEvt + 1
+		STA	valRenSeek + 1
+		LDA	valRenSeek + 2
+		SBC	cntRenNEvt + 2
+		STA	valRenSeek + 2
+		LDA	valRenSeek + 3
+		SBC	cntRenNEvt + 3
+		STA	valRenSeek + 3
+
+		JSR	handleEvent
+		BCS	@top0
+
+		LDA	flgRenRsrt
+		BNE	@top0
+
+		JSR	readVariLen
+		BCS	@top0
+
+		__REN_MOV_MEM32_MEM32 cntRenNEvt, valRenBuf0
+
+		JMP	@loop0
+
+@there0:
+		__REN_MOV_MEM32_MEM32 cntRenNEvt, valRenTmp0
+
+		LDA	#$00
+		STA	flgRenSeek
+
+		CLC
+		RTS
+
+;	The end before the start, or a track that will not read: the
+;	top, as a loop would be.
+@top0:
+		LDA	#$00
+		STA	flgRenSeek
+
+		JMP	geraldRestart
 
 
 ;-----------------------------------------------------------
@@ -1093,6 +1189,14 @@ geraldTick:
 		SBC	#$00
 		STA	cntRenNEvt + 3
 
+		INC	cntRenPos
+		BNE	@skip0
+		INC	cntRenPos + 1
+		BNE	@skip0
+		INC	cntRenPos + 2
+		BNE	@skip0
+		INC	cntRenPos + 3
+
 @skip0:
 		JSR	benitoDrainEvents
 
@@ -1319,6 +1423,19 @@ handleEvent:
 		LDA	valBenBuf0
 		STA	valRenLstS
 
+;	Before PLAYAT's start, no notes.
+		LDA	flgRenSeek
+		BEQ	@play
+
+		LDA	valBenBuf0
+		AND	#$F0
+		CMP	#$A0
+		BEQ	@finish
+		AND	#$E0
+		CMP	#$80
+		BEQ	@finish
+
+@play:
 		JSR	benitoEvent
 
 @finish:
