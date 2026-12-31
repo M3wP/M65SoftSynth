@@ -21,6 +21,10 @@
 ;Supports only character reads but block reads will be added
 ;in the future.  Read a byte with bigglesReadByte.
 ;
+;With DEF_BIGGLES_WRITE set to 1 before the include,
+;bigglesWriteFile replaces the named file with one sector, the
+;512 bytes at the read buffer's page.
+;
 ;-----------------------------------------------------------
 ;
 ;I want to release this under the LGPL.  I'll make the 
@@ -32,6 +36,10 @@
 ptrBigglesBufHi	=	$DE
 ptrBigglesFNmHi	=	$DF
 ptrBigglesBufOff=	$E2
+
+	.ifndef	DEF_BIGGLES_WRITE
+DEF_BIGGLES_WRITE	=	0
+	.endif
 
 
 ;-----------------------------------------------------------
@@ -322,3 +330,111 @@ _bigglesCloseAll:
 		STA	flgBigglesErr
 
 		RTS
+
+
+	.if	DEF_BIGGLES_WRITE
+;-----------------------------------------------------------
+bigglesWriteFile:
+;	After bigglesSetFileName.  The file made again, one sector
+;	long, from the read buffer's page.  HYPPO's mkfile takes an
+;	8.3 name only, and will not make a file that is there.
+;
+;	.C		OUT	Set if error
+;-----------------------------------------------------------
+		PHZ
+
+		JSR	_bigglesWrName
+		BCS	@fail
+		LDA	#$34				; dos_findfile
+		STA	$D640
+		CLV
+		BCC	@make
+		LDA	#$26				; dos_rmfile
+		STA	$D640
+		CLV
+		BCC	@fail
+		JSR	_bigglesCloseAll
+
+;	Its size in .Z.Y.X
+@make:
+		JSR	_bigglesWrName
+		BCS	@fail
+		LDX	#$00
+		LDY	#$02
+		LDZ	#$00
+		LDA	#$1E				; dos_mkfile
+		STA	$D640
+		CLV
+		BCC	@fail
+		JSR	_bigglesCloseAll
+
+		JSR	_bigglesWrName
+		BCS	@fail
+		LDA	#$34				; dos_findfile
+		STA	$D640
+		CLV
+		BCC	@fail
+		LDA	#$18				; dos_openfile
+		STA	$D640
+		CLV
+		BCC	@fail
+
+;	The buffer to the SD controller's, with the IRQ held off so
+;	no other DMA comes between the registers.
+		LDA	ptrBigglesBufHi
+		STA	adrBigglesWSrc + 1
+		LDA	#$80
+		TSB	$D689
+		PHP
+		SEI
+		LDA	#$00
+		STA	$D702
+		STA	$D704
+		LDA	#>lstBigglesWDMA
+		STA	$D701
+		LDA	#<lstBigglesWDMA
+		STA	$D705
+		PLP
+
+		LDA	#$1C				; dos_writefile
+		STA	$D640
+		CLV
+		BCC	@fail
+
+		JSR	_bigglesCloseAll
+		PLZ
+		CLC
+		RTS
+
+@fail:
+		JSR	_bigglesCloseAll
+		PLZ
+		SEC
+		RTS
+
+
+;-----------------------------------------------------------
+_bigglesWrName:
+;	The name again: the traps between forget it.
+;	.C		OUT	Set if error
+;-----------------------------------------------------------
+		LDX	adrBigglesFN
+		LDY	adrBigglesFN + 1
+		JMP	_bigglesSetFN
+
+
+lstBigglesWDMA:
+	;; Copy the buffer up to $FFD6E00 - $FFD6FFF
+        .byte $0A  ;; Request format is F018A
+        .byte $80,$00 ;; Source is $00xxxxx
+        .byte $81,$FF ;; Destination is $FFxxxxx
+        .byte $00  ;; No more options
+        .byte $00 ;; copy + last request in chain
+        .word $0200 ;; size of copy is 512 bytes
+adrBigglesWSrc:
+        .word $0000 ;; from the buffer's page
+        .byte $00   ;; of bank $0
+        .word $6E00 ;; to $6E00
+        .byte $0D   ;; of bank $D
+        .word $0000 ;; modulo (unused)
+	.endif
