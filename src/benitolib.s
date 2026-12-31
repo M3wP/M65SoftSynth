@@ -142,12 +142,13 @@ benitoTable:
 	JMP	_benLibTick			; $201E	10  TICK
 	JMP	_benLibWhere			; $2021	11  WHERE
 	JMP	_benLibPlayAt			; $2024	12  PLAYAT
-	JMP	_benLibNotImpl			; $2027	13  reserved
+	JMP	_benLibPatch			; $2027	13  PATCH
 	JMP	_benLibNotImpl			; $202A	14  reserved
 	JMP	_benLibNotImpl			; $202D	15  reserved
 
 	.assert	* = BEN_BASE + $30, error, "The jump table is not sixteen slots"
 	.assert	BEN_SOURCEAT::start = .sizeof(BEN_SOURCE), error, "BEN_SOURCEAT is a BEN_SOURCE first"
+	.assert	BEN_PATCHSRC::limit = .sizeof(BEN_SOURCE), error, "BEN_PATCHSRC is a BEN_SOURCE first"
 
 
 ;===========================================================
@@ -248,6 +249,10 @@ valBlbPlayFlg:
 ;	Set by error, which felicity and gerald call when a load fails.
 flgBlbErr:
 	.byte		$00
+
+;	PATCH's limit, read from its BEN_PATCHSRC, and spent by the test.
+valBlbLimit:
+	.dword		$00000000
 
 
 ;===========================================================
@@ -778,6 +783,121 @@ _benLibLoadBank:
 
 
 ;-----------------------------------------------------------
+_benLibPatch:
+;-----------------------------------------------------------
+;	Records added to the bank already loaded, while a song plays.
+;
+;	.A .X	IN	a BEN_PATCHSRC, outside the engine
+;	.ST_C	OUT	Set if the size is zero, the staging would
+;			reach the limit, or the image would not read
+;
+;	LOADBANK's loaders without its stop and resetPatches, so the
+;	staging cursor carries on from where the bank left it.  The
+;	limit is read here, self modifying as evette reads the source.
+
+		STA	@rd0 + 1
+		STX	@rd0 + 2
+
+		PHY
+		LDY	#BEN_PATCHSRC::limit + 3
+@loop0:
+@rd0:
+		LDA	$FFFF, Y
+		STA	valBlbLimit - BEN_PATCHSRC::limit, Y
+		DEY
+		CPY	#BEN_PATCHSRC::limit
+		BCS	@loop0
+		PLY
+
+		LDA	@rd0 + 1
+
+		PHA
+		TBA
+		TAZ
+		LDA	valBlbZPPage
+		TAB
+		PLA
+
+		PHZ
+
+		JSR	evetteSetSource
+		BCS	@out0
+
+;	No LOADBANK yet, and the cursor is whatever INIT left.  Below
+;	the staging is never right, so start it there.
+		LDA	ptrPatchData + 3
+		CMP	#>.hiword(VAL_REN_PBNKSTRT)
+		BCS	@floor0
+
+		LDA	#<.loword(VAL_REN_PBNKSTRT)
+		STA	ptrPatchData
+		LDA	#>.loword(VAL_REN_PBNKSTRT)
+		STA	ptrPatchData + 1
+		LDA	#<.hiword(VAL_REN_PBNKSTRT)
+		STA	ptrPatchData + 2
+		LDA	#>.hiword(VAL_REN_PBNKSTRT)
+		STA	ptrPatchData + 3
+
+@floor0:
+;	limit - cursor - size - a chunk, and a borrow anywhere is a
+;	refusal before a byte is written.
+		SEC
+		LDX	#$00
+@sub0:
+		LDA	valBlbLimit, X
+		SBC	ptrPatchData, X
+		STA	valBlbLimit, X
+		INX
+		TXA
+		EOR	#$04
+		BNE	@sub0
+		BCC	@fail0
+
+		SEC
+		LDX	#$00
+@sub1:
+		LDA	valBlbLimit, X
+		SBC	valEveSize, X
+		STA	valBlbLimit, X
+		INX
+		TXA
+		EOR	#$04
+		BNE	@sub1
+		BCC	@fail0
+
+		SEC
+		LDA	valBlbLimit + 1
+		SBC	#>SIZ_SND_CHUNK
+		LDA	valBlbLimit + 2
+		SBC	#$00
+		LDA	valBlbLimit + 3
+		SBC	#$00
+		BCC	@fail0
+
+		LDA	#$00
+		STA	flgBlbErr
+
+;	The map before the patches, as LOADBANK: a patch lands on the
+;	device the map gives its channel.  Either chunk may be absent.
+		JSR	loadDeviceMap
+		JSR	loadPatches
+
+		LDA	flgBlbErr
+		CMP	#$01
+		BRA	@out0
+
+@fail0:
+		SEC
+
+@out0:
+		PLZ
+		TZA
+		TAB
+
+		RTS
+
+
+;-----------------------------------------------------------
 _benLibPlayAt:
 ;-----------------------------------------------------------
 ;	PLAY from a tick part way through.
@@ -989,6 +1109,7 @@ _benLibPlay:
 _benLibPlayAt:
 _benLibStop:
 _benLibLoadBank:
+_benLibPatch:
 _benLibLoadFile:
 _benLibSetTempo:
 _benLibWhere:

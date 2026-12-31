@@ -60,9 +60,9 @@ BEN_CAPS			=	BEN_BASE + $1B
 BEN_TICK			=	BEN_BASE + $1E
 BEN_WHERE			=	BEN_BASE + $21
 BEN_PLAYAT			=	BEN_BASE + $24
+BEN_PATCH			=	BEN_BASE + $27
 
 ;	Reserved.  Every one answers with carry set today.
-BEN_RSVD13			=	BEN_BASE + $27
 BEN_RSVD14			=	BEN_BASE + $2A
 BEN_RSVD15			=	BEN_BASE + $2D
 
@@ -186,6 +186,32 @@ BEN_CODE			=	BEN_BASE + $30
 ;		events before the start are read under SEI, as the
 ;		copy is.
 ;
+;	BEN_PATCH	.A/.X	pointer to a BEN_PATCHSRC
+;			out	carry set if the size was zero, the
+;				staging would reach the limit, or the
+;				image would not read
+;
+;		LOADBANK without the stop and the clear: records added
+;		to the bank already loaded, for an editor to be heard
+;		at once.  The image is an M65D chunk, an M65B chunk or
+;		both, holding only the records that change; a record
+;		for a patch already loaded replaces it.  A song keeps
+;		playing.
+;
+;		New data is staged after the old, which stays where it
+;		was, so a voice still reading the old patch reads bytes
+;		that are still there.  Nothing is reclaimed until the
+;		next LOADBANK, so each call uses up staging.  Refused,
+;		before a byte is written, when the staging cursor plus
+;		the size plus SIZ_SND_CHUNK (1K) would pass the limit:
+;		LOADBANK the whole bank then, which starts the staging
+;		again.  The 1K is one sample's alignment, so send one
+;		sample a call.  Before any LOADBANK the staging starts
+;		at $8000000.
+;
+;		A channel map in it rebinds the voices, as LOADBANK's
+;		does, and a sounding note may be cut by that.
+;
 ;	BEN_LOADFILE, BEN_SETTEMPO
 ;			out	carry SET - not in the blob
 ;
@@ -216,6 +242,15 @@ BEN_PLAY_LOOP		=	$01	; from the top at the end of the track
 		base		.dword
 		size		.dword
 		start		.dword	; ticks from the top
+	.endstruct
+
+;	BEN_PATCH's: a BEN_SOURCE, and the first address the staging
+;	may not reach.  The embedder's, since only it knows what
+;	follows the staging in attic.
+	.struct	BEN_PATCHSRC
+		base		.dword
+		size		.dword
+		limit		.dword
 	.endstruct
 
 
