@@ -3120,18 +3120,9 @@ benitoAcceptPBPage:
 		LDA	(ptrBenitoPBDat32), Z
 		STA	(ptrBenitoA32), Y
 
-;		ssiz	.word
-;		psmp	.res	3
-
-		LDX	#04
-		LDA	#$00
-@loop3:
-		INY
-		STA	(ptrBenitoA32), Y
-
-		DEX
-		BPL	@loop3
-
+;	ssiz and psmp are left alone, so a PATCH of the head alone
+;	keeps the sample's data.  A bank load clears them first in
+;	_benitoInitPB, and the next data record seats them afresh.
 
 		JMP	@accept
 	.endif

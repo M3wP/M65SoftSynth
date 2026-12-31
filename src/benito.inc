@@ -207,7 +207,9 @@ BEN_CODE			=	BEN_BASE + $30
 ;		LOADBANK the whole bank then, which starts the staging
 ;		again.  The 1K is one sample's alignment, so send one
 ;		sample a call.  Before any LOADBANK the staging starts
-;		at $8000000.
+;		at $8000000.  A sample's head without its data keeps
+;		the data already loaded, so a change to the key, rate
+;		or loop sends the head alone.
 ;
 ;		A channel map in it rebinds the voices, as LOADBANK's
 ;		does, and a sounding note may be cut by that.
