@@ -121,7 +121,7 @@ VAL_REN_SONGEND		=	$08800000
 ;===========================================================
 ;
 ;	Sixteen slots, three bytes each, at the very front of the
-;	image.  Ten used and six reserved; a reserved slot is an RTS
+;	image.  Fifteen used and one reserved; a reserved slot is an RTS
 ;	with carry set, so calling one on an older blob fails cleanly
 ;	instead of running into whatever follows.
 
@@ -143,7 +143,7 @@ benitoTable:
 	JMP	_benLibWhere			; $2021	11  WHERE
 	JMP	_benLibPlayAt			; $2024	12  PLAYAT
 	JMP	_benLibPatch			; $2027	13  PATCH
-	JMP	_benLibNotImpl			; $202A	14  reserved
+	JMP	_benLibMask			; $202A	14  MASK
 	JMP	_benLibNotImpl			; $202D	15  reserved
 
 	.assert	* = BEN_BASE + $30, error, "The jump table is not sixteen slots"
@@ -245,6 +245,17 @@ flgBlbSong:
 ;	PLAY's .Y.  Bit 0: at the end of the track, from the top.
 valBlbPlayFlg:
 	.byte		$00
+
+	.if	DEF_BLB_SONG
+;	MASK's channels newly masked, whose notes the next tick
+;	releases, and its working byte.
+valBlbMaskRel0:
+	.byte		$00
+valBlbMaskRel1:
+	.byte		$00
+valBlbMaskT:
+	.byte		$00
+	.endif
 
 ;	Set by error, which felicity and gerald call when a load fails.
 flgBlbErr:
@@ -555,6 +566,14 @@ _benLibInit:
 
 		LDA	#VAL_BLB_PULSDIV
 		STA	cntBlbPulse
+
+	.if	DEF_BLB_SONG
+		LDA	#$00
+		STA	valRenMask0
+		STA	valRenMask1
+		STA	valBlbMaskRel0
+		STA	valBlbMaskRel1
+	.endif
 
 		TZA
 		TAB
@@ -1103,6 +1122,73 @@ _benLibWhere:
 		SEC
 		RTS
 
+
+;-----------------------------------------------------------
+_benLibMask:
+;-----------------------------------------------------------
+;	Mute and solo while a song plays: the song's notes dropped on
+;	the channels in the mask.
+;
+;	.A	IN	channels 0-7, a bit each
+;	.X	IN	channels 8-15
+;	.ST_C	OUT	clear
+;
+;	A channel newly in it is released from the tick, as the queue
+;	is, so this never calls into the synth beside it.
+
+		PHP
+		SEI
+		STA	valBlbMaskT
+		LDA	valRenMask0
+		EOR	#$FF
+		AND	valBlbMaskT
+		ORA	valBlbMaskRel0
+		STA	valBlbMaskRel0
+		LDA	valBlbMaskT
+		STA	valRenMask0
+
+		STX	valBlbMaskT
+		LDA	valRenMask1
+		EOR	#$FF
+		AND	valBlbMaskT
+		ORA	valBlbMaskRel1
+		STA	valBlbMaskRel1
+		STX	valRenMask1
+		PLP
+
+		CLC
+		RTS
+
+
+;-----------------------------------------------------------
+_benLibMaskRel:
+;-----------------------------------------------------------
+;	All Notes Off on each channel MASK newly masked, lowest first,
+;	and none left to do.  From the tick.
+
+		LDX	#$00
+@ch0:
+		LSR	valBlbMaskRel1
+		ROR	valBlbMaskRel0
+		BCC	@next0
+
+		PHX
+		TXA
+		ORA	#$B0
+		STA	valBenBuf0
+		LDA	#123
+		STA	valBenBuf0 + 1
+		LDA	#$00
+		STA	valBenBuf0 + 2
+		JSR	benitoEvent
+		PLX
+
+@next0:
+		INX
+		CPX	#$10
+		BCC	@ch0
+		RTS
+
 	.else
 ;-----------------------------------------------------------
 _benLibPlay:
@@ -1113,6 +1199,7 @@ _benLibPatch:
 _benLibLoadFile:
 _benLibSetTempo:
 _benLibWhere:
+_benLibMask:
 ;-----------------------------------------------------------
 ;	Built without DEF_BLB_SONG.  Carry set, so a caller can test
 ;	rather than guess.  EVENT still makes sound: a note on for a
@@ -1263,6 +1350,15 @@ _benLibTickBody:
 ;	engine programs the timers, so the engine works out whether
 ;	they fired.  A shim that had to know would break the day the
 ;	engine changed timer.
+
+	.if	DEF_BLB_SONG
+;	MASK's newly masked channels, released before anything plays.
+		LDA	valBlbMaskRel0
+		ORA	valBlbMaskRel1
+		BEQ	@nomask0
+		JSR	_benLibMaskRel
+@nomask0:
+	.endif
 
 ;	The audio DMA alarm shares this line, and reading $DC0D below
 ;	acknowledges only the CIA - so this runs whether or not the

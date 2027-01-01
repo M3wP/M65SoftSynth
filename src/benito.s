@@ -3133,6 +3133,9 @@ benitoAcceptPBPage:
 ;	keeps the sample's data.  A bank load clears them first in
 ;	_benitoInitPB, and the next data record seats them afresh.
 
+;	And the voices sounding it have its loop now.
+		JSR	_benitoSmpLive
+
 		JMP	@accept
 	.endif
 
@@ -4462,90 +4465,8 @@ _benitoNoteOn:
 ;	sandy never reads a patch - it is handed a parameter block
 ;	- so the record's shape stays this module's business, which
 ;	matters because the record is what changes.
-		LDY	#BEN_SPCH_REF::psmp
-		LDA	(ptrBenitoA32 + 2), Y
-		STA	valSndPSrc
-		INY
-		LDA	(ptrBenitoA32 + 2), Y
-		STA	valSndPSrc + 1
-		INY
-		LDA	(ptrBenitoA32 + 2), Y
-		STA	valSndPSrc + 2
-		INY
-		LDA	(ptrBenitoA32 + 2), Y
-		STA	valSndPSrc + 3
+		JSR	_benitoSmpParams
 
-;	ssiz is a word, and that word is the cap this whole
-;	exercise exists to lift.  Widened to the streamer's 32
-;	bits here; the record catches up separately.
-		LDY	#BEN_SPCH_REF::ssiz
-		LDA	(ptrBenitoA32 + 2), Y
-		STA	valSndPLen
-		INY
-		LDA	(ptrBenitoA32 + 2), Y
-		STA	valSndPLen + 1
-		INY
-		LDA	(ptrBenitoA32 + 2), Y
-		STA	valSndPLen + 2
-		INY
-		LDA	(ptrBenitoA32 + 2), Y
-		STA	valSndPLen + 3
-
-;	Loop start and length, as offsets from the sample.  Read
-;	whether or not the patch loops - sandy ignores them if it
-;	does not, and a branch to save four reads would cost more
-;	in label than it saves in cycles.
-		LDY	#BEN_SPCH_REF::core + BEN_SPCH_CORE::lstrt
-		LDA	(ptrBenitoA32 + 2), Y
-		STA	valSndPLStrt
-		INY
-		LDA	(ptrBenitoA32 + 2), Y
-		STA	valSndPLStrt + 1
-		LDA	#$00
-		STA	valSndPLStrt + 2
-		STA	valSndPLStrt + 3
-
-		LDY	#BEN_SPCH_REF::core + BEN_SPCH_CORE::llen
-		LDA	(ptrBenitoA32 + 2), Y
-		STA	valSndPLLen
-		INY
-		LDA	(ptrBenitoA32 + 2), Y
-		STA	valSndPLLen + 1
-		LDA	#$00
-		STA	valSndPLLen + 2
-		STA	valSndPLLen + 3
-
-;	lstrt and llen are counted in SAMPLES.  The audio DMA and
-;	the ring both work in BYTES, and sixteen bit data is two
-;	bytes to the sample - the same doubling _benitoCalcSmpRate
-;	already applies to the rate, and for the same reason.
-;
-;	Nothing did this before, here or on the old direct path,
-;	which added lstrt straight onto a byte address.  So a
-;	SIXTEEN BIT looping patch has been looping over half its
-;	intended region since long before any of this - inaudible
-;	on the eight bit material everything has been tested with,
-;	because there samples and bytes are the same thing.
-;
-;	It also removes the parity hazard rather than guarding it:
-;	a whole number of samples is always a whole number of
-;	frames, so a rewind can never shift the byte alignment.
-		LDA	valBenSmpCtl
-		AND	#VAL_BEN_ADCTL_BITS
-		CMP	#VAL_BEN_ADCTL_16BIT
-		BNE	@snd80
-
-		ASL	valSndPLStrt
-		ROL	valSndPLStrt + 1
-		ROL	valSndPLStrt + 2
-		ROL	valSndPLStrt + 3
-
-		ASL	valSndPLLen
-		ROL	valSndPLLen + 1
-		ROL	valSndPLLen + 2
-		ROL	valSndPLLen + 3
-
-@snd80:
 ;	The pedal, if it is down when the note starts.  Taken out of
 ;	the control byte here rather than left to sandySuppress after
 ;	the fact, so the note never loops even once - a resident sample

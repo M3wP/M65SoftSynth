@@ -61,9 +61,9 @@ BEN_TICK			=	BEN_BASE + $1E
 BEN_WHERE			=	BEN_BASE + $21
 BEN_PLAYAT			=	BEN_BASE + $24
 BEN_PATCH			=	BEN_BASE + $27
+BEN_MASK			=	BEN_BASE + $2A
 
-;	Reserved.  Every one answers with carry set today.
-BEN_RSVD14			=	BEN_BASE + $2A
+;	Reserved.  Answers with carry set today.
 BEN_RSVD15			=	BEN_BASE + $2D
 
 ;	Where the engine's own code starts, and therefore how big the
@@ -209,10 +209,27 @@ BEN_CODE			=	BEN_BASE + $30
 ;		sample a call.  Before any LOADBANK the staging starts
 ;		at $8000000.  A sample's head without its data keeps
 ;		the data already loaded, so a change to the key, rate
-;		or loop sends the head alone.
+;		or loop sends the head alone.  A new loop is heard on
+;		the notes of that sample already sounding, once what
+;		is in a streamed voice's ring has played; the key and
+;		rate wait for the next note.
 ;
 ;		A channel map in it rebinds the voices, as LOADBANK's
 ;		does, and a sounding note may be cut by that.
+;
+;	BEN_MASK	.A	channels 0 to 7, a bit each, 0 the lowest
+;			.X	channels 8 to 15
+;			out	carry clear
+;
+;		Mute and solo while a song plays, with no restart: a
+;		channel in the mask plays none of the song's notes, on,
+;		off or poly pressure.  Its other events still apply, so
+;		programs, controllers and bend stand as the song has
+;		them when it leaves the mask.  A channel newly in the
+;		mask has its notes released, as All Notes Off, on the
+;		next tick.  EVENT is not masked.  It stands through
+;		PLAY, STOP and the loop until set again; INIT clears
+;		it.
 ;
 ;	BEN_LOADFILE, BEN_SETTEMPO
 ;			out	carry SET - not in the blob

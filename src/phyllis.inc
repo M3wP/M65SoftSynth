@@ -97,10 +97,10 @@ PHY_TICK			=	PHY_BASE + $1E
 PHY_WHERE			=	PHY_BASE + $21
 PHY_PLAYAT			=	PHY_BASE + $24
 PHY_PATCH			=	PHY_BASE + $27
+PHY_MASK			=	PHY_BASE + $2A
 
-;Reserved, and they pass straight through to the engine's,
-;which answer carry set today.
-PHY_RSVD14			=	PHY_BASE + $2A
+;Reserved, and it passes straight through to the engine's,
+;which answers carry set today.
 PHY_RSVD15			=	PHY_BASE + $2D
 
 

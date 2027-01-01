@@ -1554,6 +1554,39 @@ _sandyResident:
 		LDA	ptrSndDst + 2
 		STA	$D72C, Y
 
+		JSR	_sandyResRegs
+
+;	Not streaming.  Nothing to poll, nothing to refill and no
+;	drain to wait for - the hardware finishes this one.
+		LDA	#$00
+		STA	flgSndActv0, X
+		STA	flgSndNeed0, X
+
+		LDA	#VAL_SND_NODRAIN
+		STA	valSndDrain0, X
+
+;	The patch's own loop bit is honoured here, unlike the
+;	streaming path where the RING loops regardless.
+		LDA	valSndPCtl
+		AND	#(VAL_BEN_ADCTL_BITS | VAL_BEN_ADCTL_USGN | VAL_BEN_ADCTL_LOOP)
+		ORA	#VAL_BEN_ADCTL_EN
+		STA	$D720, Y
+
+		LDA	#$01
+		STA	flgSndGate0, X
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyResRegs:
+;-----------------------------------------------------------
+;	A resident sample's restart and end, into the registers at
+;	.Y, the channel times sixteen, from the ring base in ptrSndDst
+;	and the parameter block: its loop if it loops, else the whole
+;	of it.  The restart is left in valSndTmp0, the end in
+;	valSndTmp1.
+
 		LDA	valSndPCtl
 		AND	#VAL_BEN_ADCTL_LOOP
 		BEQ	@flat0
@@ -1609,25 +1642,6 @@ _sandyResident:
 		STA	$D727, Y
 		LDA	valSndTmp1 + 1
 		STA	$D728, Y
-
-;	Not streaming.  Nothing to poll, nothing to refill and no
-;	drain to wait for - the hardware finishes this one.
-		LDA	#$00
-		STA	flgSndActv0, X
-		STA	flgSndNeed0, X
-
-		LDA	#VAL_SND_NODRAIN
-		STA	valSndDrain0, X
-
-;	The patch's own loop bit is honoured here, unlike the
-;	streaming path where the RING loops regardless.
-		LDA	valSndPCtl
-		AND	#(VAL_BEN_ADCTL_BITS | VAL_BEN_ADCTL_USGN | VAL_BEN_ADCTL_LOOP)
-		ORA	#VAL_BEN_ADCTL_EN
-		STA	$D720, Y
-
-		LDA	#$01
-		STA	flgSndGate0, X
 
 		RTS
 
@@ -2098,6 +2112,231 @@ sandySuppress:
 		PLY
 		PLA
 
+		RTS
+
+
+;-----------------------------------------------------------
+sandyLoop:
+;-----------------------------------------------------------
+;	Channel .X's loop from the parameter block, on the note it
+;	sounds, if that note is of the block's sample: a PATCH of the
+;	sample's head, heard as it plays.  The block is the sample's
+;	as a note on gives it.
+;
+;	A start not yet begun takes the block whole.  A resident
+;	voice has its restart, end and $D720's loop bit again, and a
+;	play point at or past a new loop's end goes to its start.  A
+;	streamed one has the refill's loop and where its run ends
+;	again, the source back to the loop point if it is past that
+;	end; what is in the ring plays out first.  A one shot that has
+;	run out is left to stop.
+;
+;	.A, .X and .Y survive.
+
+		PHP
+		SEI
+		PHA
+		PHY
+		PHZ
+
+		LDA	flgSndGate0, X
+		ORA	flgSndPend0, X
+		BEQ	@exit0
+
+;	The same sample: the source its note on was given.
+		JSR	_sandyPSavIdx
+		LDA	valSndPSav0, Y
+		CMP	valSndPSrc
+		BNE	@exit0
+		LDA	valSndPSav0 + 1, Y
+		CMP	valSndPSrc + 1
+		BNE	@exit0
+		LDA	valSndPSav0 + 2, Y
+		CMP	valSndPSrc + 2
+		BNE	@exit0
+		LDA	valSndPSav0 + 3, Y
+		CMP	valSndPSrc + 3
+		BNE	@exit0
+
+		LDA	flgSndPend0, X
+		BEQ	@begun0
+
+		JSR	_sandySavParams
+		BRA	@exit0
+
+@begun0:
+		LDA	flgSndActv0, X
+		BNE	@stream0
+
+		JSR	_sandyLoopRes
+		BRA	@exit0
+
+@stream0:
+		JSR	_sandyLoopStr
+
+@exit0:
+		PLZ
+		PLY
+		PLA
+		PLP
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyLoopRes:
+;-----------------------------------------------------------
+;	Channel .X, resident: the registers as _sandyResident sets
+;	them.  The ring still holds the sample.
+
+		JSR	_sandyRingBase
+
+		TXA
+		ASL
+		ASL
+		ASL
+		ASL
+		TAY
+
+		JSR	_sandyResRegs
+
+		LDA	valSndPCtl
+		AND	#VAL_BEN_ADCTL_LOOP
+		BNE	@loop0
+
+;	No loop: the bit off, as sandySuppress has it, and the sample
+;	plays to its end.
+		LDA	$D720, Y
+		AND	#(VAL_BEN_ADCTL_LOOP ^ $FF)
+		STA	$D720, Y
+
+		RTS
+
+@loop0:
+;	Where it plays, the low two bytes, as the rings are in one
+;	bank; the high one read twice, as it runs.
+		LDA	$D72B, Y
+		STA	valSndTmp1 + 3
+		LDA	$D72A, Y
+		STA	valSndTmp1 + 2
+		LDA	$D72B, Y
+		CMP	valSndTmp1 + 3
+		BNE	@loop0
+
+;	Before the end: it reaches it, and goes to the restart.
+		LDA	valSndTmp1 + 2
+		CMP	valSndTmp1
+		LDA	valSndTmp1 + 3
+		SBC	valSndTmp1 + 1
+		BCS	@past0
+
+		LDA	$D720, Y
+		ORA	#VAL_BEN_ADCTL_LOOP
+		STA	$D720, Y
+
+		RTS
+
+@past0:
+;	At or past it, which the hardware would not stop for: to the
+;	restart, the channel off for the move as in sandyStart.  A one
+;	shot that had stopped plays the loop.
+		LDA	$D720, Y
+		AND	#VAL_BEN_ADCTL_BITS
+		STA	$D720, Y
+
+		LDA	valSndTmp0
+		STA	$D72A, Y
+		LDA	valSndTmp0 + 1
+		STA	$D72B, Y
+		LDA	valSndTmp0 + 2
+		STA	$D72C, Y
+
+		LDA	valSndPCtl
+		AND	#(VAL_BEN_ADCTL_BITS | VAL_BEN_ADCTL_USGN | VAL_BEN_ADCTL_LOOP)
+		ORA	#VAL_BEN_ADCTL_EN
+		STA	$D720, Y
+
+		RTS
+
+
+;-----------------------------------------------------------
+_sandyLoopStr:
+;-----------------------------------------------------------
+;	Channel .X, streamed: its state from the block again, but for
+;	where the source is.  The run ends where a new one would, at
+;	the loop's end or the data's, less what is behind it, and
+;	past that end the source goes back to the loop point.
+
+		LDA	valSndDrain0, X
+		CMP	#VAL_SND_NODRAIN
+		LBNE	@exit0
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+		LDA	valSndSrc0, Y
+		STA	valSndTmp1
+		LDA	valSndSrc0 + 1, Y
+		STA	valSndTmp1 + 1
+		LDA	valSndSrc0 + 2, Y
+		STA	valSndTmp1 + 2
+		LDA	valSndSrc0 + 3, Y
+		STA	valSndTmp1 + 3
+
+		JSR	_sandyTakeParams
+
+		TXA
+		ASL
+		ASL
+		TAY
+
+;	The run's end: its start and its length
+		CLC
+		LDA	valSndPSrc
+		ADC	valSndRem0, Y
+		STA	valSndTmp0
+		LDA	valSndPSrc + 1
+		ADC	valSndRem0 + 1, Y
+		STA	valSndTmp0 + 1
+		LDA	valSndPSrc + 2
+		ADC	valSndRem0 + 2, Y
+		STA	valSndTmp0 + 2
+		LDA	valSndPSrc + 3
+		ADC	valSndRem0 + 3, Y
+		STA	valSndTmp0 + 3
+
+;	Less where the source is, and the source put back
+		SEC
+		LDA	valSndTmp0
+		SBC	valSndTmp1
+		STA	valSndRem0, Y
+		LDA	valSndTmp0 + 1
+		SBC	valSndTmp1 + 1
+		STA	valSndRem0 + 1, Y
+		LDA	valSndTmp0 + 2
+		SBC	valSndTmp1 + 2
+		STA	valSndRem0 + 2, Y
+		LDA	valSndTmp0 + 3
+		SBC	valSndTmp1 + 3
+		STA	valSndRem0 + 3, Y
+
+		LDA	valSndTmp1
+		STA	valSndSrc0, Y
+		LDA	valSndTmp1 + 1
+		STA	valSndSrc0 + 1, Y
+		LDA	valSndTmp1 + 2
+		STA	valSndSrc0 + 2, Y
+		LDA	valSndTmp1 + 3
+		STA	valSndSrc0 + 3, Y
+
+		BCS	@exit0
+
+;	Past it, which only a loop can be
+		JSR	_sandyRewind
+
+@exit0:
 		RTS
 
 

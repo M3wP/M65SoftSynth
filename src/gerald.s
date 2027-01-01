@@ -87,6 +87,16 @@ valRenSeek:
 flgRenSeek:
 	.byte		$00
 
+	.if	.defined(DEF_BLB_SONG)
+;BEN_MASK's channels, 0-7 and 8-15, whose notes are not played.
+valRenMask0:
+	.byte		$00
+valRenMask1:
+	.byte		$00
+tabRenMaskBit:
+	.byte		$01, $02, $04, $08, $10, $20, $40, $80
+	.endif
+
 ;The MIDI track, copied into attic at load and played from there.
 ;
 ;It used to be played straight off the card, which put an SD read
@@ -1350,7 +1360,7 @@ geraldTick:
 handleEvent:
 ;-----------------------------------------------------------
 		JSR	readSongByte
-		BCS	@exit
+		LBCS	@exit
 
 		LDY	#$00
 
@@ -1423,10 +1433,29 @@ handleEvent:
 		LDA	valBenBuf0
 		STA	valRenLstS
 
-;	Before PLAYAT's start, no notes.
+;	Before PLAYAT's start, no notes, nor on a channel MASK holds.
 		LDA	flgRenSeek
+	.if	.defined(DEF_BLB_SONG)
+		BNE	@notes
+
+		LDA	valBenBuf0
+		AND	#$07
+		TAX
+		LDA	tabRenMaskBit, X
+		STA	valRenDummy
+		LDA	valBenBuf0
+		AND	#$08
+		BEQ	@mask0
+		LDA	valRenMask1
+		BRA	@mask1
+@mask0:
+		LDA	valRenMask0
+@mask1:
+		AND	valRenDummy
+	.endif
 		BEQ	@play
 
+@notes:
 		LDA	valBenBuf0
 		AND	#$F0
 		CMP	#$A0

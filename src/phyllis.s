@@ -139,7 +139,7 @@ phyllisTable:
 	JMP	_phySlot11			; $F021	11  reserved
 	JMP	_phySlot12			; $F024	12  reserved
 	JMP	_phySlot13			; $F027	13  reserved
-	JMP	_phySlot14			; $F02A	14  reserved
+	JMP	_phySlot14			; $F02A	14  MASK
 	JMP	_phySlot15			; $F02D	15  reserved
 
 	.assert	* = PHY_BASE + $30, error, "The shim table is not sixteen slots"
