@@ -639,7 +639,9 @@ them would mean moving the band into the patch as well.
 
 `hrt` beside it stays **reserved and is not to be reused.** The MEGA65's SIDs
 may not need a hard restart at all, but the field costs nothing until it is
-spent and spending it cannot be taken back.
+spent and spending it cannot be taken back. It is planned as the hard
+restart's TEST flag, quick or certain: see `PLAN.md`, *The SID noise register,
+and `hrt`*.
 
 `_benitoPRand` is the random source: an eight bit Galois LFSR with a fixed seed,
 so a piece plays the same way twice.

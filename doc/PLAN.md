@@ -54,6 +54,35 @@ had never been run.
 |---|---|
 | `EDIT BEGIN` | never exercised on hardware, and it is the transaction InsDesigner will use most |
 
+## The SID noise register, and `hrt` (fixed at init 2027-01-01)
+
+**Noise was silent from power on**, until many notes had played. The core's
+23-bit noise register starts at zero and feeds back zero; only TEST or a chip
+reset puts a 1 in it, and the engine never set TEST. Both SID models in the
+core (`sid_voice.vhdl` the 6581, `sid_voice_8580.v` the 8580) model the
+real chip's lock-up: noise combined with another waveform writes zeros back
+into it. M3wP never combines them.
+
+**As built.** `_benitoInitSIDs` seeds every voice: TEST, then TEST off running
+from 0 so oscillator bit 19 is 0, then TEST again, each held about 20us
+(`_benitoSIDWait`). The 6581 model seeds when TEST is released; the 8580 only
+on a rise of bit 19 while TEST is on, which is why it takes two. It cannot
+zero a running register. Confirmed on hardware by M3wP.
+
+**To come: `hrt` becomes the hard restart's TEST flag.** The voice patch's
+reserved byte was always meant for this: TEST before the note, for a patch
+that locks its voice mid song (noise combined with another waveform), or a
+core or chip that needs a hard restart. At least two settings besides none:
+
+| `hrt` | at note on |
+|---|---|
+| 0 | nothing, as now |
+| 1 | **quick**: one TEST pulse, held two 1MHz cycles, then the note. Certain on the 6581 model, a coin toss on the 8580 |
+| 2 | **certain**: the init sequence above, three waits, then the note. Seeds both models |
+
+Readers and writers when it is done: `_benitoNoteOn`, `mkbank.py`
+`voice_patch`, Roxy's SID editor, InsDesigner, and `STRUCTURE.md`.
+
 ## Drum maps per device, and a note per key (built 2027-01-01, for Roxy 0.6)
 
 **As built.** As designed below, and `DEVICEMAP.md` has the format.
@@ -784,7 +813,9 @@ And the patch has room already. `hrt` and `hrp` are declared in
 spare bytes per voice patch, in the format since it was designed, and `hrp` is
 *hard restart pulse*.
 
-**`hrt` stays reserved and is not to be reused.** M3wP's observation is that the
+**`hrt` stays reserved and is not to be reused** - except for the hard
+restart's TEST flag it was kept for, now planned: see *The SID noise register,
+and `hrt`*. M3wP's observation is that the
 MEGA65's SIDs may not need a hard restart at all - they do not show the envelope
 lock-ups the technique exists to work around - but the field stays put against
 the possibility that some core or some chip does. A reserved byte costs nothing

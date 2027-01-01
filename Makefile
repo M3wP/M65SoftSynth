@@ -47,6 +47,8 @@ SOURCES = \
 	$(SRCDIR)/felicity.s \
 	$(SRCDIR)/gerald.s \
 	$(SRCDIR)/sandy.s \
+	$(SRCDIR)/amy.s \
+	$(SRCDIR)/robbie.s \
 	$(SRCDIR)/herbie.s \
 	$(SRCDIR)/benito.s \
 	$(SRCDIR)/basil.s \
@@ -65,6 +67,8 @@ SOURCESD = \
 	$(SRCDIR)/austin.s \
 	$(SRCDIR)/felicity.s \
 	$(SRCDIR)/sandy.s \
+	$(SRCDIR)/amy.s \
+	$(SRCDIR)/robbie.s \
 	$(SRCDIR)/herbie.s \
 	$(SRCDIR)/nigel.s \
 	$(SRCDIR)/mustafa.s \

@@ -1169,6 +1169,18 @@ _benitoFMode:
 
 
 ;-----------------------------------------------------------
+_benitoSIDWait:
+;-----------------------------------------------------------
+;	About 20us at 40MHz.  Clobbers .X.
+		LDX	#$00
+@loop0:
+		DEX
+		BNE	@loop0
+
+		RTS
+
+
+;-----------------------------------------------------------
 _benitoInitSIDs:
 ;-----------------------------------------------------------
 ;	The filter shadows have to match what @loop1 writes below -
@@ -1241,6 +1253,30 @@ _benitoInitSIDs:
 		STA	ptrBenitoA32
 		LDA	recBenSIDG + BEN_SIDC_GHOST::base + 1
 		STA	ptrBenitoA32 + 1
+
+;	Seed the noise register.  It is zero from power on and nothing
+;	else puts a 1 in it, so noise is silent.  The 6581 model seeds
+;	it when TEST is released; the 8580 only on a rise of oscillator
+;	bit 19 while TEST is on, so: TEST, run from 0 so bit 19 is 0,
+;	TEST again.  Each step is held past two 1MHz cycles.
+		LDY	#$04
+		LDA	#$08
+		STA	(ptrBenitoA32), Y
+		JSR	_benitoSIDWait
+
+		LDY	#$00
+		LDA	#$01
+		STA	(ptrBenitoA32), Y
+		INY
+		LDA	#$00
+		STA	(ptrBenitoA32), Y
+		LDY	#$04
+		STA	(ptrBenitoA32), Y
+		JSR	_benitoSIDWait
+
+		LDA	#$08
+		STA	(ptrBenitoA32), Y
+		JSR	_benitoSIDWait
 
 		LDA	#$00
 		LDY	#$00
