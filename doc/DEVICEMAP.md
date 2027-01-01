@@ -216,29 +216,33 @@ All SINGLE. Note that mono on voice 0 encodes as `$00`, so the common case is a
 zero byte.
 
 
-## The drum map
+## The drum maps
 
-**One map, active for every PERKEY channel.** No indexing, no per-channel maps.
-If a file ever genuinely needs two, that is when to add a map index - not
-before.
+**One map per device**, SID, DAC and OPL, each active for every PERKEY channel
+on that device. So key 36 can be a SID kick on a SID channel and a sampled
+kick on a DAC channel, and a kit can mix the two.
 
-128 bytes, one per MIDI note, each holding a patch number. `$FF` means **no
-patch here** - the note is ignored rather than played wrong. Most of a real
-drum map is empty.
+Each map is 256 bytes:
 
-By convention it belongs on MIDI channel 9, but nothing enforces that; the
+- **A patch per key**, 128 bytes, one per MIDI note, each a patch number in
+  that device's table. `$FF` means **no patch here**: the note is ignored
+  rather than played wrong. On a SID channel it is not ignored yet: an empty
+  key plays the default voice. Most of a real drum map is empty.
+- **A note per key**, 128 bytes, the pitch the key plays. `$FF` means the key
+  itself; 0 is a real note. The voice still keeps the key, so note off finds
+  it whatever the note.
+
+| Device | The map's note |
+|---|---|
+| SID | the pitch played |
+| DAC | the pitch from the sample's root key, as a melodic note plays. `$FF` plays the sample at its own rate |
+| OPL | the pitch, unless the patch has a fixed note, which wins. For every role, rhythm too |
+
+By convention drums belong on MIDI channel 9, but nothing enforces that; the
 channel is PERKEY because the map says so, not because of its number.
 
-### Which patch space
-
-A map entry is a patch *number*. Which table it indexes is decided by the
-channel's `device`: voice patches for a SID, sample patches for a DAC.
-
-So one map serves both, and entry 5 means voice patch 5 on a SID channel and
-sample patch 5 on a DAC channel. In practice that never collides, because a SID
-drum channel and a DAC drum channel play different notes - kick and snare on 36
-and 38, hats on 42 and 46. It only bites if the same note is deliberately played
-on both.
+A PERKEY OPL channel owns the rhythm voices 7 to 9, so a melodic patch in its
+map sounds only if the channel's voice is one of those.
 
 ### Program change
 
@@ -258,7 +262,13 @@ high, length low:
 | type | sub | length | contents |
 |---|---|---|---|
 | $40 | 0 | 32 | the channel map, 16 entries of 2 bytes |
-| $40 | 1 | 128 | the drum map |
+| $40 | 1 | 128 or 256 | a drum map: the patches, then the notes if 256 |
+
+A drum map's **index** names its device: 1 SID, 2 DAC, 3 OPL, or 0 for
+every one. Every file before the maps per device has one record, index 0,
+128 bytes, so it fills all three maps with the notes "the key" and plays as
+it always did. A later record for one device replaces that device's map
+whole; 128 bytes sets its notes to "the key".
 
 The length field is **16 bit**, which binds every record type. A sample larger
 than 65,535 bytes arrives as several consecutive page 1 records that the

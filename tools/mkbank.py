@@ -652,11 +652,17 @@ def default_map():
     return m
 
 
-def drum_map(entries):
-    """128 notes, $FF meaning the key is empty and the note is dropped."""
+def drum_map(entries, notes=None):
+    """128 notes, $FF meaning the key is empty and the note is dropped.
+    With notes, {key: note}, 256: then the note each key plays, $FF the key."""
     m = [0xFF] * 128
     for note, patch in entries.items():
         m[note] = patch
+    if notes is not None:
+        n = [0xFF] * 128
+        for key, note in notes.items():
+            n[key] = note
+        m += n
     return bytes(m)
 
 
@@ -703,7 +709,12 @@ def devmap_chunk(chan, drums=None, glob=None):
     if glob:
         out += globals_record(glob)
     out += rec(0x40, 0, 0, bytes(body))
-    if drums is not None:
+    # drums: one map for every device, or {index: map}, the index 1 SID,
+    # 2 DAC, 3 OPL, 0 every one
+    if isinstance(drums, dict):
+        for idx in sorted(drums):
+            out += rec(0x40, idx, 1, drums[idx])
+    elif drums is not None:
         out += rec(0x40, 0, 1, drums)
     return chunk(b'M65D', out)
 

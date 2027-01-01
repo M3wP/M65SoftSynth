@@ -75,7 +75,7 @@ is:
 
 | offset | contents |
 |---|---|
-| +0 | **fixed note**, as a MIDI note. `$00` means play the key you were given |
+| +0 | **fixed note**, as a MIDI note. `$00` means play the key you were given, or on a PERKEY channel the drum map's note for it |
 | +1 | **fine tune**, signed, in 256ths of a semitone |
 | +2 | `$C0` - feedback and connection, **low nibble only** - see the driver rules |
 | +3 to +7 | modulator: `$20 $40 $60 $80 $E0` |

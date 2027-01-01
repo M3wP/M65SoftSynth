@@ -43,7 +43,7 @@
 ;		reads valBenVol0 as well now.
 ;  valBenPSt0	the glide step table.  Shared by all three
 ;		devices; only _benitoDPrtStep is here.
-;  valBenDrum0	the drum map, and valBenDMBuf0 the channel
+;  valBenDrmD0	the DAC's drum map, and valBenDMBuf0 the channel
 ;		map staging.  Both are core despite the D.
 ;  the constants
 ;		VAL_BEN_M65RATEK, VAL_BEN_ADCTL_*, and the
@@ -359,6 +359,12 @@ _benitoCalcSmpRate:
 		AND	#VAL_BEN_CHFLG_PKEY
 		BEQ	@transp
 
+;	Unless the drum map gives the key a note: then from the root
+;	key, as a melodic note plays.
+		LDA	valBenPKNt
+		CMP	#$FF
+		BNE	@transp
+
 		LDA	#$00
 		STA	valBenTmp2
 		STA	valBenTmp2 + 1
@@ -370,7 +376,7 @@ _benitoCalcSmpRate:
 
 @transp:
 ;	NF[note]
-		LDA	valBenBuf0 + 1
+		LDA	valBenNote
 		CMP	#(VAL_BEN_MAXMIDIN + 1)
 		BCC	@note0
 
@@ -494,6 +500,7 @@ _benitoDACKeep:
 
 		LDA	valBenBuf0 + 1
 		STA	valBenDKey0, X
+		LDA	valBenNote
 		STA	valBenDBas0, X
 
 		PLX

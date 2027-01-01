@@ -54,6 +54,77 @@ had never been run.
 |---|---|
 | `EDIT BEGIN` | never exercised on hardware, and it is the transaction InsDesigner will use most |
 
+## Drum maps per device, and a note per key (built 2027-01-01, for Roxy 0.6)
+
+**As built.** As designed below, and `DEVICEMAP.md` has the format.
+
+- `benitoDrumSet` stores a record's byte into the maps its index names.
+  `loadDrumMap` in `felicity.s` and `_scottMap` in Delia both use it.
+- `_benitoDrumGet` is the lookup, and it leaves the note in `valBenNote`.
+- The voices keep the key: `valBenVNte0` (SID) and `valHrbNte0` (OPL) hold
+  the note the pitch is built from.
+- The DAC's `valBenDBas0` is the note, and `valBenDKey0` the key.
+- **The OPL's fixed note no longer strands a voice.** It used to replace the
+  key, so note off could never find it; now the voice keeps its key.
+- **OPL rhythm roles use the map's note too**, not only melodic ones: their
+  pitch is the fixed note or the key, and the map's note now stands in for
+  the key.
+- Rene and Delia build in every device and effect combination
+  (`flagcheck.py`). Rene with all three devices grows to 31072 bytes.
+- Tested in scratchpad `bartest/drumtest.py`, 24 checks on the real blob:
+  the loads, PATCH, a bad size, and note on and off on all three devices.
+  `patchtest.py` still passes.
+
+Found on the way, not changed:
+
+- **On a SID channel an empty key plays the default voice** (`@defpatch`),
+  where `DEVICEMAP.md` said it is dropped.
+- **A PERKEY OPL channel owns only voices 7 to 9.** A melodic patch in its
+  map sounds only if the channel's voice is one of them.
+
+Two gaps, both met as soon as a kit mixes devices. **One map** serves every
+PERKEY channel, so key 36 is SID patch 5 on a SID channel and sample 5 on a
+DAC channel: a kit of SID and sample drums has to keep each kind to its own
+keys. And **a SID drum plays at its key's pitch**, with nothing in the patch
+to change it (the pitch table, "Pitch offsets in the wave table" below, is
+not built). M3wP will use SID and sample kits together, so both are fixed in
+the engine, not worked around in Roxy.
+
+**The record.** `$40` sub 1 as now, with the **index naming the device**: 0
+for every device (what all existing files carry), 1 SID, 2 DAC, 3 OPL, the
+`VAL_BEN_DEV_*` values. Its length is 128 (a patch per key, as now) or 256
+(then a note per key). The index of a `$40` record is otherwise unused, so
+the promise in `DELIA.md` to keep a patch record's index free for 0-127 is
+not touched.
+
+- Index 0 fills all three maps, and its notes are "the key". So every song
+  and bank that exists plays as it does now.
+- A later record for one device replaces only that device's map.
+
+**A note per key.** `$FF` is "the key itself", as today; 0 is a real note.
+
+| Device | The map's note |
+|---|---|
+| SID | the pitch played. The voice keeps the key in `valBenVKey0`, so note off still finds it |
+| DAC | the pitch relative to the sample's root key, as a melodic note would play; `$FF` keeps the sample's own rate (ratio 1.0, `amy.s`) |
+| OPL | every role plays it, unless the patch has a Fixed note, which still wins |
+
+**The engine.** `valBenDrum0` becomes a patch map and a note map per device,
+each map inside its device's `DEF_DEV_*`: 768 bytes with all three, against
+128 now. `_benitoNotePatch` already branches by device at `@perkey`, so each
+branch reads its own map. Anything that rebuilds a pitch from
+`valBenVKey0` (bend, glide, the wheel) must read the played note instead.
+Bend and the wheel are already off on a PERKEY SID channel; the rest is
+checked when built.
+
+**Readers and writers.** `felicity.s` (the load and PATCH),
+`scott.s` (Delia: the size check and the index), the reset in
+`benito.s`, `tools/mkbank.py` `drum_map`, InsDesigner's drums form, and
+`DEVICEMAP.md` for the format. **InsDesigner is not done yet** (M3wP: later,
+and it still works meanwhile): it writes the shared map, index 0, with no
+notes.
+
+
 ## Order - A, C, B, then D
 
 M3wP's shape, 2026-09-08. **The optimisation moves ahead of version 1**, which

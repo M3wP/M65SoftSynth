@@ -135,7 +135,8 @@ valHrbVce:
 
 ;The key each voice is sounding, $FF for silent.  Note off matches
 ;on it rather than trusting the channel, the same rule the SID side
-;has always used.
+;has always used.  valHrbNte0 is the note its pitch is built from: the
+;patch's fixed note, else the drum map's, else the key.
 	.export	valHrbKey0
 	.export	valHrbGate0
 	.export	valHrbVce
@@ -144,6 +145,9 @@ valHrbKey0:
 	.repeat	VAL_BEN_NUMOVCE
 	.byte		$FF
 	.endrepeat
+
+valHrbNte0:
+	.res	VAL_BEN_NUMOVCE, $00
 
 ;KEY-ON per voice, $20 or nought.
 valHrbGate0:
@@ -1574,7 +1578,7 @@ _herbieVPitch:
 		JSR	_herbieVAdj
 
 		LDX	valHrbVce
-		LDA	valHrbKey0, X
+		LDA	valHrbNte0, X
 
 		PHA
 		LDA	valHrbGate0, X
@@ -1766,15 +1770,18 @@ herbieVoiceOn:
 ;	why the other two never arrived.
 
 ;	The patch's fixed note, if it has one - $00 means play the key
-;	that arrived, anything else means always play that note.
+;	that arrived, or the drum map's note, anything else means
+;	always play that note.  The key is kept apart for note off.
 		LDY	#(BEN_OPCH_REF::core + BEN_OPCH_CORE::fixed)
 		LDA	(ptrBenitoA32 + 2), Y
 		BNE	@key0
 
-		LDA	valBenBuf0 + 1
+		LDA	valBenNote
 
 @key0:
 		LDX	valHrbVce
+		STA	valHrbNte0, X
+		LDA	valBenBuf0 + 1
 		STA	valHrbKey0, X
 
 		LDA	#$20
@@ -2062,7 +2069,7 @@ herbieDrumOn:
 		LDA	(ptrBenitoA32 + 2), Y
 		BNE	@key0
 
-		LDA	valBenBuf0 + 1
+		LDA	valBenNote
 
 @key0:
 		JSR	_herbieFreq

@@ -36,8 +36,8 @@
 ;			for whichever device read them first and
 ;			read by all three now.
 ;  the maps		valBenChDev0, valBenChVce0, valBenChFlg0,
-;			valBenDrum0 and valBenDMBuf0 - the last two
-;			core despite the D.
+;			the drum maps and valBenDMBuf0 - the last
+;			two core despite the D.
 ;
 ;AND THE PART THAT IS NOT CUT YET.  _benitoNoteOn, _benitoNoteOff,
 ;_benitoCCChange and a dozen more branch on which device a channel
@@ -1216,19 +1216,28 @@ valBenVCur0:
 	.byte		(VAL_BEN_NUMSVCE - 1)
 	.endrepeat
 
-;The drum map: one patch number per MIDI note, $FF for an empty key.
-;
-;One map, shared by every PERKEY channel.  Which patch table a number
-;indexes is decided by the channel's device - voice patches for a SID,
-;sample patches for a DAC - so the same map serves both, and in
-;practice they never collide because drum channels play different
-;notes.
-;
-;An empty key drops the note rather than playing something wrong.
-valBenDrum0:
-	.repeat	128
-	.byte		$FF
-	.endrepeat
+;The drum maps, one per device, shared by that device's PERKEY
+;channels.  Each is 256 bytes, as the $40 sub 1 record carries it: a
+;patch per key, $FF for an empty key, which drops the note; then a
+;note per key, the pitch played, $FF for the key itself.
+valBenDrmIx:
+	.byte		$00		;the record's index: 0 all, else a device
+valBenNote:
+	.byte		$00		;the note on's pitch: the key, or the map's
+valBenPKNt:
+	.byte		$FF		;the map's note for it, $FF none
+	.if	DEF_DEV_SID
+valBenDrmS0:
+	.res	256, $FF
+	.endif
+	.if	DEF_DEV_DAC
+valBenDrmD0:
+	.res	256, $FF
+	.endif
+	.if	DEF_DEV_OPL
+valBenDrmO0:
+	.res	256, $FF
+	.endif
 
 ;Staging for the 32 byte channel map as the chunk carries it, before
 ;benitoSetChanMap unpacks it.
@@ -4282,6 +4291,8 @@ _benitoNoteOn:
 
 @start:
 		PHA
+;	The pitch is the key unless a drum map gives a note
+		STA	valBenNote
 
 
 		LDA	valBenBuf0
@@ -4735,6 +4746,7 @@ _benitoNoteOn:
 ;	No key off anywhere in here.  That is what legato IS.
 		LDA	valBenBuf0 + 1
 		STA	valHrbKey0, X
+		STA	valHrbNte0, X
 
 		JSR	_herbieVPitch
 
@@ -4891,6 +4903,7 @@ _benitoNoteOn:
 ;	bend all compose without any of them knowing about the others.
 		LDA	valBenPrtK
 		STA	valBenVKey0, X
+		STA	valBenVNte0, X
 
 		JSR	_benitoCalcBFrq
 
@@ -4963,6 +4976,9 @@ _benitoNoteOn:
 
 		LDA	#VAL_BEN_DEV_SID
 		JSR	_benitoNotePatch
+;	The note the patch's lookup left, the drum map's or the key
+		LDA	valBenNote
+		STA	valBenVNte0, X
 		BCS	@defpatch
 
 		LDA	ptrBenitoA32 + 2
@@ -6076,12 +6092,14 @@ benitoResetChanMap:
 		CPX	#VAL_BEN_NUMMCHN
 		BNE	@loop0
 
+		LDA	#$00
+		STA	valBenDrmIx
 		LDA	#$FF
 		LDY	#$00
 @loop1:
-		STA	valBenDrum0, Y
+		JSR	benitoDrumSet
 		INY
-		BPL	@loop1
+		BNE	@loop1
 
 		JSR	_benitoBindVoices
 
@@ -6158,6 +6176,90 @@ benitoSetChanMap:
 
 
 ;-----------------------------------------------------------
+benitoDrumSet:
+;-----------------------------------------------------------
+;	.A into byte .Y of the drum maps valBenDrmIx names: 0 every
+;	device's, else the VAL_BEN_DEV_* one's.  Bytes 0-127 are the
+;	patches, 128-255 the notes.  .A, .Y and .Z survive; .X does not.
+
+		LDX	valBenDrmIx
+	.if	DEF_DEV_SID
+		BEQ	@sid0
+		CPX	#VAL_BEN_DEV_SID
+		BNE	@sid1
+@sid0:
+		STA	valBenDrmS0, Y
+@sid1:
+		CPX	#$00
+	.endif
+	.if	DEF_DEV_DAC
+		BEQ	@dac0
+		CPX	#VAL_BEN_DEV_DAC
+		BNE	@dac1
+@dac0:
+		STA	valBenDrmD0, Y
+@dac1:
+		CPX	#$00
+	.endif
+	.if	DEF_DEV_OPL
+		BEQ	@opl0
+		CPX	#VAL_BEN_DEV_OPL
+		BNE	@opl1
+@opl0:
+		STA	valBenDrmO0, Y
+@opl1:
+	.endif
+		RTS
+
+
+;-----------------------------------------------------------
+_benitoDrumGet:
+;-----------------------------------------------------------
+;	Key .Y's patch in the drum map of the device in valBenTmp2,
+;	into .A, $FF for none.  Its note into valBenPKNt, and into
+;	valBenNote unless $FF.  .X survives.
+
+		LDA	valBenTmp2
+	.if	DEF_DEV_SID
+		CMP	#VAL_BEN_DEV_SID
+		BNE	@sid0
+		LDA	valBenDrmS0 + 128, Y
+		JSR	@note
+		LDA	valBenDrmS0, Y
+		RTS
+@sid0:
+	.endif
+	.if	DEF_DEV_DAC
+		CMP	#VAL_BEN_DEV_DAC
+		BNE	@dac0
+		LDA	valBenDrmD0 + 128, Y
+		JSR	@note
+		LDA	valBenDrmD0, Y
+		RTS
+@dac0:
+	.endif
+	.if	DEF_DEV_OPL
+		CMP	#VAL_BEN_DEV_OPL
+		BNE	@opl0
+		LDA	valBenDrmO0 + 128, Y
+		JSR	@note
+		LDA	valBenDrmO0, Y
+		RTS
+@opl0:
+	.endif
+		LDA	#$FF
+		RTS
+
+@note:
+		STA	valBenPKNt
+		CMP	#$FF
+		BEQ	@key
+		STA	valBenNote
+@key:
+		RTS
+
+
+;-----------------------------------------------------------
 _benitoNotePatch:
 ;-----------------------------------------------------------
 ;	Work out which patch the note on in hand should use, into
@@ -6165,8 +6267,9 @@ _benitoNotePatch:
 ;	set means the note has no patch at all and should be dropped.
 ;
 ;	On a SINGLE channel that is just the channel's program.  On a
-;	PERKEY channel the note picks it out of the drum map instead,
-;	and $FF there means the key is empty.
+;	PERKEY channel the note picks it out of the device's drum map
+;	instead, $FF there meaning the key is empty, and the map's note
+;	for the key, if it has one, becomes valBenNote.
 
 		STA	valBenTmp2
 
@@ -6189,7 +6292,7 @@ _benitoNotePatch:
 
 @perkey:
 		LDY	valBenBuf0 + 1
-		LDA	valBenDrum0, Y
+		JSR	_benitoDrumGet
 		CMP	#$FF
 		BEQ	@none
 

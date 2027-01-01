@@ -152,7 +152,9 @@ idxBenVPc0:
 ;	chan	which MIDI channel drives this voice, $FF if none does.
 ;		The channel map runs channel to voice; benitoPulse walks
 ;		voices and needs the reverse.
-;	key	the sounding note, $FF for silent
+;	key	the key sounding, $FF for silent; note off matches it
+;	nte	the note its pitch is built from: the key, or on a PERKEY
+;		channel the drum map's note for it
 ;	crp	pulses left until the next wave table step
 ;	gate	the SID control register as last written.  The registers
 ;		cannot be read back, so note off has no other way to clear
@@ -202,6 +204,9 @@ valBenVKey0:
 	.repeat	VAL_BEN_NUMSVCE
 	.byte		$FF
 	.endrepeat
+
+valBenVNte0:
+	.res	VAL_BEN_NUMSVCE, $00
 
 valBenVCrpL0:
 	.repeat	VAL_BEN_NUMSVCE
@@ -1573,7 +1578,7 @@ _benitoWrSIDSR:
 ;-----------------------------------------------------------
 _benitoCalcBFrq:
 ;-----------------------------------------------------------
-;	Seat a SID voice's base frequency from its key and the bend
+;	Seat a SID voice's base frequency from its note and the bend
 ;	standing on the channel that drives it.  .X is the voice; the
 ;	answer lands in valBenVBfqL0/H0.  .X survives, valBenTmp0 to
 ;	valBenTmp3 do not.
@@ -1591,6 +1596,7 @@ _benitoCalcBFrq:
 		CMP	#$FF
 		LBEQ	@exit
 
+		LDA	valBenVNte0, X
 		STA	valBenTmp0
 
 ;	The bend belongs to whichever channel drives this voice

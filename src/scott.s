@@ -1240,22 +1240,42 @@ _scottMap:
 
 		JMP	_scottKept
 
+;	128 bytes, or 256 with a note per key; the index names the
+;	device, 0 every one.  As felicity's loadDeviceMap.
 @drum0:
-		LDA	valScoSize + 1
-		BNE	@size0
+		LDA	valScoIdx
+		STA	valBenDrmIx
 		LDA	valScoSize
+		LDX	valScoSize + 1
+		BEQ	@drm128
+
+		DEX
+		BNE	@size0
+		TAX
+		BNE	@size0
+		BEQ	@drm1
+
+@drm128:
 		CMP	#128
 		BNE	@size0
 
-		LDX	#$00
+		LDA	#$FF
+		LDY	#$80
+@drm0:
+		JSR	benitoDrumSet
+		INY
+		BNE	@drm0
+
+@drm1:
+		LDY	#$00
 		LDZ	#$00
 @loop1:
 		NOP
 		LDA	(ptrScoDat), Z
-		STA	valBenDrum0, X
+		JSR	benitoDrumSet
 		INZ
-		INX
-		CPX	#128
+		INY
+		CPY	valScoSize
 		BNE	@loop1
 
 		JMP	_scottKept

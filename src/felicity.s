@@ -780,14 +780,8 @@ loadDeviceMap:
 		JMP	@loop0
 
 @drummap:
-		LDY	#$00
-@loop3:
-		JSR	readByte
+		JSR	loadDrumMap
 		BCS	@done
-
-		STA	valBenDrum0, Y
-		INY
-		BPL	@loop3
 
 		JMP	@loop0
 
@@ -839,6 +833,57 @@ loadDeviceMap:
 
 @shut:
 		CLI
+		RTS
+
+
+;-----------------------------------------------------------
+loadDrumMap:
+;-----------------------------------------------------------
+;	The $40 sub 1 record whose header is in valRenPBB0: a patch per
+;	key, 128 bytes, or then a note per key too, 256.  The index
+;	names the device, 0 every one.  With no notes, the notes are
+;	the keys.  Carry set if the size is neither, or the file ends.
+
+		LDA	valRenPBB0 + 1
+		STA	valBenDrmIx
+		LDX	valRenPBB0 + 4
+		LDA	valRenPBB0 + 3
+		BEQ	@dm128
+
+		CMP	#$01
+		BNE	@bad
+		CPX	#$00
+		BNE	@bad
+		BEQ	@read
+
+@dm128:
+		CPX	#$80
+		BNE	@bad
+
+		LDA	#$FF
+		LDY	#$80
+@fill:
+		JSR	benitoDrumSet
+		INY
+		BNE	@fill
+
+@read:
+		LDY	#$00
+@loop0:
+		JSR	readByte
+		BCS	@exit
+
+		JSR	benitoDrumSet
+		INY
+		CPY	valRenPBB0 + 4
+		BNE	@loop0
+
+		CLC
+@exit:
+		RTS
+
+@bad:
+		SEC
 		RTS
 
 
