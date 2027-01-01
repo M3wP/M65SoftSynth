@@ -875,6 +875,7 @@ Said plainly, because you will find these anyway:
 | `simple1`–`5` | notes, patches, samples |
 | `vel1`, `vel2`, `vol1`, `sus1` | velocity, volume, sustain pedal |
 | `drums1`, `drums2` | PERKEY drum maps; drums2 adds POLY chords and a bass |
+| `dmap1` | a drum map per device with a note per key: a SID tambourine over sampled drums, key 54 a different drum on each (`tools/mkdmap.py` says what each part must sound like) |
 | `wide1` | crowding — five voices and a sixth note that steals |
 | `bend1`, `bend2`, `mod1`, `mod2` | pitch bend, bend range, vibrato |
 | `expr1`–`3` | expression |
