@@ -182,9 +182,12 @@ BEN_CODE			=	BEN_BASE + $30
 ;		the time signature, programs, controllers, bend and
 ;		pressure stand at the start as they would have.  Its
 ;		first tick plays the events at the start.  A loop goes
-;		to the top; a start past the end is the top.  The
+;		to the top, or with BEN_PLAY_LOOPAT to the loop tick,
+;		its events before applied again as the start's are,
+;		inside the tick; a start past the end is the top.  The
 ;		events before the start are read under SEI, as the
-;		copy is.
+;		copy is.  To loop a part of a song, end the track at
+;		the part's end.
 ;
 ;	BEN_PATCH	.A/.X	pointer to a BEN_PATCHSRC
 ;			out	carry set if the size was zero, the
@@ -242,6 +245,7 @@ BEN_CODE			=	BEN_BASE + $30
 
 ;BEN_PLAY's .Y
 BEN_PLAY_LOOP		=	$01	; from the top at the end of the track
+BEN_PLAY_LOOPAT		=	$02	; PLAYAT: from its loop tick instead
 
 
 ;-----------------------------------------------------------
@@ -262,6 +266,7 @@ BEN_PLAY_LOOP		=	$01	; from the top at the end of the track
 		base		.dword
 		size		.dword
 		start		.dword	; ticks from the top
+		loop		.dword	; read only with BEN_PLAY_LOOPAT
 	.endstruct
 
 ;	BEN_PATCH's: a BEN_SOURCE, and the first address the staging

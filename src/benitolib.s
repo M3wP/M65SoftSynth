@@ -245,6 +245,9 @@ flgBlbSong:
 ;	PLAY's .Y.  Bit 0: at the end of the track, from the top.
 valBlbPlayFlg:
 	.byte		$00
+;	PLAYAT's loop tick, 0 for the top
+valBlbLoopAt:
+	.dword		$00000000
 
 	.if	DEF_BLB_SONG
 ;	MASK's channels newly masked, whose notes the next tick
@@ -930,6 +933,8 @@ _benLibPlayAt:
 
 		STA	@rd0 + 1
 		STX	@rd0 + 2
+		STA	@rd1 + 1
+		STX	@rd1 + 2
 
 		PHY
 		LDY	#BEN_SOURCEAT::start + 3
@@ -942,6 +947,27 @@ _benLibPlayAt:
 		BCS	@loop0
 		PLY
 
+;	The loop's tick with BEN_PLAY_LOOPAT, else the top.
+		LDA	#$00
+		STA	valBlbLoopAt
+		STA	valBlbLoopAt + 1
+		STA	valBlbLoopAt + 2
+		STA	valBlbLoopAt + 3
+		TYA
+		AND	#BEN_PLAY_LOOPAT
+		BEQ	@from0
+		PHY
+		LDY	#BEN_SOURCEAT::loop + 3
+@loop1:
+@rd1:
+		LDA	$FFFF, Y
+		STA	valBlbLoopAt - BEN_SOURCEAT::loop, Y
+		DEY
+		CPY	#BEN_SOURCEAT::loop
+		BCS	@loop1
+		PLY
+
+@from0:
 		LDA	@rd0 + 1
 		LDX	@rd0 + 2
 		BRA	_benLibPlayFrom
@@ -968,6 +994,10 @@ _benLibPlay:
 		STA	valRenSeek + 1
 		STA	valRenSeek + 2
 		STA	valRenSeek + 3
+		STA	valBlbLoopAt
+		STA	valBlbLoopAt + 1
+		STA	valBlbLoopAt + 2
+		STA	valBlbLoopAt + 3
 		PLA
 
 _benLibPlayFrom:
@@ -1386,6 +1416,16 @@ _benLibTickBody:
 		BEQ	@end0
 
 		JSR	geraldRestart
+		BCS	@end0
+
+;	PLAYAT's loop tick: the events before it again, as its start.
+		LDA	valBlbLoopAt
+		ORA	valBlbLoopAt + 1
+		ORA	valBlbLoopAt + 2
+		ORA	valBlbLoopAt + 3
+		BEQ	@song0
+		__REN_MOV_MEM32_MEM32	valRenSeek, valBlbLoopAt
+		JSR	geraldSeek
 		BCC	@song0
 
 @end0:
