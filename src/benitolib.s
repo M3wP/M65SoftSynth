@@ -1403,4 +1403,5 @@ _benLibTickPoll:
 ;	knows how much to map without being built against this blob.
 benitoTop:
 
-	.assert	* < $C000, error, "The engine blob has run past $C000"
+;	Four 8K blocks are the most phyllis maps.
+	.assert	* - BEN_BASE <= $8000, error, "The engine blob is over 32K, more than phyllis can map"

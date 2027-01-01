@@ -1484,8 +1484,13 @@ Benito at `$012000` over `$2000` is offset `$010000` and blocks 1, 2 and 3:
 
 ### The rule the shim exists to enforce
 
-**ANYTHING THE ENGINE READS MUST BE OUTSIDE `$2000-$7FFF`.** That range is the
+**ANYTHING THE ENGINE READS MUST BE OUTSIDE THE WINDOW.** That range is the
 engine while a call runs; the caller's own bytes there are not visible to it.
+The window was `$2000-$7FFF`, three blocks, until the drum maps per device
+(8bcc03b) took the blob past 24K; phyllis now maps a fourth, `$8000-$9FFF`,
+through MAPHI when the engine needs it and the caller's MAPHI maps nothing.
+The caller's IRQ handler is under the same rule, as phyllis chains to it
+during a call.
 
 Phyllis handles the two cases it can see. The `BEN_CONFIG` is **copied** at
 INIT, so an embedder's record may live anywhere. `PHY_CAPS` hands back a

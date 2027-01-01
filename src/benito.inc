@@ -232,7 +232,8 @@ BEN_PLAY_LOOP		=	$01	; from the top at the end of the track
 ;-----------------------------------------------------------
 ;
 ;	Read where you put it, before anything of the engine's is
-;	mapped - so outside $2000-$7FFF under a shim.
+;	mapped - so outside the window under a shim: $2000 to
+;	$7FFF or $9FFF, as big as the engine is.
 
 	.struct	BEN_SOURCE
 		base		.dword	; 28 bit, attic included

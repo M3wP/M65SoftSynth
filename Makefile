@@ -240,7 +240,9 @@ $(BILLYOBJ): $(SRCDIR)/billy.s $(SRCDIR)/billy.inc $(SRCDIR)/benito.inc
 $(BILLY): $(BILLYOBJ) $(SRCDIR)/billy.cfg
 	$(LDBIN) -C $(SRCDIR)/billy.cfg -o $(BILLY) $(BILLYOBJ)
 
+# Billy maps three 8K blocks at most: BASIC 65's ROM is MAPHI's.
 $(BLOBPRG): $(BLOB) tools/mkprg.py
+	python -c "import os,sys; n=os.path.getsize(sys.argv[1]); sys.exit(n > 24576 and 'billy maps 24576 bytes and benito.bin is %d' % n)" $(BLOB)
 	python tools/mkprg.py $(BLOB) 2000 -o $(BLOBPRG)
 
 $(OBJDIR)/billy%.prg: test/billy%.bas tools/bas65.py

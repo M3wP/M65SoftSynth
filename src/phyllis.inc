@@ -27,12 +27,21 @@
 ;-----------------------------------------------------------
 ;THE ONE RULE
 ;
-;ANYTHING THE ENGINE READS MUST BE OUTSIDE $2000-$7FFF.
+;ANYTHING THE ENGINE READS, OR YOUR IRQ HANDLER RUNS OR
+;READS, MUST BE OUTSIDE THE WINDOW.
 ;
-;That range is the engine while a call is running - your own
-;bytes there are not visible to it.  An event queue, a file
-;name, a patch buffer: all of them have to live below $2000
-;or above $7FFF.
+;The window is $2000 and as many 8K blocks as the engine
+;needs: $2000-$7FFF for an engine of 24K or less, $2000-$9FFF
+;for one up to 32K.  It is the engine while a call is running
+;- your own bytes there are not visible to it, nor to your
+;IRQ handler, which phyllis chains to and which can be reached
+;in the middle of a call.  An event queue, a file name, a
+;patch buffer, the handler itself: all of them have to live
+;below $2000 or above the window.
+;
+;The fourth block, $8000, is MAPHI's.  Phyllis maps it only if
+;your MAPHI maps nothing, as the engine's offset would move
+;what it did.
 ;
 ;Phyllis handles the two cases it can see.  Your BEN_CONFIG
 ;is COPIED at INIT, so it may live anywhere.  PHY_CAPS hands
@@ -58,8 +67,8 @@
 ;Where the shim is linked.  $FC00 by default - the top of
 ;bank 0, under the CPU vectors at $FFFA, and 1,018 bytes.
 ;
-;It must never be inside $2000-$7FFF, which is the window it
-;maps.  ld65 -D __SHIM__= moves it; this has to agree.
+;It must never be inside $2000-$9FFF, the most of the window
+;it maps.  ld65 -D __SHIM__= moves it; this has to agree.
 	.ifndef	PHY_BASE
 PHY_BASE			=	$FC00
 	.endif
@@ -111,7 +120,8 @@ PHY_RSVD15			=	PHY_BASE + $2D
 ;		  is 20 bits, so attic cannot be mapped at all
 ;		the engine reports no extent, so it is not a
 ;		  standalone blob
-;		it needs more than three 8K blocks
+;		it needs more than four 8K blocks, or four and
+;		  your MAPHI maps something
 ;		the engine's own INIT refused
 ;
 ;	On any of them nothing is mapped, the vector is left

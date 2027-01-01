@@ -67,6 +67,10 @@
 ;resident scratch at INIT - but an event queue or a file name
 ;is the embedder's problem.
 ;
+;NOR ANYTHING YOUR IRQ HANDLER RUNS OR READS.  Phyllis chains
+;to it, and an interrupt during a call reaches it with the
+;engine still mapped.
+;
 ;===========================================================
 
 
@@ -80,7 +84,6 @@
 ;	only one of each to be wrong.
 	.include	"phyllis.inc"
 
-	.assert	PHY_BASE < $2000 || PHY_BASE >= $8000, error, "phyllis is inside the window it maps"
 
 
 ;Phyllis's zero page.  Six bytes, and $F0 because austin's map
@@ -97,15 +100,19 @@ ptrPhyBen		=	VAL_PHY_ZPBASE + $04
 	.assert	VAL_PHY_ZPBASE >= $02 && VAL_PHY_ZPBASE <= $FA, error, "VAL_PHY_ZPBASE leaves page zero"
 
 
-;The window, which is benito's link address and the three 8K
-;blocks above it.  $2000 to $7FFF, and the engine has never
-;needed more - 20,862 bytes with every flag on.
+;The window, which is benito's link address and the 8K blocks
+;above it, as many as the engine reports it needs: $2000 to
+;$9FFF at most.
 VAL_PHY_WNDBASE		=	$2000
 
 ;The most it can map.  Block 0 is the caller's - their stack,
-;their vectors, their own code - and block 4 is $8000, which
-;is MAPHI and a different pair of registers.
-VAL_PHY_BLKMAX		=	3
+;their vectors, their own code.  Blocks 1-3 are MAPLO's and
+;block 4, $8000, is MAPHI's, and MAP has one offset for each
+;half: so a fourth is mapped only when the caller's MAPHI
+;maps nothing, or the engine's offset would move it.
+VAL_PHY_BLKMAX		=	4
+
+	.assert	PHY_BASE < VAL_PHY_WNDBASE || PHY_BASE >= VAL_PHY_WNDBASE + VAL_PHY_BLKMAX * $2000, error, "phyllis is inside the window it maps"
 
 VAL_PHY_CFGSIZE		=	.sizeof(PHY_CONFIG)
 
@@ -143,10 +150,11 @@ phyllisTable:
 ;	read while the engine is mapped over it.
 ;===========================================================
 
-;Selection nibble for the blocks at $2000, $4000 and $6000.
-;Bit 0 is the block at $0000, so the first one we want is bit
-;1 - and the table is indexed by how many blocks the engine
-;actually turns out to need.
+;MAPLO's selection nibble for the blocks at $2000, $4000 and
+;$6000.  Bit 0 is the block at $0000, so the first one we want
+;is bit 1 - and the table is indexed by how many blocks the
+;engine actually turns out to need.  Four is all of MAPLO's
+;and MAPHI's $8000: see _phyInMap.
 ;
 ;BELOW THE TABLE, and everything else is too: .org sets the
 ;address counter but does not move the segment, so anything
@@ -159,25 +167,34 @@ tabPhyBlkSel:
 	.byte		$02		; $2000
 	.byte		$06		; $2000-$5FFF
 	.byte		$0E		; $2000-$7FFF
+	.byte		$0E		; and MAPHI's $8000
 
 
-;MAPLO that brings the engine in.  Built at INIT from the
-;engine address and the size it reports.
+;The map that brings the engine in.  Built at INIT from the
+;engine address and the size it reports.  MAPHI is the
+;caller's unless the engine needs a fourth block.
 valPhyInA:
 	.byte		$00
 valPhyInX:
 	.byte		$00
+valPhyInY:
+	.byte		$00
+valPhyInZ:
+	.byte		$00
 
-;MAPLO that puts the caller's world back, and the MAPHI that
-;rides along with both - phyllis only ever touches the lower
-;region.
+;The caller's map, which every call puts back.
 valPhyOutA:
 	.byte		$00
 valPhyOutX:
 	.byte		$00
-valPhyY:
+valPhyOutY:
 	.byte		$00
-valPhyZ:
+valPhyOutZ:
+	.byte		$00
+
+;The most blocks this caller lets us map: VAL_PHY_BLKMAX, or
+;three if their MAPHI maps anything.
+valPhyMax:
 	.byte		$00
 
 ;Registers across a call.  MAP eats all four, so they go here
@@ -253,8 +270,8 @@ _phyMapIn:
 ;-----------------------------------------------------------
 		LDA	valPhyInA
 		LDX	valPhyInX
-		LDY	valPhyY
-		LDZ	valPhyZ
+		LDY	valPhyInY
+		LDZ	valPhyInZ
 
 		MAP
 ;	NOTHING BUT RTS AFTER EOM.  EOM assembles as NOP, which
@@ -270,8 +287,8 @@ _phyMapOut:
 ;-----------------------------------------------------------
 		LDA	valPhyOutA
 		LDX	valPhyOutX
-		LDY	valPhyY
-		LDZ	valPhyZ
+		LDY	valPhyOutY
+		LDZ	valPhyOutZ
 
 		MAP
 ;	As above: RTS, and nothing else.
@@ -563,10 +580,19 @@ _phyInit:
 		STA	valPhyOutX
 		INY
 		LDA	(ptrPhyCfg), Y
-		STA	valPhyY
+		STA	valPhyOutY
 		INY
 		LDA	(ptrPhyCfg), Y
-		STA	valPhyZ
+		STA	valPhyOutZ
+
+;	A fourth block only if the caller's MAPHI selects none of
+;	its own.
+		LDX	#VAL_PHY_BLKMAX
+		AND	#$F0
+		BEQ	@max0
+		LDX	#$03
+@max0:
+		STX	valPhyMax
 
 ;	The engine's offset from the window.  A MAP offset is a
 ;	multiple of $100 and tops out at $FFF00, so the engine
@@ -594,23 +620,11 @@ _phyInit:
 		AND	#$F0
 		LBNE	@fail0
 
-;	Map the maximum to bootstrap.  We cannot ask the engine
-;	how big it is without it being there, so all three
-;	blocks go in and the answer narrows them.
-		LDA	valPhyOffs
-		STA	valPhyInA
-
-;	THE SELECTION NIBBLE, not the block count.  Three blocks
-;	from $2000 is %1110, and 3 is %0011 - which would map
-;	everything except the address the engine is called at.
-		LDX	#VAL_PHY_BLKMAX
-		LDA	tabPhyBlkSel, X
-		ASL
-		ASL
-		ASL
-		ASL
-		ORA	valPhyOffs + 1
-		STA	valPhyInX
+;	Map the most we may to bootstrap.  We cannot ask the
+;	engine how big it is without it being there, so every
+;	block goes in and the answer narrows them.
+		LDX	valPhyMax
+		JSR	_phyInMap
 
 		LDA	#$FF
 		STA	flgPhyUp
@@ -624,15 +638,9 @@ _phyInit:
 		LBCS	@fail1
 
 ;	Narrow to what the engine actually occupies, so a small
-;	blob leaves $4000 and $6000 to the caller.
+;	blob leaves the blocks above it to the caller.
 		LDX	valPhySegs
-		LDA	tabPhyBlkSel, X
-		ASL
-		ASL
-		ASL
-		ASL
-		ORA	valPhyOffs + 1
-		STA	valPhyInX
+		JSR	_phyInMap
 
 ;	The engine's own config, copied out of whatever the
 ;	caller keeps it in and into memory that stays visible
@@ -678,6 +686,46 @@ _phyInit:
 
 @fail0:
 		SEC
+		RTS
+
+
+;-----------------------------------------------------------
+_phyInMap:
+;	The map that brings .X blocks of the engine in.
+;
+;	.X	IN	blocks, 1 to valPhyMax
+;-----------------------------------------------------------
+		LDA	valPhyOffs
+		STA	valPhyInA
+
+;	THE SELECTION NIBBLE, not the block count.  Three blocks
+;	from $2000 is %1110, and 3 is %0011 - which would map
+;	everything except the address the engine is called at.
+		LDA	tabPhyBlkSel, X
+		ASL
+		ASL
+		ASL
+		ASL
+		ORA	valPhyOffs + 1
+		STA	valPhyInX
+
+		CPX	#$04
+		BCC	@lo0
+
+;	A fourth: MAPHI's $8000, at the same offset, as a MAP
+;	offset is added to the CPU's address.
+		LDA	valPhyOffs
+		STA	valPhyInY
+		LDA	valPhyOffs + 1
+		ORA	#$10
+		STA	valPhyInZ
+		RTS
+
+@lo0:
+		LDA	valPhyOutY
+		STA	valPhyInY
+		LDA	valPhyOutZ
+		STA	valPhyInZ
 		RTS
 
 
@@ -743,10 +791,11 @@ _phyReadEnd:
 		LSR
 
 		BEQ	@fail0
-		CMP	#(VAL_PHY_BLKMAX + 1)
-		BCS	@fail0
-
 		STA	valPhySegs
+
+		LDA	valPhyMax
+		CMP	valPhySegs
+		BCC	@fail0
 
 		CLC
 		RTS
