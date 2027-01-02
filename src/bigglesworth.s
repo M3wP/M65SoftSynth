@@ -25,6 +25,11 @@
 ;bigglesWriteFile replaces the named file with one sector, the
 ;512 bytes at the read buffer's page.
 ;
+;With a macro BIGGLES_READSEG defined before the include, which
+;selects a segment, the reads go there: a program that reads
+;only at start up can put them in code it then writes over.
+;The rest stays in the segment the include is in.
+;
 ;-----------------------------------------------------------
 ;
 ;I want to release this under the LGPL.  I'll make the 
@@ -82,6 +87,11 @@ bigglesSetFileName:
 		RTS
 
 
+	.if	.definedmacro(BIGGLES_READSEG)
+	.pushseg
+	BIGGLES_READSEG
+	.endif
+
 ;-----------------------------------------------------------
 bigglesOpenFile:
 ;-----------------------------------------------------------
@@ -123,6 +133,10 @@ bigglesReadByte:
 
 		RTS
 
+	.if	.definedmacro(BIGGLES_READSEG)
+	.popseg
+	.endif
+
 
 ;===========================================================
 ;===========================================================
@@ -135,6 +149,11 @@ sizBigglesBuf:
 adrBigglesFN:
 		.word	$0000
 
+
+	.if	.definedmacro(BIGGLES_READSEG)
+	.pushseg
+	BIGGLES_READSEG
+	.endif
 
 lstBigglesDMA:
 	;; Copy $FFD6E00 - $FFD6FFF down to low memory 
@@ -292,6 +311,10 @@ _bigglesReadSect:
 
 @exit:
 		RTS
+
+	.if	.definedmacro(BIGGLES_READSEG)
+	.popseg
+	.endif
 
 
 ;-----------------------------------------------------------
