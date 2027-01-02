@@ -61,6 +61,16 @@
 DEF_TNY_SEGM		=	1
 	.endif
 
+;Block moves straight from bigglesworth's sector buffer: each
+;piece of a sector DMAd to its destination, rather than every
+;byte read through the staging buffer.  Roxy's ROXY.MDT, 105K,
+;went from 560ms to 29ms with it.  Bigglesworth only, as it takes
+;bigglesworth's buffer and count as they are.
+	.ifndef	DEF_TNY_SECTORS
+DEF_TNY_SECTORS		=	0
+	.endif
+	.assert	.not (DEF_TNY_SECTORS .and DEF_RENE_USEMINI), error, "DEF_TNY_SECTORS needs bigglesworth"
+
 
 	.struct	TNYMagic
 		_0		.byte
@@ -750,6 +760,120 @@ _tnyRunDMA:
 		RTS
 
 
+	.if	DEF_TNY_SECTORS
+;-----------------------------------------------------------
+_tnyBlockMove:
+;	From bigglesworth's sector buffer: what is left of the
+;	sector, or of the block if that is less, DMAd to the
+;	destination, then the buffer's place and count moved on as
+;	bigglesReadByte moves them, so the next header reads on from
+;	there.  An empty buffer is the next sector read.
+;-----------------------------------------------------------
+		JSR	_tnyContBlockM
+
+@loop:
+		LDA	valTnySize0
+		ORA	valTnySize0 + 1
+		ORA	valTnySize0 + 2
+		ORA	valTnySize0 + 3
+		LBEQ	@done
+
+		LDA	flgBigglesErr
+		LBNE	@fail
+		LDA	sizBigglesBuf
+		ORA	sizBigglesBuf + 1
+		BNE	@have
+		JSR	_bigglesReadSect
+		LDA	sizBigglesBuf
+		ORA	sizBigglesBuf + 1
+		LBEQ	@fail
+
+;	The less of the two; the buffer's is never over a sector.
+@have:
+		LDA	valTnySize0 + 2
+		ORA	valTnySize0 + 3
+		BNE	@sect
+		LDA	valTnySize0
+		CMP	sizBigglesBuf
+		LDA	valTnySize0 + 1
+		SBC	sizBigglesBuf + 1
+		BCS	@sect
+		LDA	valTnySize0
+		LDX	valTnySize0 + 1
+		BRA	@count
+@sect:
+		LDA	sizBigglesBuf
+		LDX	sizBigglesBuf + 1
+@count:
+		STA	dmaTnyCnt
+		STX	dmaTnyCnt + 1
+
+		LDA	#$00
+		STA	dmaTnySrcMB
+		STA	dmaTnySrc + 2
+		LDA	ptrBigglesBufOff
+		STA	dmaTnySrc
+		LDA	ptrBigglesBufOff + 1
+		STA	dmaTnySrc + 1
+		JSR	_tnyPrepDestXferAddr
+		JSR	_tnyRunDMA
+
+		CLC
+		LDA	ptrBigglesBufOff
+		ADC	dmaTnyCnt
+		STA	ptrBigglesBufOff
+		LDA	ptrBigglesBufOff + 1
+		ADC	dmaTnyCnt + 1
+		STA	ptrBigglesBufOff + 1
+
+		SEC
+		LDA	sizBigglesBuf
+		SBC	dmaTnyCnt
+		STA	sizBigglesBuf
+		LDA	sizBigglesBuf + 1
+		SBC	dmaTnyCnt + 1
+		STA	sizBigglesBuf + 1
+
+		SEC
+		LDA	valTnySize0
+		SBC	dmaTnyCnt
+		STA	valTnySize0
+		LDA	valTnySize0 + 1
+		SBC	dmaTnyCnt + 1
+		STA	valTnySize0 + 1
+		LDA	valTnySize0 + 2
+		SBC	#$00
+		STA	valTnySize0 + 2
+		LDA	valTnySize0 + 3
+		SBC	#$00
+		STA	valTnySize0 + 3
+
+		CLC
+		LDA	valTnyDest0
+		ADC	dmaTnyCnt
+		STA	valTnyDest0
+		LDA	valTnyDest0 + 1
+		ADC	dmaTnyCnt + 1
+		STA	valTnyDest0 + 1
+		LDA	valTnyDest0 + 2
+		ADC	#$00
+		STA	valTnyDest0 + 2
+		LDA	valTnyDest0 + 3
+		ADC	#$00
+		STA	valTnyDest0 + 3
+		JMP	@loop
+
+;	The DMA's source back to the staging buffer, for SEGM.
+@done:
+		JSR	_tnyPrepSrcXferAddr
+		CLC
+		RTS
+
+@fail:
+		SEC
+		RTS
+
+	.else
 ;-----------------------------------------------------------
 _tnyBlockMove:
 ;	A kilobyte at a time into the staging buffer, then DMA it
@@ -817,6 +941,7 @@ _tnyBlockMove:
 
 @exit:
 		RTS
+	.endif
 
 
 	.if	DEF_TNY_SEGM
